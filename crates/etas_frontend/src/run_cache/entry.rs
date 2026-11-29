@@ -162,7 +162,7 @@ impl RunEntryCache {
             config,
         )
         .ok()?;
-        let mut inputs = blake3::Hasher::new_derive_key("etas.run-entry.v4");
+        let mut inputs = blake3::Hasher::new_derive_key("etas.run-entry.v5");
         bincode::serde::encode_into_std_write(
             (
                 slot.finalize().as_bytes(),
@@ -304,7 +304,7 @@ impl RunEntryCache {
 }
 
 fn eligible(program: &CheckedProgramData) -> bool {
-    program.residual.is_empty() && program.types.definition_operations.is_empty()
+    program.types.definition_operations.is_empty()
 }
 
 /// The interpreter prepares SDK layouts before it publishes the caller layout.
@@ -457,7 +457,10 @@ impl CachedRunEntry {
         profile: &ProfileHandle,
     ) -> Result<Vec<u8>, String> {
         if !eligible(program) {
-            return Err("entry uses residual monitors or definition operations whose execution contracts cannot yet be archived".into());
+            return Err(
+                "entry uses definition operations whose execution contracts cannot yet be archived"
+                    .into(),
+            );
         }
         let interface = program
             .standard_library_interface

@@ -11,7 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 mod application;
+mod image;
 pub use application::CheckedResidualApplication;
+pub(crate) use image::ResidualImage;
 
 use etas_code::{
     CallableId, CodeFingerprint, RevisionInfo, RevisionInputs,

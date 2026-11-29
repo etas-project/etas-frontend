@@ -7,6 +7,9 @@
 //! support, final revision binding or runtime installation; those are later
 //! gates and the plans here are never execution authority.
 
+mod image;
+pub use image::TracePlanImage;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use etas_code::residual::{
@@ -422,13 +425,7 @@ fn lower_requirement(
         Err(failure) => return Ok(Err(failure)),
     };
     let contract = input.contract();
-    let layout = match BindingLayout::new(BTreeMap::new(), input.limits.layout) {
-        Ok(layout) => layout,
-        Err(error) => return Ok(Err(ResidualPlanFailure::Plan(format!("{error:?}")))),
-    };
-    let mut obligations = ResidualObligationSet::new(input.limits.obligation_set());
-    let mut components = Vec::with_capacity(requirement.clauses().len());
-    let mut mappings = Vec::with_capacity(requirement.clauses().len());
+    let mut identities = Vec::with_capacity(requirement.clauses().len());
     let mut references = Vec::with_capacity(requirement.clauses().len());
     for clause in requirement.clauses() {
         input.checkpoint()?;
@@ -445,50 +442,12 @@ fn lower_requirement(
             }
             Err(error) => return Ok(Err(ResidualPlanFailure::Identity(format!("{error:?}")))),
         };
-        let obligation = match ResidualObligation::new(
-            identity.into_inputs(),
-            ResidualKind::TraceContract {
-                monitor: monitor.template_id(),
-            },
-            layout.id(),
-            input.limits.identity,
-        ) {
-            Ok(obligation) => obligation,
-            Err(error) => return Ok(Err(ResidualPlanFailure::Identity(format!("{error:?}")))),
-        };
-        let component = match monitor.compile_component(
-            obligation.clone(),
-            &layout,
-            input.limits.component(),
-        ) {
-            Ok(component) => component,
-            Err(error) => return Ok(Err(ResidualPlanFailure::Plan(format!("{error:?}")))),
-        };
-        mappings.push(SemanticPlanMapping {
-            obligation: obligation.id(),
-            component: component.id(),
-        });
-        match obligations.insert(obligation) {
-            Ok(true) => {}
-            Ok(false) => {
-                return Ok(Err(ResidualPlanFailure::Plan(
-                    "duplicate residual obligation identity".into(),
-                )));
-            }
-            Err(error) => return Ok(Err(ResidualPlanFailure::Plan(format!("{error:?}")))),
-        }
-        components.push(SemanticPlanComponent::Trace(Box::new(component)));
+        identities.push(identity.into_inputs());
         references.push((reference, *clause));
     }
-    let plan = match SemanticResidualPlan::build(
-        obligations,
-        components,
-        vec![layout],
-        mappings,
-        input.limits.plan(),
-    ) {
+    let plan = match image::build(&monitor, identities, input.limits) {
         Ok(plan) => plan,
-        Err(error) => return Ok(Err(ResidualPlanFailure::Plan(format!("{error:?}")))),
+        Err(error) => return Ok(Err(error)),
     };
     Ok(Ok(LoweredTracePlan {
         requirement,

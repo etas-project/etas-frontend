@@ -20,6 +20,7 @@ pub(super) struct Revision {
     types: Arc<etas_types::TypeFacts>,
     type_store: Arc<etas_types::TypeStore>,
     effects: Arc<etas_effects::EffectFacts>,
+    residual: crate::residual::ResidualImage,
     effect_registry: Arc<etas_effects::EffectRegistry>,
     instances: Arc<crate::project::instantiation::NativeInstantiationPlan>,
     concurrency: Arc<crate::ConcurrencyFacts>,
@@ -50,9 +51,6 @@ pub(super) struct Revision {
 
 impl Revision {
     pub(super) fn capture(p: &CheckedProgramData, profile: &ProfileHandle) -> Option<Self> {
-        if !p.residual.is_empty() {
-            return None;
-        }
         let sources = p.definition_sources.source_set();
         let mut hir = p.hir.program().clone();
         // Execution and diagnostics use forward origins. The inverse syntax
@@ -82,6 +80,7 @@ impl Revision {
             types: p.types.clone(),
             type_store: p.type_store.clone(),
             effects: Arc::new(effects),
+            residual: crate::residual::ResidualImage::capture(&p.residual)?,
             effect_registry: p.effect_registry.clone(),
             instances: p.native_instantiations.clone(),
             concurrency: p.concurrency.clone(),
@@ -191,9 +190,7 @@ impl Revision {
                 .collect(),
             definition_environment: env,
             frozen_agent_call_boundaries: self.frozen_agents,
-            residual: Arc::new(crate::residual::CheckedResidualPlans::empty_for_target(
-                self.options.residual_target.clone(),
-            )),
+            residual: Arc::new(self.residual.restore(&self.options.residual_target)?),
             compile_options: self.options,
             optimization_report: self.optimization,
             hir,
