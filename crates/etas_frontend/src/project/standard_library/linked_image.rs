@@ -1,12 +1,9 @@
 //! The link changes type arenas, invocation proofs and their origins. Keep those
 //! changes, reattaching them to the exact caller and SDK HIR on a later run.
-use super::{
-    catalog,
-    instantiation::{NativeInstantiation, NativeInstantiationPlan},
-};
+use super::instantiation::{NativeInstantiation, NativeInstantiationPlan};
 use crate::{
     CheckedProgram, CheckedProgramData, StandardLibrary,
-    code::definition::{DefinitionCatalog, ForeignOrigins},
+    code::definition::{ForeignOrigins, ForeignOwner},
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, sync::Arc};
@@ -152,7 +149,7 @@ impl LinkImage {
         sdk: &CheckedProgram,
     ) -> Option<(CheckedProgramData, CheckedProgram)> {
         let mut revisions: Vec<CheckedProgram> = Vec::with_capacity(self.nodes.len());
-        let mut catalogs = HashMap::<usize, Arc<DefinitionCatalog>>::new();
+        let mut owners = HashMap::new();
         // HIR clones used in foreign method proofs share the exact TypeFacts
         // and TypeStore allocations with their live caller.
         let mut declarations: Vec<_> = self.declarations.into_iter().map(Some).collect();
@@ -204,12 +201,13 @@ impl LinkImage {
                 program.effect_registry = effects;
             }
             program.foreign_type_bindings = Arc::new(node.origins.bind(|id| {
-                if let Some(catalog) = catalogs.get(&id) {
-                    return Some(catalog.clone());
-                }
-                let origin = Arc::new(catalog(revisions.get(id)?.clone()).ok()?);
-                catalogs.insert(id, origin.clone());
-                Some(origin)
+                let revision = revisions.get(id)?;
+                Some(
+                    owners
+                        .entry(id)
+                        .or_insert_with(|| ForeignOwner::restored(revision.clone()))
+                        .clone(),
+                )
             })?);
             revisions.push(Arc::new(program));
         }

@@ -49,7 +49,7 @@ pub(super) struct Revision {
 }
 
 impl Revision {
-    pub(super) fn capture(p: &CheckedProgramData) -> Option<Self> {
+    pub(super) fn capture(p: &CheckedProgramData, profile: &ProfileHandle) -> Option<Self> {
         if !p.residual.is_empty() {
             return None;
         }
@@ -59,11 +59,29 @@ impl Revision {
         // indexes belong to frontend/editor queries.
         hir.source_map.syntax_nodes = Default::default();
         hir.source_map.syntax_to_hir = Default::default();
+        // Per-statement and per-expression solver traces are used by frontend
+        // analysis. Runtime reachability reads expression summaries only at
+        // method dispatch sites. SDK linking also queries library flow sites.
+        let mut effects = p.effects.as_ref().clone();
+        effects.stmt_effects = HashMap::new();
+        effects.expr_effects.retain(|site, _| {
+            p.types.checked_method_calls.contains_key(site)
+                || p.types.library_flow_calls.contains_key(site)
+        });
+        effects.expr_effects.shrink_to_fit();
+        profile.counter(
+            "run.image.omitted_stmt_summaries",
+            p.effects.stmt_effects.len() as u64,
+        );
+        profile.counter(
+            "run.image.omitted_expr_summaries",
+            (p.effects.expr_effects.len() - effects.expr_effects.len()) as u64,
+        );
         Some(Self {
             hir: Arc::new(hir),
             types: p.types.clone(),
             type_store: p.type_store.clone(),
-            effects: p.effects.clone(),
+            effects: Arc::new(effects),
             effect_registry: p.effect_registry.clone(),
             instances: p.native_instantiations.clone(),
             concurrency: p.concurrency.clone(),

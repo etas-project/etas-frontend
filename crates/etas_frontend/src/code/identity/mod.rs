@@ -1286,7 +1286,7 @@ impl DefinitionIdentityIndex {
         }
         if let Some(bindings) = checked.foreign_type_bindings {
             for (target, identity, source, catalog) in bindings.effects() {
-                if catalog.native_effect_identity(source)? != identity {
+                if catalog?.native_effect_identity(source)? != identity {
                     return Err(ProjectionError::MissingIdentity(
                         "foreign checked effect".into(),
                     ));

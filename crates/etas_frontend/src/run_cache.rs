@@ -133,7 +133,7 @@ impl RunPreparationCache {
     }
     pub fn read_plan(&self, sdk: bool) -> Option<Vec<u8>> {
         if let Some(entry) = &self.entry {
-            return entry.plan(sdk).map(<[u8]>::to_vec);
+            return entry.plan(sdk);
         }
         self.read(
             if sdk { "std-plan" } else { "entry-plan" },
@@ -142,7 +142,7 @@ impl RunPreparationCache {
     }
     pub fn decode_plan<T>(&self, sdk: bool, decode: impl FnOnce(&[u8]) -> Option<T>) -> Option<T> {
         if let Some(entry) = &self.entry {
-            return decode(entry.plan(sdk)?);
+            return decode(&entry.plan(sdk)?);
         }
         decode(&self.read_plan(sdk)?)
     }

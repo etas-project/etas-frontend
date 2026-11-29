@@ -43,7 +43,7 @@ impl DefinitionCatalog {
         Some(bytes)
     }
 
-    pub(crate) fn from_run_image(checked: CheckedProgram, bytes: &[u8]) -> Option<Self> {
+    pub(crate) fn decode_run_image(bytes: &[u8]) -> Option<DefinitionCatalogData> {
         let Image {
             mut data,
             graphs,
@@ -64,9 +64,13 @@ impl DefinitionCatalog {
         if slots.next().is_some() {
             return None;
         }
-        Some(Self {
+        Some(data)
+    }
+
+    pub(crate) fn with_run_data(checked: CheckedProgram, data: DefinitionCatalogData) -> Self {
+        Self {
             checked,
             data: Arc::new(data),
-        })
+        }
     }
 }

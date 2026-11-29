@@ -22,7 +22,6 @@ struct Entry {
     registry: Vec<u8>,
     interface: RuntimeInterface,
     caller: Revision,
-    catalog: Option<Vec<u8>>,
     diagnostics: Vec<etas_core::Diagnostic>,
 }
 
@@ -97,12 +96,12 @@ pub struct CachedRunEntry {
 }
 
 impl Entry {
-    fn decode(bytes: &[u8], profile: &ProfileHandle) -> Option<(CachedRunEntry, Option<Vec<u8>>)> {
+    fn decode(bytes: &[u8], profile: &ProfileHandle) -> Option<CachedRunEntry> {
         let owner: Self = decode_prepared_value(bytes).ok()?;
         owner.restore(profile)
     }
 
-    fn restore(self, profile: &ProfileHandle) -> Option<(CachedRunEntry, Option<Vec<u8>>)> {
+    fn restore(self, profile: &ProfileHandle) -> Option<CachedRunEntry> {
         let dependencies = self
             .caller
             .sources
@@ -118,15 +117,12 @@ impl Entry {
         interface.restore_installed_validation(&registry);
         let mut caller = self.caller.restore(registry, profile, Some(&interface))?;
         caller.standard_library_interface = Some(interface);
-        Some((
-            CachedRunEntry {
-                catalog: None,
-                program: Arc::new(caller),
-                dependencies,
-                diagnostics: self.diagnostics,
-            },
-            self.catalog,
-        ))
+        Some(CachedRunEntry {
+            catalog: None,
+            program: Arc::new(caller),
+            dependencies,
+            diagnostics: self.diagnostics,
+        })
     }
 }
 
@@ -166,7 +162,7 @@ impl RunEntryCache {
             config,
         )
         .ok()?;
-        let mut inputs = blake3::Hasher::new_derive_key("etas.run-entry.v3");
+        let mut inputs = blake3::Hasher::new_derive_key("etas.run-entry.v4");
         bincode::serde::encode_into_std_write(
             (
                 slot.finalize().as_bytes(),
@@ -229,29 +225,44 @@ impl RunEntryCache {
         self.0.inputs.to_hex().to_string()
     }
 
-    fn decode(&self, mut bytes: Vec<u8>, profile: &ProfileHandle) -> Option<CachedRunEntry> {
-        let sdk_len = usize::try_from(u64::from_le_bytes(bytes.get(..8)?.try_into().ok()?)).ok()?;
-        let caller_len =
-            usize::try_from(u64::from_le_bytes(bytes.get(8..16)?.try_into().ok()?)).ok()?;
-        let sdk_end = 16usize.checked_add(sdk_len)?;
-        let plans_end = sdk_end.checked_add(caller_len)?;
-        let revisions = bytes.get(plans_end..)?;
-        let caller_size =
-            usize::try_from(u64::from_le_bytes(revisions.get(..8)?.try_into().ok()?)).ok()?;
-        let (caller_bytes, sdk_bytes) = revisions.get(8..)?.split_at_checked(caller_size)?;
-        let ((mut entry, catalog), sdk) = {
+    fn decode(&self, bytes: Vec<u8>, profile: &ProfileHandle) -> Option<CachedRunEntry> {
+        let (image, used): (EntryImage<'_>, _) =
+            bincode::serde::borrow_decode_from_slice(&bytes, bincode::config::standard()).ok()?;
+        if used != bytes.len() {
+            return None;
+        }
+
+        let (mut entry, sdk, definitions) = {
             let _span = profile.span("run.decode_entry", "driver");
-            if sdk_bytes.is_empty() {
-                (Entry::decode(caller_bytes, profile)?, None)
-            } else {
-                // Each revision owns its arena and trace codec. Only the recorded
-                // cross-revision bindings need both owners in memory.
-                std::thread::scope(|scope| {
-                    let library = scope.spawn(|| LinkedSdk::decode(sdk_bytes, profile));
-                    let caller = Entry::decode(caller_bytes, profile)?;
-                    Some((caller, Some(library.join().expect("SDK revision decoder")?)))
-                })?
-            }
+            std::thread::scope(|scope| {
+                let sdk = (!image.sdk_revision.is_empty()).then(|| {
+                    scope.spawn(|| {
+                        let _span = profile.span("run.decode_sdk_revision", "driver");
+                        LinkedSdk::decode(&unpack(image.sdk_revision)?, profile)
+                    })
+                });
+                let definitions = (!image.catalog.is_empty()).then(|| {
+                    scope.spawn(|| {
+                        let _span = profile.span("run.restore_definitions", "driver");
+                        crate::code::definition::DefinitionCatalog::decode_run_image(&unpack(
+                            image.catalog,
+                        )?)
+                    })
+                });
+                let entry = {
+                    let _span = profile.span("run.decode_caller_revision", "driver");
+                    Entry::decode(&unpack(image.caller_revision)?, profile)?
+                };
+                let sdk = match sdk {
+                    Some(job) => Some(job.join().expect("SDK revision decoder")?),
+                    None => None,
+                };
+                let definitions = match definitions {
+                    Some(job) => Some(job.join().expect("definition catalog decoder")?),
+                    None => None,
+                };
+                Some((entry, sdk, definitions))
+            })?
         };
         if let Some((program, owners)) = sdk {
             let _span = profile.span("run.restore_link_owners", "driver");
@@ -272,26 +283,22 @@ impl RunEntryCache {
                 ..base.as_ref().clone()
             }));
         }
-        bytes.truncate(plans_end);
         self.attach(
             &mut entry.program,
             EntryPlans::Ready {
-                bytes: bytes.into_boxed_slice(),
-                sdk_end,
+                sdk: image.sdk_layout.to_vec(),
+                caller: image.caller_layout.to_vec(),
             },
         );
-        if entry.program.requires_definition_catalog() != catalog.is_some() {
+        if entry.program.requires_definition_catalog() != definitions.is_some() {
             return None;
         }
-        if let Some(image) = catalog {
-            let _span = profile.span("run.restore_definitions", "driver");
-            entry.catalog = Some(Arc::new(
-                crate::code::definition::DefinitionCatalog::from_run_image(
-                    entry.program.clone(),
-                    &image,
-                )?,
-            ));
-        }
+        entry.catalog = definitions.map(|data| {
+            Arc::new(crate::code::definition::DefinitionCatalog::with_run_data(
+                entry.program.clone(),
+                data,
+            ))
+        });
         Some(entry)
     }
 }
@@ -305,13 +312,14 @@ fn eligible(program: &CheckedProgramData) -> bool {
 #[derive(Debug)]
 pub(super) enum EntryPlans {
     Building(std::sync::Mutex<Option<PendingEntry>>),
-    Ready { bytes: Box<[u8]>, sdk_end: usize },
+    Ready { sdk: Vec<u8>, caller: Vec<u8> },
 }
 
 #[derive(Debug)]
 pub(super) struct PendingEntry {
     caller_revision: Vec<u8>,
     sdk_revision: Vec<u8>,
+    catalog: Vec<u8>,
     needs_sdk: bool,
     sdk: Option<Vec<u8>>,
 }
@@ -323,10 +331,10 @@ impl PendingEntry {
         diagnostics: &[etas_core::Diagnostic],
         profile: &ProfileHandle,
     ) -> Option<Self> {
-        let caller = Revision::capture(checked)?;
+        let caller = Revision::capture(checked, profile)?;
         let sdk = if let Some(library) = &checked.standard_library {
             encode_prepared_value(&LinkedSdk {
-                program: Revision::capture(&library.program)?,
+                program: Revision::capture(&library.program, profile)?,
                 owners: crate::project::LinkImage::capture(
                     checked,
                     &library.program,
@@ -346,11 +354,6 @@ impl PendingEntry {
             )
             .ok()?,
             interface: RuntimeInterface::capture(interface, checked)?,
-            catalog: if checked.requires_definition_catalog() {
-                Some(crate::project::catalog(checked.clone()).ok()?.run_image()?)
-            } else {
-                None
-            },
             caller,
             diagnostics: diagnostics.to_vec(),
         })
@@ -360,34 +363,70 @@ impl PendingEntry {
             .standard_library
             .as_ref()
             .is_some_and(|lib| !lib.program.reachability.analysis_items.is_empty());
+        let catalog = if checked.requires_definition_catalog() {
+            crate::project::catalog(checked.clone()).ok()?.run_image()?
+        } else {
+            Vec::new()
+        };
         Some(PendingEntry {
-            caller_revision: bytes,
-            sdk_revision: sdk,
+            caller_revision: pack(&bytes, "caller_revision", profile)?,
+            sdk_revision: pack(&sdk, "sdk_revision", profile)?,
+            catalog: pack(&catalog, "definitions", profile)?,
             needs_sdk,
             sdk: None,
         })
     }
 
-    fn parts<'a>(
-        &'a self,
-        sdk: &'a [u8],
-        caller: &'a [u8],
-        lengths: &'a [[u8; 8]; 3],
-    ) -> [&'a [u8]; 7] {
-        [
-            &lengths[0],
-            &lengths[1],
-            sdk,
-            caller,
-            &lengths[2],
-            &self.caller_revision,
-            &self.sdk_revision,
-        ]
+    fn finish(&self, sdk: &[u8], caller: &[u8], profile: &ProfileHandle) -> Option<Vec<u8>> {
+        let sdk_layout = pack(sdk, "sdk_layout", profile)?;
+        let caller_layout = pack(caller, "caller_layout", profile)?;
+        bincode::serde::encode_to_vec(
+            EntryImage {
+                sdk_layout: &sdk_layout,
+                caller_layout: &caller_layout,
+                caller_revision: &self.caller_revision,
+                sdk_revision: &self.sdk_revision,
+                catalog: &self.catalog,
+            },
+            bincode::config::standard(),
+        )
+        .ok()
     }
+}
 
-    fn lengths(&self, sdk: &[u8], caller: &[u8]) -> [[u8; 8]; 3] {
-        [sdk.len(), caller.len(), self.caller_revision.len()].map(|n| (n as u64).to_le_bytes())
+// Section boundaries keep revision-local trace codecs independent and let the
+// interpreter consume each layout only when it prepares that program.
+#[derive(Serialize, Deserialize)]
+struct EntryImage<'a> {
+    sdk_layout: &'a [u8],
+    caller_layout: &'a [u8],
+    caller_revision: &'a [u8],
+    sdk_revision: &'a [u8],
+    catalog: &'a [u8],
+}
+
+fn pack(bytes: &[u8], section: &str, profile: &ProfileHandle) -> Option<Vec<u8>> {
+    let packed = if bytes.is_empty() {
+        Vec::new()
+    } else {
+        zstd::bulk::compress(bytes, 3).ok()?
+    };
+    if profile.is_enabled() {
+        profile.counter(format!("run.image.{section}.raw_bytes"), bytes.len() as u64);
+        profile.counter(
+            format!("run.image.{section}.stored_bytes"),
+            packed.len() as u64,
+        );
     }
+    Some(packed)
+}
+
+fn unpack(bytes: &[u8]) -> Option<Vec<u8>> {
+    let size = usize::try_from(zstd::zstd_safe::get_frame_content_size(bytes).ok()??).ok()?;
+    if size > 512 * 1024 * 1024 {
+        return None;
+    }
+    zstd::bulk::decompress(bytes, size).ok()
 }
 
 impl CachedRunEntry {
@@ -424,8 +463,9 @@ impl CachedRunEntry {
         if pending.needs_sdk && sdk_plan.is_empty() || caller_plan.is_empty() {
             return Err("missing prepared layouts for archived entry".into());
         }
-        let lengths = pending.lengths(sdk_plan, caller_plan);
-        Ok(pending.parts(sdk_plan, caller_plan, &lengths).concat())
+        pending
+            .finish(sdk_plan, caller_plan, profile)
+            .ok_or_else(|| "cannot encode prepared entry sections".into())
     }
 
     pub fn decode(bytes: Vec<u8>, profile: &ProfileHandle) -> Option<Self> {
@@ -440,15 +480,11 @@ impl CachedRunEntry {
 }
 
 impl EntryPlans {
-    pub(super) fn plan(&self, sdk: bool) -> Option<&[u8]> {
-        let Self::Ready { bytes, sdk_end } = self else {
+    pub(super) fn plan(&self, sdk_plan: bool) -> Option<Vec<u8>> {
+        let Self::Ready { sdk, caller } = self else {
             return None;
         };
-        if sdk {
-            Some(&bytes[16..*sdk_end]).filter(|plan| !plan.is_empty())
-        } else {
-            Some(&bytes[*sdk_end..])
-        }
+        unpack(if sdk_plan { sdk } else { caller })
     }
     pub(super) fn publish_plan(&self, cache: &RunPreparationCache, sdk: bool, bytes: &[u8]) {
         let Self::Building(pending) = self else {
@@ -469,15 +505,17 @@ impl EntryPlans {
             return;
         }
         let sdk = pending.sdk.as_deref().unwrap_or_default();
-        let lengths = pending.lengths(sdk, bytes);
-        cache.write_parts("run", cache.inputs, &pending.parts(sdk, bytes, &lengths));
+        if let Some(image) = pending.finish(sdk, bytes, &ProfileHandle::default()) {
+            cache.write_parts("run", cache.inputs, &[&image]);
+        }
     }
 }
 
 impl etas_core::memory::RetainedSize for EntryPlans {
     fn visit_retained<'a>(&'a self, visitor: &mut etas_core::memory::MemoryVisitor<'a>) {
-        if let Self::Ready { bytes, .. } = self {
-            bytes.visit_retained(visitor);
+        if let Self::Ready { sdk, caller } = self {
+            sdk.visit_retained(visitor);
+            caller.visit_retained(visitor);
         }
     }
 }

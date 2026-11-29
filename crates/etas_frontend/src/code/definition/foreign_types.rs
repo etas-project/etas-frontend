@@ -1,4 +1,7 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::HashMap,
+    sync::{Arc, OnceLock},
+};
 
 use etas_code::DefinitionKey;
 use etas_types::{CheckedSpecRef, TypeId, TypeStore};
@@ -16,29 +19,69 @@ pub(crate) struct ForeignTypeBindings {
     effects: HashMap<etas_effects::EffectTagId, ForeignEffectBinding>,
 }
 
+/// Origin proofs retain their exact checked revision. Rebuilding its full
+/// definition catalog is only necessary for a later identity projection.
+pub(crate) struct ForeignOwner {
+    program: crate::CheckedProgram,
+    catalog: OnceLock<Result<Arc<DefinitionCatalog>, String>>,
+}
+
+impl ForeignOwner {
+    fn live(catalog: &Arc<DefinitionCatalog>) -> Arc<Self> {
+        Arc::new(Self {
+            program: catalog.checked_program().clone(),
+            catalog: Ok(catalog.clone()).into(),
+        })
+    }
+
+    pub(crate) fn restored(program: crate::CheckedProgram) -> Arc<Self> {
+        Arc::new(Self {
+            program,
+            catalog: OnceLock::new(),
+        })
+    }
+
+    fn catalog(&self) -> Result<&DefinitionCatalog, ProjectionError> {
+        self.catalog
+            .get_or_init(|| crate::project::catalog(self.program.clone()).map(Arc::new))
+            .as_deref()
+            .map_err(|error| ProjectionError::Invalid(error.clone()))
+    }
+}
+
+impl etas_core::memory::RetainedSize for ForeignOwner {
+    fn visit_retained<'a>(&'a self, visitor: &mut etas_core::memory::MemoryVisitor<'a>) {
+        visitor.visit_shared_arc(&self.program);
+        if let Some(result) = self.catalog.get() {
+            result.visit_retained(visitor);
+        }
+    }
+}
+
 #[derive(Clone, etas_core::RetainedSize)]
 struct ForeignEffectBinding {
     identity: DefinitionKey,
     source: etas_effects::EffectTagId,
-    catalog: Arc<DefinitionCatalog>,
+    owner: Arc<ForeignOwner>,
 }
 
 #[derive(Clone, etas_core::RetainedSize)]
 struct ForeignTypeBinding {
     identity: DefinitionKey,
     source: TypeId,
-    catalog: Arc<DefinitionCatalog>,
+    owner: Arc<ForeignOwner>,
 }
 
 #[derive(Clone, etas_core::RetainedSize)]
 struct ForeignSpecBinding {
     source: CheckedSpecRef,
-    catalog: Arc<DefinitionCatalog>,
+    owner: Arc<ForeignOwner>,
 }
 
 #[derive(Clone, etas_core::RetainedSize)]
 struct ForeignMethodBinding {
-    catalog: Arc<DefinitionCatalog>,
+    item: etas_hir::HirItemId,
+    owner: Arc<ForeignOwner>,
     declaration: etas_types::method::MethodSignatureFact,
 }
 
@@ -82,7 +125,10 @@ impl ForeignTypeBindings {
                 continue;
             };
             if target_identity != &binding.identity
-                || binding.catalog.native_type_declaration(binding.source)
+                || binding
+                    .owner
+                    .catalog()?
+                    .native_type_declaration(binding.source)
                     != Some(&binding.identity)
             {
                 return Err(ProjectionError::MissingIdentity(format!(
@@ -134,6 +180,7 @@ impl ForeignTypeBindings {
             })?;
             result.specs.insert(identity.clone(), binding.clone());
         }
+        let owner = ForeignOwner::live(catalog);
         for (source, identity) in identities {
             control.checkpoint().map_err(|error| {
                 ProjectionError::Syntax(etas_code::syntax::SyntaxOperationError::Interrupted(error))
@@ -182,7 +229,7 @@ impl ForeignTypeBindings {
                 ForeignTypeBinding {
                     identity: identity.clone(),
                     source: *source,
-                    catalog: catalog.clone(),
+                    owner: owner.clone(),
                 },
             );
         }
@@ -195,6 +242,7 @@ impl ForeignTypeBindings {
         declarations: &[etas_types::method::MethodSignatureFact],
         control: &dyn PipelineExecutionControl,
     ) -> Result<(), ProjectionError> {
+        let owner = ForeignOwner::live(catalog);
         for declaration in declarations {
             let etas_types::method::MethodTarget::External { identity } = &declaration.target
             else {
@@ -220,7 +268,8 @@ impl ForeignTypeBindings {
             self.methods.insert(
                 identity.clone(),
                 ForeignMethodBinding {
-                    catalog: catalog.clone(),
+                    item,
+                    owner: owner.clone(),
                     declaration: declaration.clone(),
                 },
             );
@@ -237,13 +286,7 @@ impl ForeignTypeBindings {
         &etas_types::method::MethodSignatureFact,
     )> {
         let binding = self.methods.get(identity)?;
-        Some((
-            binding.catalog.checked_program(),
-            binding
-                .catalog
-                .item_owner(&etas_code::CallableId::method(identity.clone()))?,
-            &binding.declaration,
-        ))
+        Some((&binding.owner.program, binding.item, &binding.declaration))
     }
 
     pub(crate) fn methods(&self) -> impl Iterator<Item = &etas_code::MethodId> {
@@ -256,6 +299,7 @@ impl ForeignTypeBindings {
         mapping: &HashMap<CheckedSpecRef, CheckedSpecRef>,
         control: &dyn PipelineExecutionControl,
     ) -> Result<(), ProjectionError> {
+        let owner = ForeignOwner::live(catalog);
         for (source, target) in mapping {
             control.checkpoint().map_err(|error| {
                 ProjectionError::Syntax(etas_code::syntax::SyntaxOperationError::Interrupted(error))
@@ -287,7 +331,7 @@ impl ForeignTypeBindings {
                     .entry(identity.clone())
                     .or_insert_with(|| ForeignSpecBinding {
                         source: source.clone(),
-                        catalog: catalog.clone(),
+                        owner: owner.clone(),
                     });
             }
         }
@@ -296,7 +340,12 @@ impl ForeignTypeBindings {
 
     pub(crate) fn verifies_spec(&self, identity: &DefinitionKey) -> bool {
         self.specs.get(identity).is_some_and(|binding| {
-            binding.catalog.native_spec_identity(&binding.source).ok() == Some(identity)
+            binding
+                .owner
+                .catalog()
+                .and_then(|c| c.native_spec_identity(&binding.source))
+                .ok()
+                == Some(identity)
         })
     }
 
@@ -304,10 +353,16 @@ impl ForeignTypeBindings {
         let Some(binding) = self.specs.get(identity) else {
             return false;
         };
-        if binding.catalog.native_spec_identity(&binding.source).ok() != Some(identity) {
+        if binding
+            .owner
+            .catalog()
+            .and_then(|c| c.native_spec_identity(&binding.source))
+            .ok()
+            != Some(identity)
+        {
             return false;
         }
-        let checked = binding.catalog.checked_program();
+        let checked = &binding.owner.program;
         match &binding.source {
             CheckedSpecRef::Source(symbol) => checked
                 .types
@@ -356,7 +411,7 @@ impl ForeignTypeBindings {
             ForeignEffectBinding {
                 identity,
                 source,
-                catalog: catalog.clone(),
+                owner: ForeignOwner::live(catalog),
             },
         );
         Ok(())
@@ -369,7 +424,7 @@ impl ForeignTypeBindings {
             etas_effects::EffectTagId,
             &DefinitionKey,
             etas_effects::EffectTagId,
-            &DefinitionCatalog,
+            Result<&DefinitionCatalog, ProjectionError>,
         ),
     > {
         self.effects.iter().map(|(target, binding)| {
@@ -377,20 +432,27 @@ impl ForeignTypeBindings {
                 *target,
                 &binding.identity,
                 binding.source,
-                binding.catalog.as_ref(),
+                binding.owner.catalog(),
             )
         })
     }
 
     pub(crate) fn iter(
         &self,
-    ) -> impl Iterator<Item = (TypeId, &DefinitionKey, TypeId, &DefinitionCatalog)> {
+    ) -> impl Iterator<
+        Item = (
+            TypeId,
+            &DefinitionKey,
+            TypeId,
+            Result<&DefinitionCatalog, ProjectionError>,
+        ),
+    > {
         self.bindings.iter().map(|(target, binding)| {
             (
                 *target,
                 &binding.identity,
                 binding.source,
-                binding.catalog.as_ref(),
+                binding.owner.catalog(),
             )
         })
     }
@@ -405,6 +467,7 @@ pub(crate) struct ForeignOrigins {
     methods: Vec<(
         etas_code::MethodId,
         etas_types::method::MethodSignatureFact,
+        etas_hir::HirItemId,
         usize,
     )>,
     effects: Vec<(
@@ -424,25 +487,12 @@ impl ForeignTypeBindings {
             types: self
                 .bindings
                 .iter()
-                .map(|(id, b)| {
-                    Some((
-                        *id,
-                        b.identity.clone(),
-                        b.source,
-                        owner(b.catalog.checked_program())?,
-                    ))
-                })
+                .map(|(id, b)| Some((*id, b.identity.clone(), b.source, owner(&b.owner.program)?)))
                 .collect::<Option<_>>()?,
             specs: self
                 .specs
                 .iter()
-                .map(|(id, b)| {
-                    Some((
-                        id.clone(),
-                        b.source.clone(),
-                        owner(b.catalog.checked_program())?,
-                    ))
-                })
+                .map(|(id, b)| Some((id.clone(), b.source.clone(), owner(&b.owner.program)?)))
                 .collect::<Option<_>>()?,
             methods: self
                 .methods
@@ -451,21 +501,15 @@ impl ForeignTypeBindings {
                     Some((
                         id.clone(),
                         b.declaration.clone(),
-                        owner(b.catalog.checked_program())?,
+                        b.item,
+                        owner(&b.owner.program)?,
                     ))
                 })
                 .collect::<Option<_>>()?,
             effects: self
                 .effects
                 .iter()
-                .map(|(id, b)| {
-                    Some((
-                        *id,
-                        b.identity.clone(),
-                        b.source,
-                        owner(b.catalog.checked_program())?,
-                    ))
-                })
+                .map(|(id, b)| Some((*id, b.identity.clone(), b.source, owner(&b.owner.program)?)))
                 .collect::<Option<_>>()?,
         })
     }
@@ -474,7 +518,7 @@ impl ForeignTypeBindings {
 impl ForeignOrigins {
     pub(crate) fn bind(
         self,
-        mut owner: impl FnMut(usize) -> Option<Arc<DefinitionCatalog>>,
+        mut owner: impl FnMut(usize) -> Option<Arc<ForeignOwner>>,
     ) -> Option<ForeignTypeBindings> {
         Some(ForeignTypeBindings {
             bindings: self
@@ -486,7 +530,7 @@ impl ForeignOrigins {
                         ForeignTypeBinding {
                             identity,
                             source,
-                            catalog: owner(node)?,
+                            owner: owner(node)?,
                         },
                     ))
                 })
@@ -499,7 +543,7 @@ impl ForeignOrigins {
                         id,
                         ForeignSpecBinding {
                             source,
-                            catalog: owner(node)?,
+                            owner: owner(node)?,
                         },
                     ))
                 })
@@ -507,12 +551,13 @@ impl ForeignOrigins {
             methods: self
                 .methods
                 .into_iter()
-                .map(|(id, declaration, node)| {
+                .map(|(id, declaration, item, node)| {
                     Some((
                         id,
                         ForeignMethodBinding {
                             declaration,
-                            catalog: owner(node)?,
+                            item,
+                            owner: owner(node)?,
                         },
                     ))
                 })
@@ -526,7 +571,7 @@ impl ForeignOrigins {
                         ForeignEffectBinding {
                             identity,
                             source,
-                            catalog: owner(node)?,
+                            owner: owner(node)?,
                         },
                     ))
                 })
