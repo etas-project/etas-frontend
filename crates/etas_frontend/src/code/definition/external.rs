@@ -15,10 +15,11 @@ use crate::code::descriptor::ProjectionError;
 mod agents;
 pub(super) use agents::ExternalAgent;
 
-#[derive(Clone, PartialEq, Eq, etas_core::RetainedSize)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq, etas_core::RetainedSize)]
 pub(super) struct ExternalCallable {
     pub canonical: CallableId,
     pub header: CallableHeaderInfo,
+    #[serde(skip)]
     pub graph: DescriptorGraph,
     pub body: Option<Arc<etas_code::descriptor::CallableBodyInfo>>,
     pub snapshot: Option<etas_code::descriptor::DefinitionSnapshotInfo>,
@@ -105,6 +106,11 @@ impl DefinitionCatalog {
             .external_definition_origins()
             .iter()
             .filter_map(|metadata| metadata.descriptors.as_deref())
+            .filter(|set| {
+                standard
+                    .as_deref()
+                    .is_none_or(|sdk| !std::ptr::eq(*set, sdk))
+            })
             .chain(standard.as_deref())
         {
             let Some(headers) = &set.headers else {

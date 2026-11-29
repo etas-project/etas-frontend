@@ -32,6 +32,7 @@ pub(super) struct Revision {
     top_level_lets: crate::TopLevelLetFacts,
     entry: crate::ProjectEntryFact,
     reachability: crate::ReachabilityFacts,
+    frozen_agents: BTreeSet<etas_hir::HirItemId>,
     options: crate::ProjectCompileOptions,
     optimization: crate::HirOptimizationReport,
     env: Environment,
@@ -49,7 +50,7 @@ pub(super) struct Revision {
 
 impl Revision {
     pub(super) fn capture(p: &CheckedProgramData) -> Option<Self> {
-        if !p.residual.is_empty() || !p.frozen_agent_call_boundaries.is_empty() {
+        if !p.residual.is_empty() {
             return None;
         }
         let sources = p.definition_sources.source_set();
@@ -75,6 +76,7 @@ impl Revision {
             top_level_lets: p.top_level_lets.clone(),
             entry: p.entry_fact.clone(),
             reachability: p.reachability.clone(),
+            frozen_agents: p.frozen_agent_call_boundaries.clone(),
             options: p.compile_options.clone(),
             optimization: p.optimization_report.clone(),
             env: Environment::capture(p)?,
@@ -170,7 +172,7 @@ impl Revision {
                 .flat_map(|m| m.tool_schemas.iter().cloned())
                 .collect(),
             definition_environment: env,
-            frozen_agent_call_boundaries: BTreeSet::new(),
+            frozen_agent_call_boundaries: self.frozen_agents,
             residual: Arc::new(crate::residual::CheckedResidualPlans::empty_for_target(
                 self.options.residual_target.clone(),
             )),

@@ -14,8 +14,8 @@ pub struct ProjectedSignature {
     pub ty: TypeInfoRef,
 }
 
-/// Session-local correspondence, never serialized as a portable type identity.
-#[derive(Clone, Debug, etas_core::RetainedSize)]
+/// Revision-local correspondence. A run image restores it with its original type arena.
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, etas_core::RetainedSize)]
 pub struct NativeTypeOrigin {
     pub local: TypeId,
     pub scope: GenericOwner,

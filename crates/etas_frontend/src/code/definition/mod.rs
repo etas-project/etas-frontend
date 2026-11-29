@@ -31,6 +31,7 @@ pub(crate) use spec_correspondence::{
     CheckedTypeAndSpecPlanInput, SpecMaterializationInput, checked_type_and_spec_plan,
     declared_spec_symbols,
 };
+mod image;
 mod sources;
 mod store;
 mod tools;

@@ -13,9 +13,10 @@ use etas_types::{CheckedReflectionTarget, SymbolTypeFact};
 use super::{super::DefinitionCatalog, ExternalCallable};
 use crate::code::descriptor::ProjectionError;
 
-#[derive(Clone, PartialEq, Eq, etas_core::RetainedSize)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq, etas_core::RetainedSize)]
 pub(in crate::code::definition) struct ExternalAgent {
     pub header: AgentHeaderInfo,
+    #[serde(skip)]
     pub graph: DescriptorGraph,
     pub snapshot: Option<DefinitionSnapshotInfo>,
     pub callables: BTreeMap<CallableId, CallableHeaderInfo>,

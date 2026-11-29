@@ -18,20 +18,20 @@ use crate::{
     },
 };
 
-#[derive(Clone, etas_core::RetainedSize)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, etas_core::RetainedSize)]
 pub(super) struct NativeCallableSlot {
     pub canonical: CallableId,
     pub item: HirItemId,
     pub private_to: Option<HirModuleId>,
 }
 
-#[derive(Clone, etas_core::RetainedSize)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, etas_core::RetainedSize)]
 pub(super) struct CatalogCallable {
     pub header: CallableHeaderInfo,
     pub native: Arc<NativeCallableSlot>,
 }
 
-#[derive(Clone, etas_core::RetainedSize)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, etas_core::RetainedSize)]
 pub(super) struct CatalogAgent {
     pub header: AgentHeaderInfo,
     pub private_to: Option<HirModuleId>,
@@ -50,10 +50,11 @@ pub struct DefinitionCatalog {
 }
 
 /// Immutable definition indices shared by views of the same checked revision.
-#[derive(Clone, etas_core::RetainedSize)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, etas_core::RetainedSize)]
 pub struct DefinitionCatalogData {
     pub(super) origins: Arc<DefinitionOrigins>,
     pub(super) identities: DefinitionIdentityIndex,
+    #[serde(skip)]
     pub(super) graph: DescriptorGraph,
     pub(super) type_origins: Vec<crate::code::descriptor::NativeTypeOrigin>,
     pub(super) callables: BTreeMap<CallableId, CatalogCallable>,

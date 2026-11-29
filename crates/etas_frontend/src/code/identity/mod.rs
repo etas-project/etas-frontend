@@ -69,7 +69,7 @@ pub fn standard_definition_key(
 
 /// Package owners supply canonical origin/lock identities. No filesystem lookup
 /// or conversion from a package's display name happens during projection.
-#[derive(Clone, PartialEq, Eq, etas_core::RetainedSize)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq, etas_core::RetainedSize)]
 pub struct DefinitionOrigins {
     pub source_modules: HashMap<HirModuleId, SourceModuleOrigin>,
     pub standard_package: PackageKey,
@@ -567,7 +567,7 @@ fn module_path_in(
         .unwrap_or_default())
 }
 
-#[derive(Clone, etas_core::RetainedSize)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, etas_core::RetainedSize)]
 pub(crate) struct TypeDeclaration {
     pub identity: DefinitionKey,
     pub parameters: Vec<GenericDeclaration>,
@@ -576,7 +576,7 @@ pub(crate) struct TypeDeclaration {
     pub standard: Option<etas_std::StdSymbolId>,
 }
 
-#[derive(Clone, PartialEq, Eq, etas_core::RetainedSize)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq, etas_core::RetainedSize)]
 pub(crate) struct GenericDeclaration {
     pub name: String,
     pub subject: Option<TypeId>,
@@ -600,13 +600,13 @@ impl From<&etas_types::CallableGenericParam> for GenericDeclaration {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, etas_core::RetainedSize)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, PartialEq, Eq, etas_core::RetainedSize)]
 pub(crate) enum BoundDeclaration {
     Checked(CheckedSpecBound),
     Standard(etas_std::StdSpecRef),
 }
 
-#[derive(Clone, etas_core::RetainedSize)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, etas_core::RetainedSize)]
 pub struct DefinitionIdentityIndex {
     standard_package: PackageKey,
     module_packages: HashMap<HirModuleId, PackageKey>,
@@ -623,7 +623,7 @@ pub struct DefinitionIdentityIndex {
     effect_tags: HashMap<etas_effects::EffectTagId, DefinitionKey>,
 }
 
-#[derive(Clone, etas_core::RetainedSize)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, etas_core::RetainedSize)]
 struct MethodPath {
     inherent: bool,
     callable: Option<CallableId>,

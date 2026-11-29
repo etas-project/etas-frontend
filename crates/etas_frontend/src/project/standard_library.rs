@@ -776,7 +776,7 @@ impl etas_utils::PipelineExecutionControl for Continue {
     }
 }
 
-fn catalog(program: crate::CheckedProgram) -> Result<DefinitionCatalog, String> {
+pub(crate) fn catalog(program: crate::CheckedProgram) -> Result<DefinitionCatalog, String> {
     let origins = DefinitionOrigins {
         source_modules: DefinitionOrigins::checked_source_modules(&program)
             .map_err(|e| e.to_string())?,

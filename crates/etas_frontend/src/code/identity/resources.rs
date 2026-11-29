@@ -16,8 +16,12 @@ impl DefinitionIdentityIndex {
             let Some(root) = self.symbol(*symbol) else {
                 continue;
             };
-            let Some((prefix, _)) = self.paths.iter().find(|(prefix, key)| {
-                *key == root && path.starts_with(prefix) && path.len() > prefix.len()
+            let Some((prefix, _)) = (1..path.len()).find_map(|length| {
+                let prefix = &path[..length];
+                self.paths
+                    .get(prefix)
+                    .filter(|key| *key == root)
+                    .map(|key| (prefix, key))
             }) else {
                 continue;
             };
