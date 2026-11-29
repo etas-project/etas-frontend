@@ -3,7 +3,7 @@
 use super::instantiation::{NativeInstantiation, NativeInstantiationPlan};
 use crate::{
     CheckedProgram, CheckedProgramData, StandardLibrary,
-    code::definition::{ForeignOrigins, ForeignOwner},
+    code::definition::{ForeignIdentities, ForeignOrigins, ForeignOwner},
 };
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, sync::Arc};
@@ -16,6 +16,7 @@ struct Revision {
     types: Option<usize>,
     effects: Option<Arc<etas_effects::EffectRegistry>>,
     origins: ForeignOrigins,
+    identities: ForeignIdentities,
 }
 
 // These are exactly the declaration tables extended by the foreign type graph.
@@ -100,9 +101,11 @@ impl LinkImage {
             return None;
         }
         let base = if is_sdk { sdk.as_ref() } else { caller };
-        let origins = program
-            .foreign_type_bindings
-            .origins(|owner| self.record(owner, caller, sdk, known))?;
+        let origins = program.foreign_type_bindings.origins(|owner, slot| {
+            let id = self.record(&owner.program, caller, sdk, known)?;
+            owner.record(slot, &mut self.nodes[id].identities)?;
+            Some(id)
+        })?;
         let facts = &program.types;
         let types = (!Arc::ptr_eq(facts, &base.types)).then(|| {
             *known
@@ -139,6 +142,7 @@ impl LinkImage {
             effects: (!Arc::ptr_eq(&program.effect_registry, &base.effect_registry))
                 .then(|| program.effect_registry.clone()),
             origins,
+            identities: Default::default(),
         });
         known.revisions.insert(ptr, index);
         Some(index)
@@ -148,8 +152,7 @@ impl LinkImage {
         caller: &CheckedProgramData,
         sdk: &CheckedProgram,
     ) -> Option<(CheckedProgramData, CheckedProgram)> {
-        let mut revisions: Vec<CheckedProgram> = Vec::with_capacity(self.nodes.len());
-        let mut owners = HashMap::new();
+        let mut revisions: Vec<Arc<ForeignOwner>> = Vec::with_capacity(self.nodes.len());
         // HIR clones used in foreign method proofs share the exact TypeFacts
         // and TypeStore allocations with their live caller.
         let mut declarations: Vec<_> = self.declarations.into_iter().map(Some).collect();
@@ -200,20 +203,13 @@ impl LinkImage {
             if let Some(effects) = node.effects {
                 program.effect_registry = effects;
             }
-            program.foreign_type_bindings = Arc::new(node.origins.bind(|id| {
-                let revision = revisions.get(id)?;
-                Some(
-                    owners
-                        .entry(id)
-                        .or_insert_with(|| ForeignOwner::restored(revision.clone()))
-                        .clone(),
-                )
-            })?);
-            revisions.push(Arc::new(program));
+            program.foreign_type_bindings =
+                Arc::new(node.origins.bind(|id| revisions.get(id).cloned())?);
+            revisions.push(ForeignOwner::restored(Arc::new(program), node.identities));
         }
         Some((
-            revisions.get(self.caller)?.as_ref().clone(),
-            revisions.get(self.library)?.clone(),
+            revisions.get(self.caller)?.program.as_ref().clone(),
+            revisions.get(self.library)?.program.clone(),
         ))
     }
 }

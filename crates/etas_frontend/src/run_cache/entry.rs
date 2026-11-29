@@ -405,7 +405,12 @@ struct EntryImage<'a> {
     catalog: &'a [u8],
 }
 
+const MAX_SECTION_BYTES: usize = 512 * 1024 * 1024;
+
 fn pack(bytes: &[u8], section: &str, profile: &ProfileHandle) -> Option<Vec<u8>> {
+    if bytes.len() > MAX_SECTION_BYTES {
+        return None;
+    }
     let packed = if bytes.is_empty() {
         Vec::new()
     } else {
@@ -423,7 +428,7 @@ fn pack(bytes: &[u8], section: &str, profile: &ProfileHandle) -> Option<Vec<u8>>
 
 fn unpack(bytes: &[u8]) -> Option<Vec<u8>> {
     let size = usize::try_from(zstd::zstd_safe::get_frame_content_size(bytes).ok()??).ok()?;
-    if size > 512 * 1024 * 1024 {
+    if size > MAX_SECTION_BYTES {
         return None;
     }
     zstd::bulk::decompress(bytes, size).ok()

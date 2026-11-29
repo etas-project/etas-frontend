@@ -1,7 +1,4 @@
-use std::{
-    collections::HashMap,
-    sync::{Arc, OnceLock},
-};
+use std::{collections::HashMap, sync::Arc};
 
 use etas_code::DefinitionKey;
 use etas_types::{CheckedSpecRef, TypeId, TypeStore};
@@ -19,42 +16,88 @@ pub(crate) struct ForeignTypeBindings {
     effects: HashMap<etas_effects::EffectTagId, ForeignEffectBinding>,
 }
 
-/// Origin proofs retain their exact checked revision. Rebuilding its full
-/// definition catalog is only necessary for a later identity projection.
+/// A link references a few immutable source declarations. Archive their exact
+/// identities with the owning revision so replay uses the same proof lookup as
+/// the compiler without reconstructing a reflection catalog.
+#[derive(Default, serde::Serialize, serde::Deserialize, etas_core::RetainedSize)]
+pub(crate) struct ForeignIdentities {
+    types: HashMap<TypeId, DefinitionKey>,
+    specs: HashMap<CheckedSpecRef, DefinitionKey>,
+    effects: HashMap<etas_effects::EffectTagId, DefinitionKey>,
+}
+
+pub(crate) enum ForeignSlot<'a> {
+    Type(TypeId),
+    Spec(&'a CheckedSpecRef),
+    Effect(etas_effects::EffectTagId),
+    Method,
+}
+
+#[derive(etas_core::RetainedSize)]
+enum SourceIdentities {
+    Live(Arc<DefinitionCatalog>),
+    Archived(ForeignIdentities),
+}
+
+#[derive(etas_core::RetainedSize)]
 pub(crate) struct ForeignOwner {
-    program: crate::CheckedProgram,
-    catalog: OnceLock<Result<Arc<DefinitionCatalog>, String>>,
+    pub(crate) program: crate::CheckedProgram,
+    identities: SourceIdentities,
 }
 
 impl ForeignOwner {
     fn live(catalog: &Arc<DefinitionCatalog>) -> Arc<Self> {
         Arc::new(Self {
             program: catalog.checked_program().clone(),
-            catalog: Ok(catalog.clone()).into(),
+            identities: SourceIdentities::Live(catalog.clone()),
         })
     }
 
-    pub(crate) fn restored(program: crate::CheckedProgram) -> Arc<Self> {
+    pub(crate) fn restored(
+        program: crate::CheckedProgram,
+        identities: ForeignIdentities,
+    ) -> Arc<Self> {
         Arc::new(Self {
             program,
-            catalog: OnceLock::new(),
+            identities: SourceIdentities::Archived(identities),
         })
     }
 
-    fn catalog(&self) -> Result<&DefinitionCatalog, ProjectionError> {
-        self.catalog
-            .get_or_init(|| crate::project::catalog(self.program.clone()).map(Arc::new))
-            .as_deref()
-            .map_err(|error| ProjectionError::Invalid(error.clone()))
-    }
-}
-
-impl etas_core::memory::RetainedSize for ForeignOwner {
-    fn visit_retained<'a>(&'a self, visitor: &mut etas_core::memory::MemoryVisitor<'a>) {
-        visitor.visit_shared_arc(&self.program);
-        if let Some(result) = self.catalog.get() {
-            result.visit_retained(visitor);
+    fn type_identity(&self, ty: TypeId) -> Option<&DefinitionKey> {
+        match &self.identities {
+            SourceIdentities::Live(catalog) => catalog.native_type_declaration(ty),
+            SourceIdentities::Archived(proofs) => proofs.types.get(&ty),
         }
+    }
+    fn spec_identity<'a>(&'a self, spec: &'a CheckedSpecRef) -> Option<&'a DefinitionKey> {
+        match &self.identities {
+            SourceIdentities::Live(catalog) => catalog.native_spec_identity(spec).ok(),
+            SourceIdentities::Archived(proofs) => proofs.specs.get(spec),
+        }
+    }
+    fn effect_identity(&self, effect: etas_effects::EffectTagId) -> Option<&DefinitionKey> {
+        match &self.identities {
+            SourceIdentities::Live(catalog) => catalog.native_effect_identity(effect).ok(),
+            SourceIdentities::Archived(proofs) => proofs.effects.get(&effect),
+        }
+    }
+
+    pub(crate) fn record(&self, slot: ForeignSlot<'_>, into: &mut ForeignIdentities) -> Option<()> {
+        match slot {
+            ForeignSlot::Type(ty) => {
+                into.types.insert(ty, self.type_identity(ty)?.clone());
+            }
+            ForeignSlot::Spec(spec) => {
+                into.specs
+                    .insert(spec.clone(), self.spec_identity(spec)?.clone());
+            }
+            ForeignSlot::Effect(effect) => {
+                into.effects
+                    .insert(effect, self.effect_identity(effect)?.clone());
+            }
+            ForeignSlot::Method => {} // Its checked source item is stored directly on the binding.
+        }
+        Some(())
     }
 }
 
@@ -125,11 +168,7 @@ impl ForeignTypeBindings {
                 continue;
             };
             if target_identity != &binding.identity
-                || binding
-                    .owner
-                    .catalog()?
-                    .native_type_declaration(binding.source)
-                    != Some(&binding.identity)
+                || binding.owner.type_identity(binding.source) != Some(&binding.identity)
             {
                 return Err(ProjectionError::MissingIdentity(format!(
                     "foreign checked type {source:?}"
@@ -339,27 +378,16 @@ impl ForeignTypeBindings {
     }
 
     pub(crate) fn verifies_spec(&self, identity: &DefinitionKey) -> bool {
-        self.specs.get(identity).is_some_and(|binding| {
-            binding
-                .owner
-                .catalog()
-                .and_then(|c| c.native_spec_identity(&binding.source))
-                .ok()
-                == Some(identity)
-        })
+        self.specs
+            .get(identity)
+            .is_some_and(|binding| binding.owner.spec_identity(&binding.source) == Some(identity))
     }
 
     pub(crate) fn verifies_marker_spec(&self, identity: &DefinitionKey) -> bool {
         let Some(binding) = self.specs.get(identity) else {
             return false;
         };
-        if binding
-            .owner
-            .catalog()
-            .and_then(|c| c.native_spec_identity(&binding.source))
-            .ok()
-            != Some(identity)
-        {
+        if binding.owner.spec_identity(&binding.source) != Some(identity) {
             return false;
         }
         let checked = &binding.owner.program;
@@ -417,44 +445,27 @@ impl ForeignTypeBindings {
         Ok(())
     }
 
+    /// Each binding carries both the projected identity and its source proof.
     pub(crate) fn effects(
         &self,
     ) -> impl Iterator<
         Item = (
             etas_effects::EffectTagId,
             &DefinitionKey,
-            etas_effects::EffectTagId,
-            Result<&DefinitionCatalog, ProjectionError>,
+            Option<&DefinitionKey>,
         ),
     > {
-        self.effects.iter().map(|(target, binding)| {
-            (
-                *target,
-                &binding.identity,
-                binding.source,
-                binding.owner.catalog(),
-            )
-        })
+        self.effects
+            .iter()
+            .map(|(target, b)| (*target, &b.identity, b.owner.effect_identity(b.source)))
     }
 
     pub(crate) fn iter(
         &self,
-    ) -> impl Iterator<
-        Item = (
-            TypeId,
-            &DefinitionKey,
-            TypeId,
-            Result<&DefinitionCatalog, ProjectionError>,
-        ),
-    > {
-        self.bindings.iter().map(|(target, binding)| {
-            (
-                *target,
-                &binding.identity,
-                binding.source,
-                binding.owner.catalog(),
-            )
-        })
+    ) -> impl Iterator<Item = (TypeId, &DefinitionKey, Option<&DefinitionKey>)> {
+        self.bindings
+            .iter()
+            .map(|(target, b)| (*target, &b.identity, b.owner.type_identity(b.source)))
     }
 }
 
@@ -481,18 +492,31 @@ pub(crate) struct ForeignOrigins {
 impl ForeignTypeBindings {
     pub(crate) fn origins(
         &self,
-        mut owner: impl FnMut(&crate::CheckedProgram) -> Option<usize>,
+        mut owner: impl FnMut(&ForeignOwner, ForeignSlot<'_>) -> Option<usize>,
     ) -> Option<ForeignOrigins> {
         Some(ForeignOrigins {
             types: self
                 .bindings
                 .iter()
-                .map(|(id, b)| Some((*id, b.identity.clone(), b.source, owner(&b.owner.program)?)))
+                .map(|(id, b)| {
+                    Some((
+                        *id,
+                        b.identity.clone(),
+                        b.source,
+                        owner(&b.owner, ForeignSlot::Type(b.source))?,
+                    ))
+                })
                 .collect::<Option<_>>()?,
             specs: self
                 .specs
                 .iter()
-                .map(|(id, b)| Some((id.clone(), b.source.clone(), owner(&b.owner.program)?)))
+                .map(|(id, b)| {
+                    Some((
+                        id.clone(),
+                        b.source.clone(),
+                        owner(&b.owner, ForeignSlot::Spec(&b.source))?,
+                    ))
+                })
                 .collect::<Option<_>>()?,
             methods: self
                 .methods
@@ -502,14 +526,21 @@ impl ForeignTypeBindings {
                         id.clone(),
                         b.declaration.clone(),
                         b.item,
-                        owner(&b.owner.program)?,
+                        owner(&b.owner, ForeignSlot::Method)?,
                     ))
                 })
                 .collect::<Option<_>>()?,
             effects: self
                 .effects
                 .iter()
-                .map(|(id, b)| Some((*id, b.identity.clone(), b.source, owner(&b.owner.program)?)))
+                .map(|(id, b)| {
+                    Some((
+                        *id,
+                        b.identity.clone(),
+                        b.source,
+                        owner(&b.owner, ForeignSlot::Effect(b.source))?,
+                    ))
+                })
                 .collect::<Option<_>>()?,
         })
     }

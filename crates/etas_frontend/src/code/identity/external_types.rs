@@ -39,8 +39,8 @@ impl DefinitionIdentityIndex {
                 ));
             }
         }
-        for (ty, identity, source, catalog) in bindings.iter() {
-            if catalog?.native_type_declaration(source) != Some(identity)
+        for (ty, identity, source_identity) in bindings.iter() {
+            if source_identity != Some(identity)
                 || checked.type_store.nominal_identity(ty) != Some(identity)
             {
                 return Err(ProjectionError::MissingIdentity(format!(

@@ -13,7 +13,9 @@ mod contract;
 mod environment;
 mod external;
 mod foreign_types;
-pub(crate) use foreign_types::{ForeignOrigins, ForeignOwner, ForeignTypeBindings};
+pub(crate) use foreign_types::{
+    ForeignIdentities, ForeignOrigins, ForeignOwner, ForeignTypeBindings,
+};
 mod headers;
 mod type_methods;
 pub(crate) use headers::{inherent_method_identities, method_identities_from_input};
