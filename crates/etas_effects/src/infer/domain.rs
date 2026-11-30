@@ -1501,6 +1501,9 @@ impl From<RuntimeRequirementReason> for InterpreterSupport {
             RuntimeRequirementReason::Compiler => {
                 Self::RequiresHost(HostRequirementSet::one(HostRequirementKind::Compiler))
             }
+            RuntimeRequirementReason::Clipboard => {
+                Self::RequiresHost(HostRequirementSet::one(HostRequirementKind::Clipboard))
+            }
             RuntimeRequirementReason::RuntimeHandler => Self::RequiresInterpreterOrchestration(
                 InterpreterOrchestrationRequirementSet::feature(
                     InterpreterFeatureKind::EffectHandler,
@@ -1534,6 +1537,7 @@ impl RuntimeRequirementReason {
             Self::Command => Some(HostRequirementKind::Command),
             Self::SecretAccess => Some(HostRequirementKind::SecretAccess),
             Self::Compiler => Some(HostRequirementKind::Compiler),
+            Self::Clipboard => Some(HostRequirementKind::Clipboard),
             Self::Checkpoint | Self::RuntimeHandler | Self::TaskScheduler => None,
         }
     }
@@ -1747,6 +1751,7 @@ pub enum HostRequirementKind {
     Command,
     SecretAccess,
     Compiler,
+    Clipboard,
 }
 
 #[derive(
@@ -1793,6 +1798,7 @@ pub enum RuntimeRequirementReason {
     Compiler,
     RuntimeHandler,
     TaskScheduler,
+    Clipboard,
 }
 
 #[derive(
