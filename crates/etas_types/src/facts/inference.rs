@@ -8,9 +8,16 @@ pub struct CheckedAgentInferenceFact {
     pub agent: HirItemId,
     pub method: SymbolId,
     pub prompt: HirExprId,
+    pub model: Option<HirExprId>,
     pub output: crate::TypeId,
     pub schema: crate::TypeId,
     pub action_symbol: SymbolId,
+}
+
+impl CheckedAgentInferenceFact {
+    pub fn routed_operands(&self) -> Option<[HirExprId; 2]> {
+        Some([self.prompt, self.model?])
+    }
 }
 
 #[derive(

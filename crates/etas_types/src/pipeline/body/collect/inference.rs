@@ -39,6 +39,12 @@ pub(super) fn collect_inference<E>(
     let [prompt_expected, schema] = signature.params.as_slice() else {
         unreachable!("validated agent inference action signature");
     };
+    let (args, model) = match args.split_last() {
+        Some((HirArg::Named { name, value, .. }, operands)) if name == "model" => {
+            (operands, Some(*value))
+        }
+        _ => (args, None),
+    };
     let mut prompt = None;
     for arg in args {
         let (value, valid_name) = match arg {
@@ -49,6 +55,16 @@ pub(super) fn collect_inference<E>(
         if args.len() == 1 && valid_name {
             prompt = Some((value, ty));
         }
+    }
+    if let Some(model) = model {
+        let string = ctx.primitive(crate::PrimitiveType::String);
+        let actual = super::expr::collect_expr(ctx, model, Some(string))?;
+        ctx.emit(TypeConstraint::Assignable {
+            from: actual,
+            to: string,
+            origin: ConstraintOrigin { span },
+            reason: crate::AssignabilityReason::Other,
+        });
     }
     let Some((prompt, prompt_type)) = prompt else {
         ctx.state.validations.push(ValidationRequest::Diagnostic {
@@ -82,6 +98,7 @@ pub(super) fn collect_inference<E>(
         owner: ctx.state.item,
         prompt,
         prompt_type,
+        model,
         expected_prompt: *prompt_expected,
         output,
         schema,

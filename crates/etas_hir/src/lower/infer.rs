@@ -9,11 +9,28 @@ impl LowerCtx {
         scope: ScopeId,
         item: HirItemId,
     ) -> Vec<HirArg> {
-        let args: Vec<_> = infer
+        let mut args: Vec<_> = infer
             .args
             .iter()
             .map(|arg| self.lower_arg(arg, scope, item))
             .collect();
+        let model = if matches!(args.last(), Some(HirArg::Named { name, .. }) if name == "model") {
+            args.pop()
+        } else {
+            None
+        };
+        let mut prompt = self.lower_infer_prompt(args, infer.span, scope, item);
+        prompt.extend(model);
+        prompt
+    }
+
+    fn lower_infer_prompt(
+        &mut self,
+        args: Vec<HirArg>,
+        span: etas_core::Span,
+        scope: ScopeId,
+        item: HirItemId,
+    ) -> Vec<HirArg> {
         let [first, second] = args.as_slice() else {
             return args;
         };
@@ -27,7 +44,6 @@ impl LowerCtx {
 
         // Bind both operands in source order before calling new().system(...).data(...).
         // These names cannot be spelled as Etas identifiers.
-        let span = infer.span;
         let block = self.lower_block(
             &ast::Block {
                 stmts: vec![],
