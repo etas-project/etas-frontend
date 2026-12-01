@@ -1044,7 +1044,7 @@ impl<'a> TypeSubstitutionEngine<'a> {
         original: TypeId,
         specialized: Type,
     ) -> Result<TypeId, TypeSubstitutionError> {
-        if !self.is_relocation() && self.require_type(original)? == specialized {
+        if !self.is_relocation() && self.input_store().get(original) == Some(&specialized) {
             return Ok(original);
         }
         let result = match &mut self.target {
@@ -1053,9 +1053,7 @@ impl<'a> TypeSubstitutionEngine<'a> {
                 let found = if let Some(lookup) = self.existing_lookup {
                     lookup.resolve_substitution(store, &specialized)
                 } else {
-                    store
-                        .iter()
-                        .find_map(|(id, candidate)| (candidate == &specialized).then_some(id))
+                    store.existing_structural_type(&specialized)
                 };
                 found.ok_or(TypeSubstitutionError::UnmaterializedType(specialized))
             }

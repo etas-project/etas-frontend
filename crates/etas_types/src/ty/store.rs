@@ -255,6 +255,7 @@ impl SharedTypeBase {
 
 #[derive(Debug, Default, etas_core::RetainedSize)]
 pub struct TypeStore {
+    checked_lookup: CheckedTypeLookup,
     specializations: Option<Box<Specializations>>,
     base: Option<SharedTypeBase>,
     types: Vec<Type>,
@@ -263,30 +264,60 @@ pub struct TypeStore {
     parameter_ids: HashMap<CanonicalTypeParameterIdentity, TypeId>,
 }
 
+/// Populated on demand for an already checked program. A mutable compiler
+/// store continues to use its interner and its explicit inference index.
+#[derive(Debug, Default)]
+struct CheckedTypeLookup(std::sync::OnceLock<Arc<TypePrefixIndex>>);
+
+impl etas_core::memory::RetainedSize for CheckedTypeLookup {
+    fn visit_retained<'a>(&'a self, visitor: &mut etas_core::memory::MemoryVisitor<'a>) {
+        if let Some(index) = self.0.get() {
+            visitor.visit_shared_arc(index);
+        }
+    }
+}
+
 /// Program-local lookup only. Hash collisions are resolved by full Type equality.
 /// The index borrows no mutable interner and does not copy aggregate type nodes.
 #[derive(Debug)]
 pub struct TypeLookupIndex {
-    base: Option<SharedTypeBase>,
-    first: HashMap<u64, TypeId>,
-    collisions: HashMap<u64, Vec<TypeId>>,
-    indexed_len: usize,
+    prefix: Arc<TypePrefixIndex>,
     materializing: bool,
     appended: std::sync::Mutex<(usize, HashMap<Type, TypeId>)>,
 }
 
+#[derive(Debug, Clone, etas_core::RetainedSize)]
+struct TypePrefixIndex {
+    base: Option<SharedTypeBase>,
+    first: HashMap<u64, TypeId>,
+    collisions: HashMap<u64, Vec<TypeId>>,
+    indexed_len: usize,
+}
+
 impl TypeLookupIndex {
     pub fn new(store: &TypeStore) -> Self {
-        let mut index = Self {
-            base: store.base.clone(),
-            first: HashMap::with_capacity(store.types.len()),
-            collisions: HashMap::new(),
-            indexed_len: store.base_len(),
+        Self {
+            prefix: store
+                .checked_lookup
+                .0
+                .get()
+                .cloned()
+                .unwrap_or_else(|| Arc::new(TypePrefixIndex::new(store))),
             materializing: false,
             appended: Default::default(),
-        };
-        index.include_appended_types(store);
-        index
+        }
+    }
+
+    /// Share the frozen index with substitutions that validate callable
+    /// signatures and host values in the same checked program.
+    pub fn for_checked(store: &TypeStore) -> Self {
+        if store.specializations.is_none() {
+            store
+                .checked_lookup
+                .0
+                .get_or_init(|| Arc::new(TypePrefixIndex::new(store)));
+        }
+        Self::new(store)
     }
 
     /// Only the Effect inference index can publish checked structural substitutions.
@@ -315,6 +346,44 @@ impl TypeLookupIndex {
     /// Extend the index after interning new types in the same store. Indexed
     /// types, including their canonical identities, must remain unchanged.
     pub fn include_appended_types(&mut self, store: &TypeStore) {
+        if self.prefix.indexed_len < store.len() {
+            Arc::make_mut(&mut self.prefix).include_appended_types(store);
+        }
+    }
+
+    pub fn get(&self, store: &TypeStore, ty: &Type) -> Option<TypeId> {
+        if let Some(id) = self.prefix.get(store, ty) {
+            return Some(id);
+        }
+        let session = store.specializations.as_ref()?;
+        let mut appended = self.appended.lock().unwrap();
+        let (indexed, ids) = &mut *appended;
+        let prefix = store.prefix_len();
+        let end = prefix + session.len();
+        for index in (*indexed).max(prefix)..end {
+            ids.insert(
+                session.get(index - prefix).unwrap().clone(),
+                TypeId(index as u32),
+            );
+        }
+        *indexed = end;
+        ids.get(ty).copied()
+    }
+}
+
+impl TypePrefixIndex {
+    fn new(store: &TypeStore) -> Self {
+        let mut index = Self {
+            base: store.base.clone(),
+            first: HashMap::with_capacity(store.types.len()),
+            collisions: HashMap::new(),
+            indexed_len: store.base_len(),
+        };
+        index.include_appended_types(store);
+        index
+    }
+
+    fn include_appended_types(&mut self, store: &TypeStore) {
         let end = store.len();
         for index in self.indexed_len..end {
             let id = TypeId(index as u32);
@@ -334,26 +403,7 @@ impl TypeLookupIndex {
         self.indexed_len = end;
     }
 
-    pub fn get(&self, store: &TypeStore, ty: &Type) -> Option<TypeId> {
-        if let Some(id) = self.prefix_id(store, ty) {
-            return Some(id);
-        }
-        let session = store.specializations.as_ref()?;
-        let mut appended = self.appended.lock().unwrap();
-        let (indexed, ids) = &mut *appended;
-        let prefix = store.prefix_len();
-        let end = prefix + session.len();
-        for index in (*indexed).max(prefix)..end {
-            ids.insert(
-                session.get(index - prefix).unwrap().clone(),
-                TypeId(index as u32),
-            );
-        }
-        *indexed = end;
-        ids.get(ty).copied()
-    }
-
-    fn prefix_id(&self, store: &TypeStore, ty: &Type) -> Option<TypeId> {
+    fn get(&self, store: &TypeStore, ty: &Type) -> Option<TypeId> {
         if let Some(id) = self.base.as_ref().and_then(|base| base.0.ids.get(ty)) {
             return Some(*id);
         }
@@ -392,6 +442,7 @@ impl Clone for TypeStore {
         let mut types = self.types.clone();
         types.extend(self.derived_types().cloned());
         Self {
+            checked_lookup: Default::default(),
             specializations: None,
             types,
             base: self.base.clone(),
@@ -403,7 +454,17 @@ impl Clone for TypeStore {
 }
 
 impl TypeStore {
+    pub(super) fn existing_structural_type(&self, ty: &Type) -> Option<TypeId> {
+        match self.checked_lookup.0.get() {
+            Some(index) => index.get(self, ty),
+            None => self
+                .iter()
+                .find_map(|(id, candidate)| (candidate == ty).then_some(id)),
+        }
+    }
+
     pub(crate) fn begin_specializations(&mut self, limit: usize) {
+        self.checked_lookup.0.take();
         assert!(self.specializations.is_none());
         self.specializations = Some(Box::new(Specializations::new(
             limit.min(u32::MAX as usize - self.len()),
@@ -441,6 +502,7 @@ impl TypeStore {
 
     pub fn with_base(base: SharedTypeBase) -> Self {
         Self {
+            checked_lookup: Default::default(),
             specializations: None,
             base: Some(base),
             types: Vec::new(),
@@ -509,6 +571,7 @@ impl TypeStore {
 
     pub fn intern(&mut self, ty: Type) -> TypeId {
         let id = TypeId(self.len() as u32);
+        self.checked_lookup.0.take();
         self.types.push(canonical_type(ty));
         id
     }
@@ -557,6 +620,9 @@ impl TypeStore {
                     changed = true;
                 }
             }
+        }
+        if changed {
+            self.checked_lookup.0.take();
         }
         changed
     }
@@ -613,6 +679,7 @@ impl TypeStore {
             }
         }
         Ok(Self {
+            checked_lookup: Default::default(),
             specializations: None,
             base: Some(base),
             types: types.into_iter().map(canonical_type).collect(),
@@ -686,6 +753,7 @@ impl<'de> Deserialize<'de> for TypeStore {
             }
         }
         Ok(Self {
+            checked_lookup: Default::default(),
             specializations: None,
             base: None,
             types: flat.types.into_iter().map(canonical_type).collect(),
@@ -721,6 +789,7 @@ impl TypeInterner {
         }
         nominal.representation = representation;
         let ty = Type::Nominal(nominal);
+        self.store.checked_lookup.0.take();
         self.store.types[index] = ty.clone();
         if !canonical {
             self.types.insert(ty, id);
@@ -805,6 +874,7 @@ impl TypeInterner {
         if self.types.get(&ty) == Some(&id) {
             self.types.remove(&ty);
         }
+        self.store.checked_lookup.0.take();
         self.store.nominal_identities.insert(id, identity.clone());
         self.canonical_nominals.insert(identity, id);
         Ok(())
@@ -919,6 +989,29 @@ mod tests {
             representation: None,
             read_only_erased_view: false,
         })
+    }
+
+    #[test]
+    fn checked_lookup_follows_the_store_across_subsequent_interning() {
+        let mut store = TypeStore::new();
+        let boolean = store.intern(Type::Primitive(PrimitiveType::Bool));
+        let array = store.intern(Type::Array(boolean));
+        let lookup = TypeLookupIndex::for_checked(&store);
+        assert_eq!(
+            store.existing_structural_type(&Type::Array(boolean)),
+            Some(array)
+        );
+
+        let nested = store.intern(Type::Array(array));
+        assert_eq!(
+            store.existing_structural_type(&Type::Array(array)),
+            Some(nested)
+        );
+        assert_eq!(lookup.get(&store, &Type::Array(boolean)), Some(array));
+        assert_eq!(
+            TypeLookupIndex::for_checked(&store).get(&store, &Type::Array(array)),
+            Some(nested)
+        );
     }
 
     #[test]
