@@ -997,7 +997,7 @@ fn constructor_agent(hir: &etas_hir::HirProgram, expr: HirExprId) -> Option<HirI
     let HirExpr::Record(record) = hir.exprs.get(expr)? else {
         return None;
     };
-    let mut path = record.path.as_ref()?;
+    let mut path = record.path.as_deref()?;
     let mut seen = BTreeSet::new();
     loop {
         let etas_hir::ResolveResult::Resolved(symbol) = path.resolution else {

@@ -128,7 +128,7 @@ impl HirProgram {
                     HirItem::Agent(declaration) => declaration.type_params.clone(),
                     _ => unreachable!("injection owner has stored nominal fields"),
                 };
-                record.injections = Some(HirRecordInjections { parameters, values });
+                record.injections = Some(Box::new(HirRecordInjections { parameters, values }));
                 self.exprs[expr] = HirExpr::Record(record);
             }
         }

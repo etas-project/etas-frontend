@@ -21,7 +21,7 @@ pub enum HirExpr {
     Literal(HirLiteral),
     Path(ResolvedPath),
     Reflect(Box<crate::HirReflectExpr>),
-    Record(Box<HirRecordExpr>),
+    Record(HirRecordExpr),
     EmptyRecordOrMap {
         span: Span,
     },
@@ -231,10 +231,10 @@ impl HirLiteral {
 #[derive(Clone, Debug, etas_core::RetainedSize, serde::Serialize, serde::Deserialize)]
 pub struct HirRecordExpr {
     pub base: Option<HirExprId>,
-    pub path: Option<ResolvedPath>,
+    pub path: Option<Box<ResolvedPath>>,
     pub generic_args: Vec<HirGenericArg>,
     pub fields: Vec<HirFieldInit>,
-    pub injections: Option<HirRecordInjections>,
+    pub injections: Option<Box<HirRecordInjections>>,
     pub span: Span,
 }
 

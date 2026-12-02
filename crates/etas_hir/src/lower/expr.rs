@@ -44,10 +44,10 @@ impl LowerCtx {
                         span,
                     );
                     return self.alloc_expr(
-                        HirExpr::Record(Box::new(HirRecordExpr {
+                        HirExpr::Record(HirRecordExpr {
                             base: None,
                             injections: None,
-                            path: Some(path),
+                            path: Some(Box::new(path)),
                             generic_args: Vec::new(),
                             span,
                             fields: [
@@ -63,7 +63,7 @@ impl LowerCtx {
                                 span,
                             })
                             .collect(),
-                        })),
+                        }),
                         span,
                     );
                 }
@@ -193,10 +193,10 @@ impl LowerCtx {
                     })
                     .cloned()
                     .map(|path| self.alloc_expr(HirExpr::Path(path), record.span));
-                HirExpr::Record(Box::new(HirRecordExpr {
+                HirExpr::Record(HirRecordExpr {
                     base,
                     injections: None,
-                    path,
+                    path: path.map(Box::new),
                     generic_args: record
                         .generic_args
                         .iter()
@@ -208,7 +208,7 @@ impl LowerCtx {
                         .map(|field| self.lower_field_init(field, scope, item_id))
                         .collect(),
                     span: record.span,
-                }))
+                })
             }
             Expr::EmptyRecordOrMap { span } => HirExpr::EmptyRecordOrMap { span: *span },
             Expr::Tuple { elems, span } => HirExpr::Tuple {

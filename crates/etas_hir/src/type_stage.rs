@@ -92,14 +92,14 @@ impl HirProgram {
             let mut argument_path = unresolved_path_from_segments(&["$stage_input"], span);
             argument_path.resolution = ResolveResult::Resolved(parameter);
             let argument = self.exprs.alloc(HirExpr::Path(argument_path));
-            let instance = self.exprs.alloc(HirExpr::Record(Box::new(HirRecordExpr {
+            let instance = self.exprs.alloc(HirExpr::Record(HirRecordExpr {
                 base: None,
-                path: Some(path),
+                path: Some(Box::new(path)),
                 generic_args: Vec::new(),
                 fields: Vec::new(),
                 injections: None,
                 span,
-            })));
+            }));
             let invocation = self.exprs.alloc(HirExpr::MethodCall {
                 receiver: instance,
                 method: "run".into(),

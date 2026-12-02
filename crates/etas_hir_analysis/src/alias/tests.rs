@@ -85,7 +85,7 @@ impl HirBuilder {
     }
 
     fn record(&mut self, fields: Vec<(&str, HirExprId)>) -> HirExprId {
-        self.expr(HirExpr::Record(Box::new(etas_hir::HirRecordExpr {
+        self.expr(HirExpr::Record(etas_hir::HirRecordExpr {
             base: None,
             injections: None,
             path: None,
@@ -99,7 +99,7 @@ impl HirBuilder {
                 })
                 .collect(),
             span: span(),
-        })))
+        }))
     }
 
     fn map(&mut self, entries: Vec<(HirExprId, HirExprId)>) -> HirExprId {

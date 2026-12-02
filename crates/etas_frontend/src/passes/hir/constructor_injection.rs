@@ -226,10 +226,10 @@ pub(super) fn elaborate(context: &ProjectContext, hir: &mut HirProgram) -> Resul
             });
             values.push(value);
         }
-        record.injections = Some(HirRecordInjections {
+        record.injections = Some(Box::new(HirRecordInjections {
             parameters: builder.parameters,
             values,
-        });
+        }));
         builder.hir.exprs[expr] = HirExpr::Record(record);
     }
     Ok(())
