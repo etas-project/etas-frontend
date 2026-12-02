@@ -10,7 +10,9 @@ pub(crate) fn trace_defers_method(site: HirExprId, summary: &etas_effects::Effec
         matches!(call.target, etas_effects::ParameterCallTarget::SpecMethod { call, .. } if call == site))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum CheckedCallableRoot {
     /// An item body, including a checked top-level value initializer.
     Item(HirItemId),

@@ -58,7 +58,6 @@ pub(super) fn project_pipeline_for_source_build(
                 ),
         )
         .group(semantic_pipeline(false, source_build, plan))
-        .pass(crate::kernels::LowerCheckedKernelsPass)
         .pass(BuildCheckedProjectPass)
 }
 
@@ -69,7 +68,6 @@ pub(crate) fn candidate_body_pipeline(
         .pass(crate::code::pipeline::passes::FreezeDefinitionEnvironmentPass)
         .pass(crate::code::pipeline::passes::ParseCandidateDependencySourcesPass)
         .group(semantic_pipeline(true, false, plan))
-        .pass(crate::kernels::LowerCheckedKernelsPass)
         .pass(BuildCheckedProjectPass)
         .pass(crate::code::pipeline::passes::MaterializeCandidateInvocationTypesPass)
         .pass(crate::code::pipeline::passes::BuildDefinitionDescriptorsPass)
@@ -192,6 +190,10 @@ fn optimization_pipeline(plan: &crate::optimization::OptimizationPlan) -> Pipeli
             body_pipeline,
         );
     }
+    if plan.level.enables(crate::OptimizationLevel::O2) {
+        // Kernel selection needs the final bodies after all unit transforms.
+        pipeline.push_pass(crate::kernels::LowerCheckedKernelsPass);
+    }
     if plan.quality_context_token_budget.is_some() {
         pipeline.push_pass(ApplyQualityContextBudgetPolicyPass);
     }
@@ -286,6 +288,9 @@ mod tests {
         }
         if level.enables(OptimizationLevel::O3) {
             passes.extend(O3_PASSES.iter().copied());
+        }
+        if level.enables(OptimizationLevel::O2) {
+            passes.push("LowerCheckedKernelsPass");
         }
         if budget.is_some() {
             passes.push("ApplyQualityContextBudgetPolicyPass");

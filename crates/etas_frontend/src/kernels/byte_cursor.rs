@@ -252,17 +252,18 @@ impl Matcher<'_> {
         let ResolveResult::Resolved(s) = path.resolution else {
             return None;
         };
-        let sym = self.p.hir.symbols.get(s)?;
-        (sym.name == name
-            && matches!(
-                sym.def,
-                etas_hir::SymbolDef::EnumVariant { .. }
-                    | etas_hir::SymbolDef::ImportAlias {
-                        origin: etas_hir::ImportAliasOrigin::StdEnumVariant { .. },
-                        ..
-                    }
-            ))
-        .then_some(())
+        let symbol = self
+            .p
+            .hir
+            .symbols
+            .get(self.p.hir.canonical_source_symbol(s)?)?;
+        let (owner, _, variant) = self.p.types.enum_constructor(self.p.type_store, symbol)?;
+        let expected = match name {
+            "None" | "Some" => self.p.types.known_std_types.option_enum?,
+            "Ok" | "Err" => self.p.types.known_std_types.result_enum?,
+            _ => return None,
+        };
+        (owner == expected && variant.name == name).then_some(())
     }
     fn variant_value(&self, id: HirExprId, name: &str) -> Option<()> {
         let HirExpr::Path(p) = &self.p.hir.exprs[id] else {
@@ -299,7 +300,7 @@ impl Matcher<'_> {
         else {
             return None;
         };
-        if name != "next" || !params.is_empty() {
+        if rec.base.is_some() || name != "next" || !params.is_empty() {
             return None;
         }
         let b = &self.p.hir.blocks[*block];
@@ -483,6 +484,7 @@ pub(super) fn prepare(
     kernels: &mut ArithmeticPrograms,
 ) {
     let m = Matcher { p, literals };
+    let agents: HashSet<_> = p.types.agent_methods.values().map(|m| m.body).collect();
     let eligible = |id, f: &HirFlowDecl| {
         let ItemSignature::Flow(sig) = p.types.item_signatures.get(&id)? else {
             return None;
@@ -492,6 +494,7 @@ pub(super) fn prepare(
             || !sig.generic_params.is_empty()
             || !f.type_params.is_empty()
             || f.receiver_mode != etas_hir::HirReceiverMode::None
+            || agents.contains(&id)
             || p.hir.item_annotations.contains_key(&id)
             || p.type_store.get(sig.params[0]) != Some(&Type::Primitive(P::Bytes))
             || p.type_store.get(sig.params[1]) != Some(&Type::Primitive(P::USize))

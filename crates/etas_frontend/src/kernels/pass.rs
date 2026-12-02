@@ -85,6 +85,9 @@ impl CheckedHir<'_> {
         let HirExpr::Record(rec) = &self.hir.exprs[id] else {
             return None;
         };
+        if rec.base.is_some() {
+            return None;
+        }
         rec.path.as_ref()?;
         let [etas_hir::HirFieldInit::Named { name, value, .. }] = rec.fields.as_slice() else {
             return None;
