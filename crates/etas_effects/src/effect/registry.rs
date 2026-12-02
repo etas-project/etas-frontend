@@ -1087,7 +1087,11 @@ impl EffectRegistry {
             runtime_requirement: None,
             high_impact_ack: false,
         });
-        self.names.insert(name.to_owned(), id);
+        // Checked SDK signatures can use a standard tag's short ABI name.
+        // Application declarations resolve through their symbol and qualified path.
+        if self.standard_tag_by_name(name).is_none() {
+            self.names.insert(name.to_owned(), id);
+        }
         if let Some(module) = module_name_for_symbol(hir, effect.symbol) {
             self.names.insert(format!("{module}.{name}"), id);
         }
@@ -1210,10 +1214,12 @@ impl EffectRegistry {
                     tag: owner,
                     action: action_id,
                 };
-                self.action_names.insert(
-                    format!("{}.{}", owner_tag.name, local_action_name),
-                    action_ref.clone(),
-                );
+                if self.tag_by_name(&owner_tag.name) == Some(owner) {
+                    self.action_names.insert(
+                        format!("{}.{}", owner_tag.name, local_action_name),
+                        action_ref.clone(),
+                    );
+                }
                 if let Some(module) = module_name_for_symbol(hir, *symbol) {
                     self.action_names.insert(
                         format!("{module}.{}.{}", owner_tag.name, local_action_name),
@@ -1468,6 +1474,11 @@ mod tests {
             .tag_by_name("nomo.application.edit.effects.Approval")
             .unwrap();
         assert_ne!(application, APPROVAL_TAG);
+        assert_eq!(registry.tag_by_name("Approval"), Some(APPROVAL_TAG));
+        assert_eq!(
+            registry.action_by_name("Approval.request"),
+            registry.action_by_name("std.effects.Approval.request")
+        );
         assert_eq!(
             registry.tag_by_name("std.effects.Approval"),
             Some(APPROVAL_TAG)
