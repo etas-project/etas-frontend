@@ -126,7 +126,7 @@ impl SharedTypeBase {
         let nominal_identities = store.nominal_identities();
         let parameter_identities = store.parameter_identities();
         let types = if store.base.is_none() {
-            store.types
+            store.types.into_vec()
         } else {
             store.iter().map(|(_, ty)| ty.clone()).collect()
         };
@@ -258,10 +258,64 @@ pub struct TypeStore {
     checked_lookup: CheckedTypeLookup,
     specializations: Option<Box<Specializations>>,
     base: Option<SharedTypeBase>,
-    types: Vec<Type>,
+    types: LocalTypes,
     nominal_identities: BTreeMap<TypeId, etas_code::DefinitionKey>,
     parameter_identities: BTreeMap<TypeId, CanonicalTypeParameterIdentity>,
     parameter_ids: HashMap<CanonicalTypeParameterIdentity, TypeId>,
+}
+
+// Deserialized revisions can view different prefixes of the same immutable
+// allocation. A compiler store keeps its ordinary Vec until it is archived.
+#[derive(Debug, Clone, etas_core::RetainedSize)]
+enum LocalTypes {
+    Owned(Vec<Type>),
+    Frozen { data: Arc<Vec<Type>>, len: usize },
+}
+
+impl Default for LocalTypes {
+    fn default() -> Self {
+        Self::Owned(Vec::new())
+    }
+}
+
+impl std::ops::Deref for LocalTypes {
+    type Target = [Type];
+    fn deref(&self) -> &[Type] {
+        match self {
+            Self::Owned(data) => data,
+            Self::Frozen { data, len } => &data[..*len],
+        }
+    }
+}
+
+impl LocalTypes {
+    fn frozen(data: Vec<Type>) -> Self {
+        Self::Frozen {
+            len: data.len(),
+            data: Arc::new(data),
+        }
+    }
+    fn into_vec(self) -> Vec<Type> {
+        match self {
+            Self::Owned(data) => data,
+            Self::Frozen { data, len } => match Arc::try_unwrap(data) {
+                Ok(mut data) => {
+                    data.truncate(len);
+                    data
+                }
+                Err(data) => data[..len].to_vec(),
+            },
+        }
+    }
+    fn mutable(&mut self) -> &mut Vec<Type> {
+        if let Self::Frozen { .. } = self {
+            *self = Self::Owned(std::mem::take(self).into_vec());
+        }
+        let Self::Owned(data) = self else {
+            unreachable!()
+        };
+        data
+    }
 }
 
 /// Populated on demand for an already checked program. A mutable compiler
@@ -440,7 +494,13 @@ fn identity_matches_type(identity: &etas_code::DefinitionKey, ty: &Type) -> bool
 impl Clone for TypeStore {
     fn clone(&self) -> Self {
         let mut types = self.types.clone();
-        types.extend(self.derived_types().cloned());
+        if self
+            .specializations
+            .as_ref()
+            .is_some_and(|derived| derived.len() != 0)
+        {
+            types.mutable().extend(self.derived_types().cloned());
+        }
         Self {
             checked_lookup: Default::default(),
             specializations: None,
@@ -474,6 +534,7 @@ impl TypeStore {
     pub(crate) fn finish_specializations(&mut self) {
         if let Some(derived) = self.specializations.take() {
             self.types
+                .mutable()
                 .extend((0..derived.len()).map(|i| derived.get(i).unwrap().clone()));
         }
     }
@@ -505,11 +566,55 @@ impl TypeStore {
             checked_lookup: Default::default(),
             specializations: None,
             base: Some(base),
-            types: Vec::new(),
+            types: LocalTypes::default(),
             nominal_identities: BTreeMap::new(),
             parameter_identities: BTreeMap::new(),
             parameter_ids: HashMap::new(),
         }
+    }
+
+    /// Whether every type and canonical identity in this revision is an
+    /// unchanged prefix of another checked revision.
+    pub fn is_checked_prefix_of(&self, owner: &Self) -> bool {
+        self.len() <= owner.len()
+            && self
+                .iter()
+                .zip(owner.iter())
+                .all(|((id, left), (_, right))| {
+                    left == right
+                        && self.nominal_identity(id) == owner.nominal_identity(id)
+                        && self.parameter_identity(id) == owner.parameter_identity(id)
+                })
+    }
+
+    /// Restore the exact TypeId range referenced by a checked link image.
+    pub fn checked_prefix(&self, len: usize) -> Option<Self> {
+        if len > self.len() {
+            return None;
+        }
+        let types = match &self.types {
+            LocalTypes::Frozen { data, .. } if self.base.is_none() && len <= self.types.len() => {
+                LocalTypes::Frozen {
+                    data: data.clone(),
+                    len,
+                }
+            }
+            _ => LocalTypes::frozen(self.iter().take(len).map(|(_, ty)| ty.clone()).collect()),
+        };
+        let mut store = Self {
+            types,
+            ..Default::default()
+        };
+        for (id, _) in self.iter().take(len) {
+            if let Some(key) = self.nominal_identity(id) {
+                store.nominal_identities.insert(id, key.clone());
+            }
+            if let Some(key) = self.parameter_identity(id) {
+                store.parameter_identities.insert(id, key.clone());
+                store.parameter_ids.insert(key.clone(), id);
+            }
+        }
+        Some(store)
     }
 
     pub fn base(&self) -> Option<&SharedTypeBase> {
@@ -572,7 +677,7 @@ impl TypeStore {
     pub fn intern(&mut self, ty: Type) -> TypeId {
         let id = TypeId(self.len() as u32);
         self.checked_lookup.0.take();
-        self.types.push(canonical_type(ty));
+        self.types.mutable().push(canonical_type(ty));
         id
     }
 
@@ -607,7 +712,7 @@ impl TypeStore {
         rows: &HashMap<String, super::EffectRowRef>,
     ) -> bool {
         let mut changed = false;
-        for ty in &mut self.types {
+        for ty in self.types.mutable() {
             let Type::Function(flow) = ty else {
                 continue;
             };
@@ -642,7 +747,7 @@ impl TypeStore {
     ) {
         self.finish_specializations();
         (
-            self.types,
+            self.types.into_vec(),
             self.nominal_identities,
             self.parameter_identities,
         )
@@ -682,7 +787,7 @@ impl TypeStore {
             checked_lookup: Default::default(),
             specializations: None,
             base: Some(base),
-            types: types.into_iter().map(canonical_type).collect(),
+            types: LocalTypes::Owned(types.into_iter().map(canonical_type).collect()),
             nominal_identities,
             parameter_ids: parameter_identities
                 .iter()
@@ -756,7 +861,7 @@ impl<'de> Deserialize<'de> for TypeStore {
             checked_lookup: Default::default(),
             specializations: None,
             base: None,
-            types: flat.types.into_iter().map(canonical_type).collect(),
+            types: LocalTypes::frozen(flat.types.into_iter().map(canonical_type).collect()),
             nominal_identities: flat.nominal_identities,
             parameter_ids: flat
                 .parameter_identities
@@ -790,7 +895,7 @@ impl TypeInterner {
         nominal.representation = representation;
         let ty = Type::Nominal(nominal);
         self.store.checked_lookup.0.take();
-        self.store.types[index] = ty.clone();
+        self.store.types.mutable()[index] = ty.clone();
         if !canonical {
             self.types.insert(ty, id);
         }
@@ -1058,6 +1163,35 @@ mod tests {
                 .intern_canonical_nominal(flow_identity, nominal())
                 .is_err()
         );
+    }
+
+    #[test]
+    fn archived_prefix_shares_nodes_and_detaches_on_mutation() {
+        let mut types = TypeInterner::new();
+        let original = types
+            .intern_canonical_nominal(identity("original"), nominal())
+            .unwrap();
+        let len = types.store().len();
+        let later = types
+            .intern_canonical_nominal(identity("later"), nominal())
+            .unwrap();
+        let config = bincode::config::standard();
+        let wire = bincode::serde::encode_to_vec(types.into_store(), config).unwrap();
+        let (full, _): (TypeStore, _) = bincode::serde::decode_from_slice(&wire, config).unwrap();
+        let mut prefix = full.checked_prefix(len).unwrap();
+        assert!(prefix.is_checked_prefix_of(&full));
+        assert!(std::ptr::eq(
+            prefix.get(original).unwrap(),
+            full.get(original).unwrap()
+        ));
+        assert_eq!(
+            prefix.nominal_identity(original),
+            Some(&identity("original"))
+        );
+        assert_eq!(prefix.get(later), None);
+        assert_eq!(prefix.intern(Type::Prompt), later);
+        assert!(!prefix.is_checked_prefix_of(&full));
+        assert_ne!(prefix.get(later), full.get(later));
     }
 
     #[test]

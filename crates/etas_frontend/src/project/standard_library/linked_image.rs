@@ -56,9 +56,15 @@ impl MethodTable {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+enum StoredTypes {
+    Full(Arc<etas_types::TypeStore>),
+    Prefix { sdk: bool, len: usize },
+}
+
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct LinkImage {
-    stores: Vec<Arc<etas_types::TypeStore>>,
+    stores: Vec<StoredTypes>,
     declarations: Vec<Declarations>,
     nodes: Vec<Revision>,
     caller: usize,
@@ -128,7 +134,16 @@ impl LinkImage {
                 .stores
                 .entry(Arc::as_ptr(&program.type_store))
                 .or_insert_with(|| {
-                    self.stores.push(program.type_store.clone());
+                    let store = &program.type_store;
+                    self.stores
+                        .push(if store.is_checked_prefix_of(&base.type_store) {
+                            StoredTypes::Prefix {
+                                sdk: is_sdk,
+                                len: store.len(),
+                            }
+                        } else {
+                            StoredTypes::Full(store.clone())
+                        });
                     self.stores.len() - 1
                 })
         });
@@ -157,13 +172,28 @@ impl LinkImage {
         // and TypeStore allocations with their live caller.
         let mut declarations: Vec<_> = self.declarations.into_iter().map(Some).collect();
         let mut restored = HashMap::<usize, Arc<etas_types::TypeFacts>>::new();
+        let stores = self
+            .stores
+            .into_iter()
+            .map(|store| match store {
+                StoredTypes::Full(store) => Some(store),
+                StoredTypes::Prefix { sdk: library, len } => {
+                    let owner = if library { sdk.as_ref() } else { caller };
+                    if len == owner.type_store.len() {
+                        Some(owner.type_store.clone())
+                    } else {
+                        Some(Arc::new(owner.type_store.checked_prefix(len)?))
+                    }
+                }
+            })
+            .collect::<Option<Vec<_>>>()?;
         for node in self.nodes {
             let mut program = if node.sdk { sdk.as_ref() } else { caller }.clone();
             if node.sdk {
                 program.toolchain_base = caller.toolchain_base.clone();
             }
             if let Some(store) = node.store {
-                program.type_store = self.stores.get(store)?.clone();
+                program.type_store = stores.get(store)?.clone();
             }
             if let Some(instances) = node.instances {
                 let mut plan = NativeInstantiationPlan::default();

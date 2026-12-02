@@ -51,7 +51,7 @@ impl RunPreparationCache {
         caller: &CheckedProgramData,
         access: DiskCacheAccess,
     ) -> Option<Self> {
-        let mut hash = blake3::Hasher::new_derive_key("etas.checked-run.v1");
+        let mut hash = blake3::Hasher::new_derive_key("etas.checked-run.v2");
         // Local arena indexes in the archive require the same checked ordering.
         let config = bincode::config::standard();
         bincode::serde::encode_into_std_write(
