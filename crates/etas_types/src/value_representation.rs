@@ -114,7 +114,9 @@ pub fn sequence_element_in_store(
     })
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(
+    serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, etas_core::RetainedSize,
+)]
 pub enum ValueLength {
     String,
     Bytes,
@@ -125,7 +127,9 @@ pub enum ValueLength {
     Set,
 }
 
-#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(
+    serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq, etas_core::RetainedSize,
+)]
 pub enum ValueProjection {
     NumericBits(P),
     NumericFamilyBits,

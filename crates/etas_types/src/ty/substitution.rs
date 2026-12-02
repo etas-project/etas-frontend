@@ -504,6 +504,29 @@ impl<'a> TypeSubstitutionEngine<'a> {
         if let Some(specialized) = self.memo.get(&ty).copied() {
             return Ok(specialized);
         }
+        // A read-only caller binding already names its result in this store. Common
+        // scalar and named roots need neither a cloned type nor a graph traversal.
+        if let SubstitutionTarget::Existing(store) = self.target
+            && self.budget.is_none()
+            && self.expansion_depth.is_none()
+            && self.control.is_none()
+            && self.variables.is_none()
+            && self.closed_named_types.is_none()
+            && let Some(
+                data @ (Type::Named(_) | Type::Nominal(_) | Type::Enum(_) | Type::Primitive(_)),
+            ) = store.get(ty)
+        {
+            match self.replacement(ty, data) {
+                Some(id) if id != ty && matches!(data, Type::Named(_)) => {
+                    return store
+                        .get(id)
+                        .map(|_| id)
+                        .ok_or(TypeSubstitutionError::MissingType(id));
+                }
+                Some(id) if id != ty => {}
+                _ => return Ok(ty),
+            }
+        }
         let mut pending = vec![(ty, false)];
         let mut entered = Vec::new();
         let result = (|| {
