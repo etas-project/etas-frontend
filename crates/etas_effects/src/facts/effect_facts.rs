@@ -206,6 +206,31 @@ pub struct EffectFacts {
 }
 
 impl EffectFacts {
+    /// Final execution and native-definition consumers use solved behavior.
+    /// Solver input equations and the symbol-indexed copies stay with analysis.
+    pub fn for_execution(&self) -> Self {
+        let mut facts = self.clone();
+        facts.symbol_effects = HashMap::new();
+        facts.source_call_arguments = HashMap::new();
+        for environment in facts.callable_environments.values_mut() {
+            environment.invocation_inputs = BTreeMap::new();
+        }
+        facts.unit_effects.retain(|unit, summary| {
+            !matches!(unit, EffectUnit::Item(item)
+                if facts.item_effects.get(item) == Some(summary))
+        });
+        facts.unit_effects.shrink_to_fit();
+        facts
+    }
+
+    /// Execution archives store an identical item summary once.
+    pub fn unit_summary(&self, unit: &EffectUnit) -> Option<&EffectSummary> {
+        self.unit_effects.get(unit).or_else(|| match unit {
+            EffectUnit::Item(item) => self.item_effects.get(item),
+            _ => None,
+        })
+    }
+
     /// Resolve only a scope in a graph carried by the checked effect output.
     pub fn external_handler_scope(
         &self,
@@ -784,4 +809,36 @@ pub struct TryCaptureFact {
 pub struct ErrorConversionFact {
     pub source_error: etas_types::TypeId,
     pub target_error: etas_types::TypeId,
+}
+
+#[cfg(test)]
+mod execution_archive_tests {
+    use super::*;
+
+    #[test]
+    fn execution_archive_preserves_canonical_unit_contracts_after_roundtrip() {
+        let item = HirItemId(7);
+        let mut summary = EffectSummary::local();
+        summary.require_runtime(crate::RuntimeRequirementReason::TaskScheduler);
+        let facts = EffectFacts {
+            item_effects: [(item, summary.clone())].into(),
+            unit_effects: [(EffectUnit::Item(item), summary.clone())].into(),
+            ..Default::default()
+        };
+        let bytes =
+            bincode::serde::encode_to_vec(facts.for_execution(), bincode::config::standard())
+                .unwrap();
+        let (restored, used): (EffectFacts, _) =
+            bincode::serde::decode_from_slice(&bytes, bincode::config::standard()).unwrap();
+        assert_eq!(used, bytes.len());
+        assert_eq!(
+            restored.unit_summary(&EffectUnit::Item(item)),
+            Some(&summary)
+        );
+        assert_eq!(restored.item_effects.get(&item), Some(&summary));
+        assert_eq!(
+            facts.unit_effects.get(&EffectUnit::Item(item)),
+            Some(&summary)
+        );
+    }
 }

@@ -2582,8 +2582,7 @@ impl<'a> ProjectMetadataProjection<'a> {
                         let summary = self
                             .checked
                             .effects
-                            .unit_effects
-                            .get(&etas_effects::EffectUnit::ParameterDefault {
+                            .unit_summary(&etas_effects::EffectUnit::ParameterDefault {
                                 owner,
                                 parameter: *parameter,
                                 expr,
@@ -2639,8 +2638,7 @@ impl<'a> ProjectMetadataProjection<'a> {
         let summary = self
             .checked
             .effects
-            .unit_effects
-            .get(&unit)
+            .unit_summary(&unit)
             .ok_or_else(|| invalid("injected parameter has no solved binding summary"))?;
         let signature = self.checked.types.item_signatures.get(&owner);
         let mut types = signature

@@ -171,8 +171,7 @@ impl ProjectMetadataProjection<'_> {
         let summary = self
             .checked
             .effects
-            .unit_effects
-            .get(&etas_effects::EffectUnit::Item(item))
+            .unit_summary(&etas_effects::EffectUnit::Item(item))
             .ok_or_else(|| invalid("published method has no solved behavior requirements"))?;
         self.summary_requirements(summary)
     }

@@ -85,7 +85,7 @@ impl crate::CheckedProgramData {
             parameter,
             expr: expression,
         };
-        let summary = self.effects.unit_effects.get(&unit).ok_or(
+        let summary = self.effects.unit_summary(&unit).ok_or(
             CheckedReachabilityError::MissingParameterDefaultAnalysis(parameter),
         )?;
         if matches!(
@@ -248,8 +248,7 @@ impl crate::CheckedProgramData {
             CheckedCallableRoot::ParameterDefault(parameter) => {
                 let expr = self.checked_parameter_default(parameter)?.expression;
                 self.effects
-                    .unit_effects
-                    .get(&etas_effects::EffectUnit::ParameterDefault {
+                    .unit_summary(&etas_effects::EffectUnit::ParameterDefault {
                         owner,
                         parameter,
                         expr,

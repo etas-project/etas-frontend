@@ -60,7 +60,7 @@ impl Revision {
         // The checked graph and its callable contracts are already solved.
         // Execution reachability consults an expression trace for a deferred
         // spec method. SDK linking reads the request types at library calls.
-        let mut effects = p.effects.as_ref().clone();
+        let mut effects = p.effects.for_execution();
         effects.stmt_effects = HashMap::new();
         effects.expr_effects.retain(|site, summary| {
             let library_requests = p.types.library_flow_calls.contains_key(site)
@@ -73,6 +73,18 @@ impl Revision {
                 && crate::project::trace_defers_method(*site, summary))
         });
         effects.expr_effects.shrink_to_fit();
+        profile.counter(
+            "run.image.omitted_item_unit_summaries",
+            (p.effects.unit_effects.len() - effects.unit_effects.len()) as u64,
+        );
+        profile.counter(
+            "run.image.omitted_symbol_summaries",
+            p.effects.symbol_effects.len() as u64,
+        );
+        profile.counter(
+            "run.image.omitted_call_input_sites",
+            p.effects.source_call_arguments.len() as u64,
+        );
         profile.counter(
             "run.image.omitted_stmt_summaries",
             p.effects.stmt_effects.len() as u64,

@@ -624,7 +624,7 @@ impl Builder<'_, '_> {
                 }
             }
         } else {
-            checked.effects.unit_effects.get(&unit).ok_or_else(|| {
+            checked.effects.unit_summary(&unit).ok_or_else(|| {
                 invalid("returned callable is missing its solved unit effect facts")
             })?
         };

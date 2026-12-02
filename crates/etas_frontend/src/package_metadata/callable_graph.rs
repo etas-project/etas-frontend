@@ -58,7 +58,7 @@ pub(crate) fn graph_residual_facts<'a>(
                 CallableGraphOrigin::Native {
                     unit,
                     environment: None,
-                } => checked.effects.unit_effects.get(unit)?,
+                } => checked.effects.unit_summary(unit)?,
                 CallableGraphOrigin::Reference(reference) => {
                     match checked.effects.callable_references.get(reference)? {
                         CallableReferenceAnalysis::Solved { summary, .. } => summary.as_ref(),

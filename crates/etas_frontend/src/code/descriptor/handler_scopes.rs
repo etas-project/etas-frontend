@@ -114,7 +114,7 @@ impl DefinitionDescriptorProjector<'_> {
             if checked_action.params.len() != data.patterns.len() {
                 return None;
             }
-            let summary = effects.unit_effects.get(&fact.unit)?;
+            let summary = effects.unit_summary(&fact.unit)?;
             let completion = summary.exits.as_ref()?;
             if !completion.gaps.is_empty()
                 || !completion.handler_gaps.is_empty()

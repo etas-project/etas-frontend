@@ -162,7 +162,7 @@ impl RunEntryCache {
             config,
         )
         .ok()?;
-        let mut inputs = blake3::Hasher::new_derive_key("etas.run-entry.v6");
+        let mut inputs = blake3::Hasher::new_derive_key("etas.run-entry.v7");
         bincode::serde::encode_into_std_write(
             (
                 slot.finalize().as_bytes(),

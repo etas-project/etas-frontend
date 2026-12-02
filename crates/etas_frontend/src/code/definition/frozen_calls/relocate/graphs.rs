@@ -74,7 +74,7 @@ impl Relocation<'_> {
                     O::Native {
                         unit,
                         environment: None,
-                    } => self.original.effects.unit_effects.get(unit),
+                    } => self.original.effects.unit_summary(unit),
                     O::Native {
                         unit,
                         environment: Some(environment),
