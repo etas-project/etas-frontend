@@ -390,7 +390,7 @@ pub(super) fn resolve_members(hir: &mut HirProgram) -> ResolvedMembers {
                         resolve_flow_overload(hir, hir.symbols.resolve_member(owner, method));
                     if !matches!(resolution, ResolveResult::Unresolved) {
                         let mut path = path.clone();
-                        path.segments.push(PathSegment {
+                        path.push_resolved_segment(PathSegment {
                             name: method.clone(),
                             span: *span,
                         });

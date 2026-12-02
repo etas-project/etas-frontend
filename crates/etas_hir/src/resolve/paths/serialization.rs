@@ -89,7 +89,7 @@ mod tests {
             }],
             span,
         };
-        for names in [vec!["widget"], vec!["company", "widget"]] {
+        for names in [vec!["widget"], vec!["company", "widget"], vec!["candidate"]] {
             let legacy = LegacyPath {
                 syntax_path: syntax.clone(),
                 segments: names
@@ -103,16 +103,22 @@ mod tests {
                 span,
             };
             let wire = bincode::serde::encode_to_vec(&legacy, bincode::config::standard()).unwrap();
-            let (path, used): (ResolvedPath, _) =
+            let (mut path, used): (ResolvedPath, _) =
                 bincode::serde::decode_from_slice(&wire, bincode::config::standard()).unwrap();
             assert_eq!(used, wire.len());
             assert_eq!(path.source_text(), "widget");
             assert_eq!(path.segments, legacy.segments);
             assert_eq!(path.syntax_path(), syntax);
             assert_eq!(
-                bincode::serde::encode_to_vec(path, bincode::config::standard()).unwrap(),
+                bincode::serde::encode_to_vec(&path, bincode::config::standard()).unwrap(),
                 wire
             );
+            path.rename_root("renamed".into());
+            let updated =
+                bincode::serde::encode_to_vec(&path, bincode::config::standard()).unwrap();
+            let (restored, _): (ResolvedPath, _) =
+                bincode::serde::decode_from_slice(&updated, bincode::config::standard()).unwrap();
+            assert_eq!(restored, path);
         }
     }
 }

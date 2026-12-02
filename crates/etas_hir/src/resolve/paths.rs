@@ -52,19 +52,32 @@ impl ResolvedPath {
         resolution: ResolveResult,
         span: Span,
     ) -> Self {
-        let same_segments = syntax.segments.len() == segments.len()
-            && syntax
-                .segments
-                .iter()
-                .zip(&segments)
-                .all(|(a, b)| a.text == b.name && a.span == b.span);
+        let authored_path =
+            (!Self::same_segments(syntax, &segments)).then(|| Box::new(syntax.clone()));
         Self {
             segments,
             resolution,
             span,
             syntax_span: syntax.span,
-            authored_path: (!same_segments).then(|| Box::new(syntax.clone())),
+            authored_path,
         }
+    }
+
+    fn same_segments(syntax: &ast::Path, segments: &[PathSegment]) -> bool {
+        syntax.segments.len() == segments.len()
+            && syntax
+                .segments
+                .iter()
+                .zip(segments)
+                .all(|(a, b)| a.text == b.name && a.span == b.span)
+    }
+
+    /// Extend the resolved namespace while retaining its authored spelling.
+    pub fn push_resolved_segment(&mut self, segment: PathSegment) {
+        if self.authored_path.is_none() {
+            self.authored_path = Some(Box::new(self.syntax_path()));
+        }
+        self.segments.push(segment);
     }
 
     pub fn syntax_path(&self) -> ast::Path {
@@ -113,6 +126,13 @@ impl ResolvedPath {
             path.segments[0].text = name.clone();
         }
         self.segments[0].name = name;
+        if self
+            .authored_path
+            .as_ref()
+            .is_some_and(|path| Self::same_segments(path, &self.segments))
+        {
+            self.authored_path = None;
+        }
     }
 }
 
