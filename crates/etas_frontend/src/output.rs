@@ -1673,6 +1673,7 @@ pub struct CheckedProgramData {
     // not through this revision's local body/intrinsic reachability closure.
     pub(crate) frozen_agent_call_boundaries: std::collections::BTreeSet<HirItemId>,
     pub compile_options: ProjectCompileOptions,
+    pub kernels: std::sync::Arc<crate::kernels::ArithmeticPrograms>,
     pub optimization_report: crate::HirOptimizationReport,
     pub hir: etas_hir::HirRevision,
     pub top_level_lets: TopLevelLetFacts,

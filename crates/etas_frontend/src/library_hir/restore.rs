@@ -77,6 +77,7 @@ pub(super) fn restore(
         .pass(passes::VerifyInterpreterSupportPass)
         .pass(passes::PrepareInvocationTypesPass)
         .pass(crate::code::pipeline::passes::ResolveReflectionTargetsPass)
+        .pass(crate::kernels::LowerCheckedKernelsPass)
         .pass(passes::BuildCheckedProjectPass);
     let run = crate::pipeline::run_controlled_context_pipeline(
         context,

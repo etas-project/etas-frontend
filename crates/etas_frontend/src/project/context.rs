@@ -88,6 +88,7 @@ pub struct ProjectContext {
     pub diagnostics: Vec<Diagnostic>,
     pub(crate) hir_lowering: Option<ProjectHirLoweringState>,
     pub(crate) optimization_legality: Option<crate::AgentEffectLegalityFacts>,
+    pub kernels: std::sync::Arc<crate::kernels::ArithmeticPrograms>,
     pub(crate) optimization_report: crate::HirOptimizationReport,
 }
 
@@ -222,6 +223,7 @@ impl ProjectContext {
             diagnostics: Vec::new(),
             hir_lowering: None,
             optimization_legality: None,
+            kernels: Default::default(),
             optimization_report,
         }
     }

@@ -83,3 +83,4 @@ pub(crate) fn unit_kind_with_diagnostics(key: ArtifactKey, unit_kind: UnitKindKe
         ArtifactRef::unit_kind(DIAGNOSTICS, unit_kind),
     ])
 }
+pub(crate) const CHECKED_KERNELS: ArtifactKey = ArtifactKey::new("frontend", "checked_kernels");

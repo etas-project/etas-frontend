@@ -27,7 +27,7 @@ pub mod objects;
 pub use modules::LibrarySlicePlan;
 mod restore;
 
-const SCHEMA: u32 = 99;
+const SCHEMA: u32 = 100;
 const EFFECT_ANALYSIS_SCHEMA: u32 = 1;
 const PREPARED_EFFECT_MAGIC: &[u8; 8] = b"ETASEFF3";
 
@@ -93,6 +93,7 @@ pub struct LibraryHirImage {
     pub native_registry: etas_std::StdRegistryImage,
     pub environment: crate::ProjectEnvironmentInput,
     pub compile_options: crate::ProjectCompileOptions,
+    pub kernels: std::sync::Arc<crate::kernels::ArithmeticPrograms>,
     pub optimization_report: crate::HirOptimizationReport,
     pub module_index: crate::ModuleIndex,
     pub resolved_imports: crate::ResolvedImports,
@@ -222,6 +223,7 @@ impl LibraryHirImage {
                 .map_err(error)?,
             environment: checked.definition_environment.environment().clone(),
             compile_options: checked.compile_options.clone(),
+            kernels: checked.kernels.clone(),
             optimization_report: checked.optimization_report.clone(),
             module_index: checked.module_index.as_ref().clone(),
             resolved_imports: checked.resolved_imports.as_ref().clone(),

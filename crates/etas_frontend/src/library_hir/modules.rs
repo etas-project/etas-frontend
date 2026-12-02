@@ -131,6 +131,7 @@ impl LibraryHirImage {
     }
 
     fn retain_program(&mut self, definitions: &BTreeSet<HirItemId>, nodes: &Nodes) {
+        Arc::make_mut(&mut self.kernels).retain(|id, _| definitions.contains(id));
         let program = Arc::make_mut(&mut self.program);
         for (item, declaration) in program.items.iter_mut() {
             if definitions.contains(&item) {

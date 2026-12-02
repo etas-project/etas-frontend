@@ -58,6 +58,7 @@ pub(super) fn project_pipeline_for_source_build(
                 ),
         )
         .group(semantic_pipeline(false, source_build, plan))
+        .pass(crate::kernels::LowerCheckedKernelsPass)
         .pass(BuildCheckedProjectPass)
 }
 
@@ -68,6 +69,7 @@ pub(crate) fn candidate_body_pipeline(
         .pass(crate::code::pipeline::passes::FreezeDefinitionEnvironmentPass)
         .pass(crate::code::pipeline::passes::ParseCandidateDependencySourcesPass)
         .group(semantic_pipeline(true, false, plan))
+        .pass(crate::kernels::LowerCheckedKernelsPass)
         .pass(BuildCheckedProjectPass)
         .pass(crate::code::pipeline::passes::MaterializeCandidateInvocationTypesPass)
         .pass(crate::code::pipeline::passes::BuildDefinitionDescriptorsPass)

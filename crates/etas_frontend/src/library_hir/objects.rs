@@ -106,6 +106,7 @@ impl<'de> Deserialize<'de> for BodyBytes {
 }
 #[derive(Default, Serialize, Deserialize)]
 struct ModuleBodies {
+    kernel: Option<crate::kernels::ArithmeticBody>,
     bodies: BTreeMap<HirItemId, Body>,
     exprs: Vec<(HirExprId, HirExpr)>,
     blocks: Vec<(HirBlockId, HirBlock)>,
@@ -235,6 +236,9 @@ impl LibraryHirImage {
             .keys()
             .map(|id| (*id, ModuleBodies::default()))
             .collect::<BTreeMap<_, _>>();
+        for (id, kernel) in self.kernels.iter() {
+            parts.get_mut(id).expect("kernel owning definition").kernel = Some(kernel.clone());
+        }
         let mut module_sources = index
             .modules
             .keys()
@@ -578,6 +582,9 @@ impl LibraryHirImage {
                     continue;
                 }
                 let body: ModuleBodies = decode_prepared_value(&payload.0)?;
+                if let Some(kernel) = body.kernel {
+                    Arc::make_mut(&mut image.kernels).insert(item, kernel);
+                }
                 for (id, value) in body.bodies {
                     match (&mut program.items[id], value) {
                         (HirItem::Flow(flow), Body::Flow(body)) => flow.body = body,

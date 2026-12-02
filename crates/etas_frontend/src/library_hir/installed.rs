@@ -148,6 +148,7 @@ pub(super) fn load(
             image.compile_options.residual_target.clone(),
         )),
         compile_options: image.compile_options,
+        kernels: image.kernels,
         optimization_report: image.optimization_report,
         hir,
         top_level_lets: image.top_level_lets,

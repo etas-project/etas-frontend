@@ -216,6 +216,7 @@ impl Pass<ProjectContext> for BuildCheckedProjectPass {
                     Default::default()
                 },
                 compile_options: context.input.options.clone(),
+                kernels: context.kernels.clone(),
                 optimization_report: context.optimization_report.clone(),
                 hir: hir.hir.clone(),
                 top_level_lets: top_level_lets.clone(),
