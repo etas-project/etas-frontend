@@ -37,6 +37,7 @@ impl Pass<ProjectContext> for LowerCheckedKernelsPass {
             let mut kernels = prepare(&project, &literals);
             words::prepare(&project, &literals, &mut kernels);
             control::prepare(&project, &literals, &mut kernels);
+            byte_cursor::prepare(&project, &literals, &mut kernels);
             let n = kernels.len();
             context.kernels = std::sync::Arc::new(kernels);
             context

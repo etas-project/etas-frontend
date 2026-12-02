@@ -1,4 +1,5 @@
 //! Typed, optional execution forms lowered from verified source HIR at O2.
+pub mod byte_cursor;
 mod byte_sum;
 pub mod control;
 pub mod words;
@@ -61,6 +62,9 @@ pub enum Output {
     Words(Box<words::Kernel>),
     Calls(control::Calls),
     ByteWeightSum(ByteWeightSum),
+    BytePiece(byte_cursor::BytePiece),
+    ByteCursor(byte_cursor::ByteCursor),
+    Reductions(Vec<byte_cursor::Reduction>),
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, etas_core::RetainedSize)]
