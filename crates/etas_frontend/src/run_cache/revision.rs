@@ -57,14 +57,20 @@ impl Revision {
         // indexes belong to frontend/editor queries.
         hir.source_map.syntax_nodes = Default::default();
         hir.source_map.syntax_to_hir = Default::default();
-        // Per-statement and per-expression solver traces are used by frontend
-        // analysis. Runtime reachability reads expression summaries only at
-        // method dispatch sites. SDK linking also queries library flow sites.
+        // The checked graph and its callable contracts are already solved.
+        // Execution reachability consults an expression trace for a deferred
+        // spec method. SDK linking reads the request types at library calls.
         let mut effects = p.effects.as_ref().clone();
         effects.stmt_effects = HashMap::new();
-        effects.expr_effects.retain(|site, _| {
-            p.types.checked_method_calls.contains_key(site)
-                || p.types.library_flow_calls.contains_key(site)
+        effects.expr_effects.retain(|site, summary| {
+            let library_requests = p.types.library_flow_calls.contains_key(site)
+                && matches!(&summary.handler_requests,
+                    etas_effects::RequestInstantiationSummary::Available { actions, .. } if !actions.is_empty());
+            library_requests || (p.types.checked_method_calls.get(site).is_some_and(|method|
+                matches!(method.target, etas_types::method::MethodTarget::BoundSpec { .. }
+                                      | etas_types::method::MethodTarget::External { .. }))
+                && !p.effects.contract_method_calls.contains_key(site)
+                && crate::project::trace_defers_method(*site, summary))
         });
         effects.expr_effects.shrink_to_fit();
         profile.counter(

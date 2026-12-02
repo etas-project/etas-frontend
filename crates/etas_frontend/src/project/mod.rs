@@ -14,6 +14,7 @@ pub(crate) use callable_graph::{
     lower_callable_objects_in_scope, lower_callable_request_target,
     lower_callable_request_target_in_scope, lower_default_behavior, lower_parameter_binding,
 };
+pub(crate) use checked_reachability::trace_defers_method;
 mod context;
 mod dependency_namespaces;
 mod external_anchors;

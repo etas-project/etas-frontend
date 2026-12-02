@@ -4,6 +4,12 @@ use etas_hir::{
 };
 use std::collections::{BTreeSet, HashSet};
 
+/// The trace is execution evidence only when it defers this exact method site.
+pub(crate) fn trace_defers_method(site: HirExprId, summary: &etas_effects::EffectSummary) -> bool {
+    summary.action_trace.parameter_calls().iter().any(|call|
+        matches!(call.target, etas_effects::ParameterCallTarget::SpecMethod { call, .. } if call == site))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CheckedCallableRoot {
     /// An item body, including a checked top-level value initializer.
@@ -597,10 +603,17 @@ impl<'view, 'hir> HirVisitor<'view, 'hir> for References<'_> {
                 )
             })
         {
-            let deferred = self.checked.effects.contract_method_calls.contains_key(&expression.id())
-                || self.checked.effects.expr_effects.get(&expression.id()).is_some_and(|summary|
-                summary.action_trace.parameter_calls().iter().any(|call|
-                    matches!(call.target, etas_effects::ParameterCallTarget::SpecMethod { call, .. } if call == expression.id())));
+            let deferred = self
+                .checked
+                .effects
+                .contract_method_calls
+                .contains_key(&expression.id())
+                || self
+                    .checked
+                    .effects
+                    .expr_effects
+                    .get(&expression.id())
+                    .is_some_and(|summary| trace_defers_method(expression.id(), summary));
             let metadata = self
                 .checked
                 .effects
