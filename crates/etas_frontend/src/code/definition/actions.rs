@@ -135,7 +135,7 @@ pub(super) fn native_signatures<'a>(
         .exprs
         .iter()
         .filter_map(|(_, expr)| match expr {
-            etas_hir::HirExpr::Perform { action, .. } => Some(action),
+            etas_hir::HirExpr::Perform { action, .. } => Some(action.as_ref()),
             _ => None,
         })
         .chain(checked.hir.handler_arms.iter().map(|(_, arm)| &arm.action));

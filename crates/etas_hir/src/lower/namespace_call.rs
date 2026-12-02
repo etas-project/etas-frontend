@@ -1,7 +1,7 @@
 use etas_syntax::ast;
 
 use super::program::LowerCtx;
-use crate::{HirExpr, HirExprId, PathSegment, ResolveResult, SymbolDef};
+use crate::{HirExpr, HirExprId, ResolveResult, SymbolDef};
 
 impl LowerCtx {
     pub(super) fn lower_std_namespace_callee(
@@ -17,12 +17,7 @@ impl LowerCtx {
             if !matches!(resolution, ResolveResult::Unresolved) {
                 let mut path = path.clone();
                 path.span = path.span.cover(member.span);
-                path.syntax_path.segments.push(member.clone());
-                path.syntax_path.span = path.span;
-                path.segments.push(PathSegment {
-                    name: member.text.clone(),
-                    span: member.span,
-                });
+                path.push_segment(member);
                 path.resolution = resolution;
                 self.source_map.map_expr(receiver, path.span);
                 *self.hir.exprs.get_mut(receiver).expect("lowered receiver") = HirExpr::Path(path);
@@ -79,12 +74,7 @@ impl LowerCtx {
         let Some(symbol) = self.resolve_std_qualified_path(&qualified, path.span) else {
             return false;
         };
-        path.syntax_path.segments.push(member.clone());
-        path.syntax_path.span = path.span;
-        path.segments.push(PathSegment {
-            name: member.text.clone(),
-            span: member.span,
-        });
+        path.push_segment(member);
         path.resolution = ResolveResult::Resolved(symbol);
         self.source_map.map_expr(receiver, path.span);
         // Reuse the receiver slot so the namespace path does not become an

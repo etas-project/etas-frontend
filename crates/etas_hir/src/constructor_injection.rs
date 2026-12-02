@@ -99,7 +99,7 @@ impl HirProgram {
                     .and_then(HirOrigin::primary_syntax)
                 {
                     Some(primary) => HirOrigin::Desugared {
-                        primary,
+                        primary: Box::new(primary),
                         related: self
                             .source_map
                             .expr_sources

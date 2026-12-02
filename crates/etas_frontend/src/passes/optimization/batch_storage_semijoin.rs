@@ -325,8 +325,7 @@ fn apply_fusions(program: &mut etas_hir::HirProgram, fusions: HashMap<HirBlockId
                 unreachable!("validated semijoin loop reference")
             };
             path.resolution = ResolveResult::Resolved(fusion.first_loop_symbol);
-            path.segments[0].name = first_name.clone();
-            path.syntax_path.segments[0].text = first_name;
+            path.rename_root(first_name);
         }
         program
             .blocks

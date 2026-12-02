@@ -5,7 +5,7 @@ use crate::{
     HirElseBranch, HirExpr, HirExprId, HirGenericArg, HirHandlerArmId, HirImplTarget, HirItem,
     HirItemId, HirLambdaBody, HirMatchArmBody, HirNodeRef, HirOrigin, HirPat, HirPatId, HirProgram,
     HirSpecItem, HirStage, HirStmt, HirStmtId, HirToolBody, HirType, HirTypeDeclBody, HirTypeId,
-    ResolveResult, ResolvedActionRef, ResolvedPath, SymbolDef, path_text,
+    ResolveResult, ResolvedActionRef, ResolvedPath, SymbolDef,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,7 +127,7 @@ impl<'a> Dump<'a> {
                 let module = &this.program.modules_arena[*module_id];
                 let mut text = format!("m{} scope=sc{}", module.id.0, module.scope.0);
                 if let Some(name) = &module.name {
-                    text.push_str(&format!(" name={}", path_text(&name.syntax_path)));
+                    text.push_str(&format!(" name={}", name.source_text()));
                 }
                 this.push_span(&mut text, module.span);
                 this.line(&text, None);
@@ -147,7 +147,7 @@ impl<'a> Dump<'a> {
                             "Import kind={:?} visibility={:?} target={}{}",
                             import.kind,
                             import.visibility,
-                            path_text(&import.target.syntax_path),
+                            import.target.source_text(),
                             binding
                         );
                         this.push_span(&mut text, import.span);
@@ -1482,7 +1482,7 @@ fn expr_span(expr: &HirExpr, program: &HirProgram) -> Span {
 fn path_ref(path: &ResolvedPath) -> String {
     format!(
         "{}({})",
-        path_text(&path.syntax_path),
+        path.source_text(),
         resolution_text(&path.resolution)
     )
 }
@@ -1490,7 +1490,7 @@ fn path_ref(path: &ResolvedPath) -> String {
 fn action_ref(action: &ResolvedActionRef) -> String {
     format!(
         "{}.{}({})",
-        path_text(&action.effect.path.syntax_path),
+        action.effect.path.source_text(),
         action.action,
         resolution_text(&action.action_symbol)
     )

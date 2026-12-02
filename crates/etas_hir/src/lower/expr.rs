@@ -44,7 +44,7 @@ impl LowerCtx {
                         span,
                     );
                     return self.alloc_expr(
-                        HirExpr::Record(HirRecordExpr {
+                        HirExpr::Record(Box::new(HirRecordExpr {
                             base: None,
                             injections: None,
                             path: Some(path),
@@ -63,7 +63,7 @@ impl LowerCtx {
                                 span,
                             })
                             .collect(),
-                        }),
+                        })),
                         span,
                     );
                 }
@@ -193,7 +193,7 @@ impl LowerCtx {
                     })
                     .cloned()
                     .map(|path| self.alloc_expr(HirExpr::Path(path), record.span));
-                HirExpr::Record(HirRecordExpr {
+                HirExpr::Record(Box::new(HirRecordExpr {
                     base,
                     injections: None,
                     path,
@@ -208,7 +208,7 @@ impl LowerCtx {
                         .map(|field| self.lower_field_init(field, scope, item_id))
                         .collect(),
                     span: record.span,
-                })
+                }))
             }
             Expr::EmptyRecordOrMap { span } => HirExpr::EmptyRecordOrMap { span: *span },
             Expr::Tuple { elems, span } => HirExpr::Tuple {
@@ -297,7 +297,7 @@ impl LowerCtx {
             },
             Expr::SpecMethodCall(call) => HirExpr::SpecMethodCall {
                 receiver: self.lower_expr(&call.receiver, scope, item_id),
-                spec_path: self.resolve_path(&call.spec_path, scope, true),
+                spec_path: Box::new(self.resolve_path(&call.spec_path, scope, true)),
                 spec_args: call
                     .spec_args
                     .iter()
@@ -319,7 +319,7 @@ impl LowerCtx {
             Expr::Perform(perform) => {
                 let effect = self.lower_effect_ref(&perform.effect, scope, item_id);
                 HirExpr::Perform {
-                    action: self.resolve_action(effect, &perform.action),
+                    action: Box::new(self.resolve_action(effect, &perform.action)),
                     generic_args: perform
                         .generic_args
                         .iter()
@@ -339,7 +339,7 @@ impl LowerCtx {
                     infer.span,
                 ) {
                     HirExpr::Infer {
-                        action,
+                        action: Box::new(action),
                         generic_args: infer
                             .generic_args
                             .iter()

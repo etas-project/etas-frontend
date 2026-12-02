@@ -189,7 +189,7 @@ pub(super) fn elaborate(context: &ProjectContext, hir: &mut HirProgram) -> Resul
                 Vec::new()
             };
             let value = builder.hir.exprs.alloc(HirExpr::Perform {
-                action: ResolvedActionRef {
+                action: Box::new(ResolvedActionRef {
                     effect: HirEffectRef {
                         path: builder.path(&effect_path, ResolveResult::Resolved(effect)),
                         args,
@@ -198,7 +198,7 @@ pub(super) fn elaborate(context: &ProjectContext, hir: &mut HirProgram) -> Resul
                     action: action_name,
                     action_symbol: ResolveResult::Resolved(action_symbol),
                     span: builder.span,
-                },
+                }),
                 generic_args,
                 args: payload,
                 span: builder.span,
@@ -210,7 +210,7 @@ pub(super) fn elaborate(context: &ProjectContext, hir: &mut HirProgram) -> Resul
                 .get(&expr)
                 .and_then(HirOrigin::primary_syntax)
                 .map(|primary| HirOrigin::Desugared {
-                    primary,
+                    primary: Box::new(primary),
                     related: Vec::new(),
                     desugaring: DesugaringKind::ConstructorInjection,
                 })

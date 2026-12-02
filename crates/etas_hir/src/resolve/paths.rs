@@ -2,6 +2,8 @@ use etas_core::Span;
 use etas_std::{StdDecl, StdRegistry};
 use etas_syntax::ast;
 
+mod serialization;
+
 use crate::{HirDiagnostics, HirEffectRef, ScopeId, ScopeTree, SymbolId, SymbolKind, SymbolTable};
 
 #[derive(
@@ -34,14 +36,84 @@ pub enum PartialResolutionReason {
     PackageResolverRequired,
 }
 
-#[derive(
-    Clone, Debug, PartialEq, Eq, etas_core::RetainedSize, serde::Serialize, serde::Deserialize,
-)]
+#[derive(Clone, Debug, PartialEq, Eq, etas_core::RetainedSize)]
 pub struct ResolvedPath {
-    pub syntax_path: ast::Path,
     pub segments: Vec<PathSegment>,
     pub resolution: ResolveResult,
     pub span: Span,
+    syntax_span: Span,
+    authored_path: Option<Box<ast::Path>>,
+}
+
+impl ResolvedPath {
+    pub fn new(
+        syntax: &ast::Path,
+        segments: Vec<PathSegment>,
+        resolution: ResolveResult,
+        span: Span,
+    ) -> Self {
+        let same_segments = syntax.segments.len() == segments.len()
+            && syntax
+                .segments
+                .iter()
+                .zip(&segments)
+                .all(|(a, b)| a.text == b.name && a.span == b.span);
+        Self {
+            segments,
+            resolution,
+            span,
+            syntax_span: syntax.span,
+            authored_path: (!same_segments).then(|| Box::new(syntax.clone())),
+        }
+    }
+
+    pub fn syntax_path(&self) -> ast::Path {
+        match &self.authored_path {
+            Some(path) => path.as_ref().clone(),
+            None => ast::Path {
+                segments: self
+                    .segments
+                    .iter()
+                    .map(|s| ast::Name {
+                        text: s.name.clone(),
+                        span: s.span,
+                    })
+                    .collect(),
+                span: self.syntax_span,
+            },
+        }
+    }
+
+    pub fn source_text(&self) -> String {
+        match &self.authored_path {
+            Some(path) => path_text(path),
+            None => self
+                .segments
+                .iter()
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>()
+                .join("."),
+        }
+    }
+
+    pub(crate) fn push_segment(&mut self, member: &ast::Name) {
+        self.segments.push(PathSegment {
+            name: member.text.clone(),
+            span: member.span,
+        });
+        self.syntax_span = self.span;
+        if let Some(path) = &mut self.authored_path {
+            path.segments.push(member.clone());
+            path.span = self.span;
+        }
+    }
+
+    pub fn rename_root(&mut self, name: String) {
+        if let Some(path) = &mut self.authored_path {
+            path.segments[0].text = name.clone();
+        }
+        self.segments[0].name = name;
+    }
 }
 
 #[derive(
@@ -89,16 +161,6 @@ pub fn path_segments(path: &ast::Path) -> Vec<PathSegment> {
 }
 
 pub fn unresolved_path_from_segments(names: &[&str], span: Span) -> ResolvedPath {
-    let syntax_path = ast::Path {
-        segments: names
-            .iter()
-            .map(|name| ast::Name {
-                text: (*name).to_owned(),
-                span,
-            })
-            .collect(),
-        span,
-    };
     ResolvedPath {
         segments: names
             .iter()
@@ -107,7 +169,8 @@ pub fn unresolved_path_from_segments(names: &[&str], span: Span) -> ResolvedPath
                 span,
             })
             .collect(),
-        syntax_path,
+        syntax_span: span,
+        authored_path: None,
         resolution: ResolveResult::Unresolved,
         span,
     }
@@ -170,12 +233,7 @@ pub fn resolve_path_with_std_registry(
             .unwrap_or_default();
         resolve_name(name, path.span, scope, scopes, diagnostics, report)
     };
-    ResolvedPath {
-        syntax_path: path.clone(),
-        segments: path_segments(path),
-        resolution,
-        span: path.span,
-    }
+    ResolvedPath::new(&path, path_segments(path), resolution, path.span)
 }
 
 fn resolve_qualified_prefix(

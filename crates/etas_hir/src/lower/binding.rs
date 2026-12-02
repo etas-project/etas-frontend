@@ -199,11 +199,7 @@ impl LowerCtx {
         effect: crate::HirEffectRef,
         action: &ast::Name,
     ) -> ResolvedActionRef {
-        let qualified = format!(
-            "{}.{}",
-            crate::path_text(&effect.path.syntax_path),
-            action.text
-        );
+        let qualified = format!("{}.{}", effect.path.source_text(), action.text);
         let action_symbol = if let Some(symbol) =
             self.resolve_standard_action_symbol(&effect, &action.text, action.span)
         {
@@ -367,12 +363,7 @@ impl LowerCtx {
                 .unwrap_or_default();
             self.resolve_name_in_context(name, path.span, scope, report, context)
         };
-        ResolvedPath {
-            syntax_path: path.clone(),
-            segments: crate::path_segments(path),
-            resolution,
-            span: path.span,
-        }
+        ResolvedPath::new(&path, crate::path_segments(path), resolution, path.span)
     }
 
     pub(super) fn resolve_import_path(
@@ -403,12 +394,7 @@ impl LowerCtx {
                 .unwrap_or_default();
             self.resolve_module_name(name, path.span, scope, report)
         };
-        ResolvedPath {
-            syntax_path: path.clone(),
-            segments: crate::path_segments(path),
-            resolution,
-            span: path.span,
-        }
+        ResolvedPath::new(&path, crate::path_segments(path), resolution, path.span)
     }
 
     pub(super) fn resolve_name(

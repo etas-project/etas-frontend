@@ -1,6 +1,6 @@
 [package]
 name = "etas_hir"
-version = "0.8.3"
+version = "0.8.4"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -13,3 +13,6 @@ etas_syntax.workspace = true
 etas_std.workspace = true
 serde.workspace = true
 etas_utils.workspace = true
+
+[dev-dependencies]
+bincode.workspace = true

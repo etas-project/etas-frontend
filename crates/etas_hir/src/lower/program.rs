@@ -275,21 +275,23 @@ impl HirProjectLowering {
                 .parts
                 .first()
                 .expect("project HIR module should contain at least one part");
-            let module_name = first_part.module.as_ref().map(|declaration| ResolvedPath {
-                syntax_path: declaration.path.clone(),
-                segments: match module.namespace {
-                    Some(namespace) => namespace
-                        .path
-                        .iter()
-                        .map(|name| crate::PathSegment {
-                            name: name.clone(),
-                            span: declaration.span,
-                        })
-                        .collect(),
-                    None => crate::path_segments(&declaration.path),
-                },
-                resolution: ResolveResult::Unresolved,
-                span: declaration.span,
+            let module_name = first_part.module.as_ref().map(|declaration| {
+                ResolvedPath::new(
+                    &declaration.path,
+                    match module.namespace {
+                        Some(namespace) => namespace
+                            .path
+                            .iter()
+                            .map(|name| crate::PathSegment {
+                                name: name.clone(),
+                                span: declaration.span,
+                            })
+                            .collect(),
+                        None => crate::path_segments(&declaration.path),
+                    },
+                    ResolveResult::Unresolved,
+                    declaration.span,
+                )
             });
             let hir_module = ctx.hir.modules_arena.get_mut(shell.module_id).unwrap();
             hir_module.name = module_name;
@@ -562,11 +564,13 @@ impl LowerCtx {
             .alloc(None, ScopeOwner::Module(module_id), program.span);
         self.current_module_scope = Some(module_scope);
 
-        let module_name = program.module.as_ref().map(|module| ResolvedPath {
-            syntax_path: module.path.clone(),
-            segments: crate::path_segments(&module.path),
-            resolution: ResolveResult::Unresolved,
-            span: module.span,
+        let module_name = program.module.as_ref().map(|module| {
+            ResolvedPath::new(
+                &module.path,
+                crate::path_segments(&module.path),
+                ResolveResult::Unresolved,
+                module.span,
+            )
         });
         let mut imports = Vec::new();
         for import in &program.imports {

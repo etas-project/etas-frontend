@@ -119,15 +119,15 @@ pub(super) fn reify(output: &mut HirOutput, types: &mut TypeOutput) -> Result<bo
             }],
             span,
         };
-        let receiver = hir.exprs.alloc(HirExpr::Path(ResolvedPath {
-            syntax_path: syntax,
-            segments: vec![etas_hir::PathSegment {
+        let receiver = hir.exprs.alloc(HirExpr::Path(ResolvedPath::new(
+            &syntax,
+            vec![etas_hir::PathSegment {
                 name: name.into(),
                 span,
             }],
-            resolution: ResolveResult::Resolved(symbol),
+            ResolveResult::Resolved(symbol),
             span,
-        }));
+        )));
         hir.source_map.expr_sources.insert(
             receiver,
             etas_hir::HirOrigin::Synthetic {

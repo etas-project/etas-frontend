@@ -57,7 +57,7 @@ impl SourceMap {
             .and_then(HirOrigin::primary_syntax)
         {
             Some(primary) => HirOrigin::Desugared {
-                primary,
+                primary: Box::new(primary),
                 related: Vec::new(),
                 desugaring: DesugaringKind::CollectionLiteral,
             },
@@ -114,7 +114,7 @@ pub enum SyntaxNodeKind {
 pub enum HirOrigin {
     Direct(SyntaxNodeRef),
     Desugared {
-        primary: SyntaxNodeRef,
+        primary: Box<SyntaxNodeRef>,
         related: Vec<SyntaxNodeRef>,
         desugaring: DesugaringKind,
     },
@@ -139,7 +139,7 @@ impl HirOrigin {
     pub fn primary_syntax(&self) -> Option<SyntaxNodeRef> {
         match self {
             Self::Direct(source) => Some(*source),
-            Self::Desugared { primary, .. } => Some(*primary),
+            Self::Desugared { primary, .. } => Some(**primary),
             Self::Synthetic { .. } | Self::Error { .. } => None,
         }
     }

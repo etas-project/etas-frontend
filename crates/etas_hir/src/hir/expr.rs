@@ -21,7 +21,7 @@ pub enum HirExpr {
     Literal(HirLiteral),
     Path(ResolvedPath),
     Reflect(Box<crate::HirReflectExpr>),
-    Record(HirRecordExpr),
+    Record(Box<HirRecordExpr>),
     EmptyRecordOrMap {
         span: Span,
     },
@@ -74,7 +74,7 @@ pub enum HirExpr {
     },
     SpecMethodCall {
         receiver: HirExprId,
-        spec_path: ResolvedPath,
+        spec_path: Box<ResolvedPath>,
         spec_args: Vec<HirTypeId>,
         method: String,
         generic_args: Vec<HirGenericArg>,
@@ -82,13 +82,13 @@ pub enum HirExpr {
         span: Span,
     },
     Perform {
-        action: ResolvedActionRef,
+        action: Box<ResolvedActionRef>,
         generic_args: Vec<HirGenericArg>,
         args: Vec<HirArg>,
         span: Span,
     },
     Infer {
-        action: ResolvedActionRef,
+        action: Box<ResolvedActionRef>,
         generic_args: Vec<HirGenericArg>,
         args: Vec<HirArg>,
         span: Span,

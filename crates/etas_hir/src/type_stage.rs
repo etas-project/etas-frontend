@@ -59,7 +59,7 @@ impl HirProgram {
                 .get(&stage)
                 .and_then(HirOrigin::primary_syntax)
                 .map(|primary| HirOrigin::Desugared {
-                    primary,
+                    primary: Box::new(primary),
                     related: Vec::new(),
                     desugaring: DesugaringKind::TypeStage,
                 })
@@ -92,14 +92,14 @@ impl HirProgram {
             let mut argument_path = unresolved_path_from_segments(&["$stage_input"], span);
             argument_path.resolution = ResolveResult::Resolved(parameter);
             let argument = self.exprs.alloc(HirExpr::Path(argument_path));
-            let instance = self.exprs.alloc(HirExpr::Record(HirRecordExpr {
+            let instance = self.exprs.alloc(HirExpr::Record(Box::new(HirRecordExpr {
                 base: None,
                 path: Some(path),
                 generic_args: Vec::new(),
                 fields: Vec::new(),
                 injections: None,
                 span,
-            }));
+            })));
             let invocation = self.exprs.alloc(HirExpr::MethodCall {
                 receiver: instance,
                 method: "run".into(),

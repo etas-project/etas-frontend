@@ -3,7 +3,9 @@ use etas_core::Idx;
 use std::{marker::PhantomData, ops::Index};
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, etas_core::RetainedSize)]
+#[serde(bound(deserialize = "T: serde::Deserialize<'de>"))]
 pub struct Arena<Id, T> {
+    #[serde(deserialize_with = "read_values")]
     values: Vec<T>,
     ids: Option<Vec<u32>>,
     extent: usize,
@@ -138,4 +140,14 @@ impl<Id: Idx, T> std::ops::IndexMut<Id> for Arena<Id, T> {
     fn index_mut(&mut self, id: Id) -> &mut T {
         self.get_mut(id).expect("linked HIR node")
     }
+}
+
+fn read_values<'de, D, T>(deserializer: D) -> Result<Vec<T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::Deserialize<'de>,
+{
+    let mut values = <Vec<T> as serde::Deserialize>::deserialize(deserializer)?;
+    values.shrink_to_fit();
+    Ok(values)
 }

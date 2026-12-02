@@ -52,7 +52,7 @@ fn std_namespace_calls_lower_to_resolved_callees_without_orphans() {
         };
         assert_eq!(canonical, &["std", "text", "trim"]);
         assert_eq!(
-            etas_hir::path_text(&path.syntax_path),
+            etas_hir::path_text(&path.syntax_path()),
             expression.split('(').next().unwrap()
         );
         assert!(
@@ -107,11 +107,11 @@ flow main(input: string) -> string {
         .expect("annotation metadata should be attached to item");
     assert_eq!(annotations.len(), 2);
     assert_eq!(
-        etas_hir::path_text(&annotations[0].path.syntax_path),
+        etas_hir::path_text(&annotations[0].path.syntax_path()),
         "model"
     );
     assert_eq!(
-        etas_hir::path_text(&annotations[1].path.syntax_path),
+        etas_hir::path_text(&annotations[1].path.syntax_path()),
         "tools"
     );
     assert!(matches!(

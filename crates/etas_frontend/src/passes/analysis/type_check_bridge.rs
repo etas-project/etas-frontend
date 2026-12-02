@@ -374,7 +374,7 @@ fn external_effect_action_bindings(
             let etas_hir::HirExpr::Perform { action, .. } = expr else {
                 return None;
             };
-            Some(action)
+            Some(action.as_ref())
         })
         .chain(hir.handler_arms.iter().map(|(_, arm)| &arm.action))
         .collect::<Vec<_>>();
