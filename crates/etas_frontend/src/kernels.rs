@@ -3,7 +3,7 @@ pub mod byte_cursor;
 mod byte_sum;
 pub mod control;
 pub mod words;
-pub use byte_sum::ByteWeightSum;
+pub use byte_sum::{ByteTableSum, ByteWeightSum};
 mod pass;
 use etas_hir::{
     HirBinaryOp, HirExpr, HirExprId, HirItem, HirItemId, HirLiteral, HirPat, HirStmt,
@@ -65,6 +65,7 @@ pub enum Output {
     BytePiece(byte_cursor::BytePiece),
     ByteCursor(byte_cursor::ByteCursor),
     Reductions(Vec<byte_cursor::Reduction>),
+    ByteTableSum(ByteTableSum),
 }
 
 #[derive(serde::Serialize, serde::Deserialize, Clone, Debug, etas_core::RetainedSize)]
@@ -113,7 +114,7 @@ fn prepare(project: &CheckedHir, literals: &NumericLiterals) -> ArithmeticProgra
                     ArithmeticBody {
                         inputs: vec![],
                         instructions: vec![],
-                        output: Output::ByteWeightSum(kernel),
+                        output: kernel,
                         work: 0,
                     },
                 ));
