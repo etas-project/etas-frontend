@@ -512,19 +512,46 @@ impl<'a> TypeSubstitutionEngine<'a> {
             && self.control.is_none()
             && self.variables.is_none()
             && self.closed_named_types.is_none()
-            && let Some(
-                data @ (Type::Named(_) | Type::Nominal(_) | Type::Enum(_) | Type::Primitive(_)),
-            ) = store.get(ty)
+            && let Some(data) = store.get(ty)
         {
-            match self.replacement(ty, data) {
-                Some(id) if id != ty && matches!(data, Type::Named(_)) => {
-                    return store
-                        .get(id)
-                        .map(|_| id)
-                        .ok_or(TypeSubstitutionError::MissingType(id));
+            if let Some(result) = self.existing_leaf(store, ty, data) {
+                return result;
+            }
+            // For a one-level application the regular assembler can resolve
+            // every operand directly. More deeply nested graphs retain the
+            // iterative postorder walk and its cycle detection.
+            let leaf = |id| {
+                store
+                    .get(id)
+                    .is_some_and(|child| self.existing_leaf(store, id, child).is_some())
+            };
+            if self.replacement(ty, data).is_none_or(|id| id == ty)
+                && match data {
+                    Type::Array(id)
+                    | Type::List(id)
+                    | Type::Set(id)
+                    | Type::Option(id)
+                    | Type::Slice(id)
+                    | Type::Schema(id)
+                    | Type::Message(id)
+                    | Type::Range { index: id }
+                    | Type::Trust { inner: id, .. } => leaf(*id),
+                    Type::Result { ok, err }
+                    | Type::Map {
+                        key: ok,
+                        value: err,
+                    }
+                    | Type::Store {
+                        key: ok,
+                        value: err,
+                    } => leaf(*ok) && leaf(*err),
+                    Type::Applied { args, .. } | Type::Tuple(args) => {
+                        args.iter().copied().all(leaf)
+                    }
+                    _ => false,
                 }
-                Some(id) if id != ty => {}
-                _ => return Ok(ty),
+            {
+                return self.assemble(ty);
             }
         }
         let mut pending = vec![(ty, false)];
@@ -581,6 +608,30 @@ impl<'a> TypeSubstitutionEngine<'a> {
             self.active.remove(&current);
         }
         result
+    }
+
+    fn existing_leaf(
+        &self,
+        store: &TypeStore,
+        id: TypeId,
+        data: &Type,
+    ) -> Option<Result<TypeId, TypeSubstitutionError>> {
+        if !matches!(
+            data,
+            Type::Named(_) | Type::Primitive(_) | Type::Nominal(_) | Type::Enum(_)
+        ) {
+            return None;
+        }
+        match self.replacement(id, data) {
+            Some(target) if target != id && matches!(data, Type::Named(_)) => Some(
+                store
+                    .get(target)
+                    .map(|_| target)
+                    .ok_or(TypeSubstitutionError::MissingType(target)),
+            ),
+            Some(target) if target != id => None,
+            _ => Some(Ok(id)),
+        }
     }
 
     pub fn validate_closed_argument(&self, ty: TypeId) -> Result<(), TypeSubstitutionError> {
@@ -660,7 +711,10 @@ impl<'a> TypeSubstitutionEngine<'a> {
     }
 
     fn dependencies(&self, ty: TypeId) -> Result<Vec<TypeId>, TypeSubstitutionError> {
-        let data = self.require_type(ty)?;
+        let data = self
+            .input_store()
+            .get(ty)
+            .ok_or(TypeSubstitutionError::MissingType(ty))?;
         let mapped = match &self.target {
             SubstitutionTarget::Relocate(input) => input.declaration_types.contains_key(&ty),
             SubstitutionTarget::RelocateMaterialize(input) => {
@@ -674,7 +728,7 @@ impl<'a> TypeSubstitutionEngine<'a> {
             return Ok(vec![]);
         }
         if let Some(replacement) = self
-            .replacement(ty, &data)
+            .replacement(ty, data)
             .filter(|replacement| *replacement != ty)
         {
             if matches!(data, Type::Named(_)) {
@@ -685,7 +739,7 @@ impl<'a> TypeSubstitutionEngine<'a> {
         let mut dependencies = Vec::new();
         match data {
             Type::Existential { bounds } => {
-                dependencies.extend(bounds.into_iter().flat_map(|bound| bound.args));
+                dependencies.extend(bounds.iter().flat_map(|bound| &bound.args));
             }
             Type::Array(inner)
             | Type::List(inner)
@@ -698,40 +752,38 @@ impl<'a> TypeSubstitutionEngine<'a> {
             | Type::Schema(inner)
             | Type::Message(inner)
             | Type::MemorySelection(inner)
-            | Type::MemoryRegion(inner) => dependencies.push(inner),
+            | Type::MemoryRegion(inner) => dependencies.push(*inner),
             Type::Map { key, value }
             | Type::Store { key, value }
             | Type::Result {
                 ok: key,
                 err: value,
-            } => dependencies.extend([key, value]),
-            Type::Record(record) => {
-                dependencies.extend(record.fields.into_iter().map(|field| field.ty))
-            }
+            } => dependencies.extend([*key, *value]),
+            Type::Record(record) => dependencies.extend(record.fields.iter().map(|field| field.ty)),
             Type::Tuple(elements) => dependencies.extend(elements),
             Type::Function(flow) => {
-                dependencies.extend(flow.input);
+                dependencies.extend(&flow.input);
                 dependencies.push(flow.output);
-                if let Some(row) = flow.effects {
-                    self.row_dependencies(row, &mut dependencies)?;
+                if let Some(row) = &flow.effects {
+                    self.row_dependencies(row.clone(), &mut dependencies)?;
                 }
             }
             Type::Handler(handler) => {
-                self.row_dependencies(handler.handled, &mut dependencies)?;
-                if let HandlerProducedEffects::Explicit(row) = handler.produced {
-                    self.row_dependencies(row, &mut dependencies)?;
+                self.row_dependencies(handler.handled.clone(), &mut dependencies)?;
+                if let HandlerProducedEffects::Explicit(row) = &handler.produced {
+                    self.row_dependencies(row.clone(), &mut dependencies)?;
                 }
                 dependencies.extend(handler.result);
             }
             Type::Task(task) => {
                 dependencies.push(task.output);
-                self.row_dependencies(task.effects, &mut dependencies)?;
+                self.row_dependencies(task.effects.clone(), &mut dependencies)?;
             }
             Type::Continuation(continuation) => {
                 dependencies.push(continuation.action_output);
                 dependencies.extend(continuation.handled_answer);
-                if let Some(row) = continuation.residual_effects {
-                    self.row_dependencies(row, &mut dependencies)?;
+                if let Some(row) = &continuation.residual_effects {
+                    self.row_dependencies(row.clone(), &mut dependencies)?;
                 }
             }
             Type::Applied { constructor, args } => {
@@ -741,10 +793,10 @@ impl<'a> TypeSubstitutionEngine<'a> {
                 dependencies.extend(args);
             }
             Type::ResourceHandle(ResourceHandleType::MemoryRegion { schema }) => {
-                dependencies.push(schema)
+                dependencies.push(*schema)
             }
             Type::ResourceHandle(ResourceHandleType::ExternalTool { signature }) => {
-                dependencies.push(signature)
+                dependencies.push(*signature)
             }
             Type::ResourceHandle(ResourceHandleType::Other { args, .. }) => {
                 dependencies.extend(args)
