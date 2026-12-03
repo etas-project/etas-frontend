@@ -1083,3 +1083,60 @@ fn storage_error_layout_matches(types: &TypeOutput, ty: etas_types::TypeId) -> b
             })
         })
 }
+
+pub(super) fn channel_signature_matches(
+    types: &TypeOutput,
+    item: HirItemId,
+    role: etas_std::StdExecutionRole,
+) -> bool {
+    use etas_std::StdExecutionRole as R;
+    let Some(etas_types::ItemSignature::Flow(sig)) = types.facts.item_signatures.get(&item) else {
+        return false;
+    };
+    let [owner, rest @ ..] = sig.params.as_slice() else {
+        return false;
+    };
+    if !matches!(types.store.get(*owner), Some(Type::Nominal(n)) if n.name == "std.task.Scheduler")
+        || !sig
+            .effects
+            .as_ref()
+            .is_some_and(|r| r.effects.is_empty() && r.tail.is_none())
+        || sig
+            .requested_actions
+            .as_ref()
+            .is_some_and(|r| !r.effects.is_empty() || r.tail.is_some())
+    {
+        return false;
+    }
+    let prim = |id, p| matches!(types.store.get(id), Some(Type::Primitive(actual)) if *actual == p);
+    if role == R::ChannelWait {
+        return sig.generic_params.is_empty()
+            && matches!(rest, [id, version, reader] if prim(*id,P::U64) && prim(*version,P::U64) && prim(*reader,P::Bool))
+            && prim(sig.output, P::Bool);
+    }
+    let [s] = sig.generic_params.as_slice() else {
+        return false;
+    };
+    if s.kind != CallableGenericParamKind::Type || !s.bounds.is_empty() {
+        return false;
+    }
+    match (role, rest) {
+        (R::ChannelCreate, [state, capacity]) => {
+            *state == s.subject && prim(*capacity, P::USize) && prim(sig.output, P::U64)
+        }
+        (R::ChannelLoad, [id]) => {
+            prim(*id, P::U64)
+                && matches!(types.store.get(sig.output),Some(Type::Tuple(parts)) if matches!(parts.as_slice(), [v,state,b] if prim(*v,P::U64) && *state==s.subject && prim(*b,P::Bool)))
+        }
+        (R::ChannelCommit, [id, v, state, len, c, r]) => {
+            prim(*id, P::U64)
+                && prim(*v, P::U64)
+                && *state == s.subject
+                && prim(*len, P::USize)
+                && prim(*c, P::Bool)
+                && prim(*r, P::Bool)
+                && prim(sig.output, P::Bool)
+        }
+        _ => false,
+    }
+}

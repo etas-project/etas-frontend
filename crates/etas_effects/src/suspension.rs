@@ -228,6 +228,9 @@ pub fn analyze(
                         | etas_std::StdExecutionRole::CallableWithBody
                         | etas_std::StdExecutionRole::ToolReference
                         | etas_std::StdExecutionRole::ComparatorCapture
+                        | etas_std::StdExecutionRole::ChannelCreate
+                        | etas_std::StdExecutionRole::ChannelLoad
+                        | etas_std::StdExecutionRole::ChannelCommit
                         | etas_std::StdExecutionRole::ArrayTruncate
                         | etas_std::StdExecutionRole::CachedMapIndex
                         | etas_std::StdExecutionRole::RememberMapIndex
@@ -241,6 +244,7 @@ pub fn analyze(
                         | etas_std::StdExecutionRole::Park
                         | etas_std::StdExecutionRole::ScopeEnter
                         | etas_std::StdExecutionRole::ResourceScope
+                        | etas_std::StdExecutionRole::ChannelWait
                         | etas_std::StdExecutionRole::TaskNextCompletion,
                     ) => SuspensionSummary::SUSPENDING,
                     None => SuspensionSummary::UNKNOWN,

@@ -177,7 +177,11 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
                 {
                     let mut summary = EffectSummary::local();
                     let outcome = match role {
-                        etas_std::StdExecutionRole::TaskNextCompletion
+                        etas_std::StdExecutionRole::ChannelCreate
+                        | etas_std::StdExecutionRole::ChannelLoad
+                        | etas_std::StdExecutionRole::ChannelCommit
+                        | etas_std::StdExecutionRole::ChannelWait
+                        | etas_std::StdExecutionRole::TaskNextCompletion
                         | etas_std::StdExecutionRole::TaskCancel => {
                             summary.require_runtime(crate::RuntimeRequirementReason::TaskScheduler);
                             summary.determinism = crate::Determinism::NonDeterministic;

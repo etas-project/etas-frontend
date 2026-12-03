@@ -514,6 +514,22 @@ pub(super) fn execution_role_diagnostics(
             }
             continue;
         }
+        if matches!(
+            role,
+            etas_std::StdExecutionRole::ChannelCreate
+                | etas_std::StdExecutionRole::ChannelLoad
+                | etas_std::StdExecutionRole::ChannelCommit
+                | etas_std::StdExecutionRole::ChannelWait
+        ) {
+            if !execution::channel_signature_matches(types, item, *role) {
+                diagnostics.push(etas_core::Diagnostic::type_check(
+                    etas_core::TypeDiagnosticCode::TypeMismatch,
+                    *span,
+                    "invalid scoped channel cell ABI",
+                ));
+            }
+            continue;
+        }
         if *role == etas_std::StdExecutionRole::ReadScopeEnter {
             if !execution::read_scope_signature_matches(types, item) {
                 diagnostics.push(etas_core::Diagnostic::type_check(

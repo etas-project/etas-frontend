@@ -130,6 +130,10 @@ fn canonical_execution_owner(
                     (
                         etas_hir::HirTypeDeclBody::Representation(body),
                         StdExecutionRole::StreamClock
+                        | StdExecutionRole::ChannelCreate
+                        | StdExecutionRole::ChannelLoad
+                        | StdExecutionRole::ChannelCommit
+                        | StdExecutionRole::ChannelWait
                         | StdExecutionRole::ReadScopeEnter
                         | StdExecutionRole::ScopeEnter
                         | StdExecutionRole::ResourceScope
