@@ -186,6 +186,15 @@ impl EffectSemantics<'_> {
                     return self.incomplete_at(span, reason, state);
                 }
             }
+            if let Some(action) = native_action
+                && ["std.effects.Agentic.step", "std.effects.Agentic.infer"]
+                    .iter()
+                    .any(|name| self.registry.action_by_name(name).as_ref() == Some(action))
+                && let Some((_, events)) = self.model_text_events(span)
+                && let Err(reason) = performed.record_default_behavior(effect.clone(), &events)
+            {
+                return self.incomplete_at(span, reason, state);
+            }
             if let Err(reason) = performed.record_default_handler_effects(effect.clone(), row) {
                 return self.incomplete_at(span, reason, state);
             }

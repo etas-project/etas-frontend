@@ -464,6 +464,11 @@ impl Clone for TypeStore {
 }
 
 impl TypeStore {
+    /// Look up a primitive in this checked program without adding a new type.
+    pub fn checked_primitive(&self, primitive: PrimitiveType) -> Option<TypeId> {
+        self.existing_structural_type(&Type::Primitive(primitive))
+    }
+
     pub(super) fn existing_structural_type(&self, ty: &Type) -> Option<TypeId> {
         match self.checked_lookup.0.get() {
             Some(index) => index.get(self, ty),

@@ -11,6 +11,20 @@ pub(super) enum ModelToolSource {
 }
 
 impl EffectSemantics<'_> {
+    pub(super) fn model_text_events(&self, span: Span) -> Option<(Effect, EffectSummary)> {
+        let (action, signature) = self
+            .registry
+            .model_text_delta(self.std_registry, &self.types.store)?;
+        let effect = Effect::Action(action);
+        let mut event = EffectSummary::local();
+        event.record_requested_action(effect.clone());
+        event.record_default_handled_action(effect.clone());
+        event.handler_requests =
+            crate::RequestInstantiationSummary::action(effect.clone(), vec![], signature);
+        event.record_action_trace_event(effect.clone(), span, crate::ActionEventSource::Perform);
+        Some((effect, event.repeated()))
+    }
+
     fn inference_decoder_path() -> [Step; 2] {
         [Step::Field("decoder".into()), Step::Field("decode".into())]
     }
@@ -494,7 +508,10 @@ impl EffectSemantics<'_> {
         iteration
             .record_default_handler_effects(step.clone(), EffectRow::empty())
             .ok()?;
-        iteration.record_action_trace_event(step, span, crate::ActionEventSource::Perform);
+        iteration.record_action_trace_event(step.clone(), span, crate::ActionEventSource::Perform);
+        if let Some((_, events)) = self.model_text_events(span) {
+            iteration.record_default_behavior(step, &events).ok()?;
+        }
         iteration.seq_assign(&tool_choices);
         summary
             .record_default_behavior(effect.clone(), &iteration.repeated())

@@ -418,6 +418,50 @@ impl EffectRegistry {
             })
     }
 
+    /// Imported action metadata carries identity and selectors. Resolve the
+    /// payload ABI from the source SDK into this program's type universe.
+    pub fn model_text_delta(
+        &self,
+        std: &StdRegistry,
+        types: &etas_types::TypeStore,
+    ) -> Option<(ActionRef, etas_types::ActionRequestSignature)> {
+        use etas_std::{StdPrimitiveType as S, StdType};
+        use etas_types::PrimitiveType as P;
+        let action = self.action_by_name("std.effects.ModelText.delta")?;
+        let sig = self.action_signature(&action)?;
+        if !sig.has_default_handler || !sig.effect_args.is_empty() {
+            return None;
+        }
+        let abi = if sig.params.is_empty() {
+            let symbol = std
+                .lookup_qualified(&["std", "effects", "ModelText", "delta"])
+                .or_else(|| {
+                    std.lookup_qualified(&["std", "effects", "actions", "ModelText", "delta"])
+                })?;
+            let StdDecl::EffectAction(decl) = &symbol.decl else {
+                return None;
+            };
+            if decl.params != [StdType::Primitive(S::U64), StdType::Primitive(S::String)]
+                || decl.output != StdType::Primitive(S::Unit)
+            {
+                return None;
+            }
+            etas_types::ActionRequestSignature {
+                params: vec![
+                    types.checked_primitive(P::U64)?,
+                    types.checked_primitive(P::String)?,
+                ],
+                output: types.checked_primitive(P::Unit)?,
+            }
+        } else {
+            etas_types::ActionRequestSignature {
+                params: sig.params.clone(),
+                output: sig.output,
+            }
+        };
+        Some((action, abi))
+    }
+
     pub fn action_by_name(&self, name: &str) -> Option<ActionRef> {
         self.action_names.get(name).cloned()
     }
