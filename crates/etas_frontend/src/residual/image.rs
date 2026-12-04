@@ -11,6 +11,8 @@ pub(crate) struct ResidualImage(Option<Vec<u8>>);
 
 #[derive(Serialize, Deserialize)]
 struct Monitors {
+    #[serde(default)]
+    applications: Option<BTreeMap<HirItemId, Vec<super::application::ApplicationImage>>>,
     identities: Arc<DefinitionIdentityIndex>,
     limits: DescriptorLimits,
     foreign_type_bindings: bool,
@@ -27,7 +29,8 @@ struct Plan {
 }
 
 impl ResidualImage {
-    pub(crate) fn capture(checked: &CheckedResidualPlans) -> Option<Self> {
+    pub(crate) fn capture(program: &crate::CheckedProgram) -> Option<Self> {
+        let checked = program.residual_plans();
         if checked.is_empty() {
             return Some(Self(None));
         }
@@ -41,7 +44,21 @@ impl ResidualImage {
                 references: plan.references.clone(),
             });
         }
+        let applications = checked
+            .items()
+            .map(|item| {
+                let applications = checked.executable_applications(program, item).ok()?;
+                Some((
+                    item,
+                    applications
+                        .iter()
+                        .map(|app| super::application::ApplicationImage::capture(app))
+                        .collect(),
+                ))
+            })
+            .collect::<Option<_>>()?;
         let monitors = Monitors {
+            applications: Some(applications),
             plans,
             identities: checked.identities.clone()?,
             foreign_type_bindings: checked.foreign_type_bindings,
@@ -91,6 +108,30 @@ impl ResidualImage {
                 plan: Arc::new(plan),
                 support,
             }));
+        }
+        if let Some(applications) = monitors.applications {
+            if !applications.keys().copied().eq(checked.items()) {
+                return None;
+            }
+            let mut bound = BTreeMap::new();
+            for (item, templates) in applications {
+                let owner = checked
+                    .item_plans(item)
+                    .next()?
+                    .plan()
+                    .obligations()
+                    .iter()
+                    .next()?
+                    .identity()
+                    .owner;
+                let applications = templates
+                    .into_iter()
+                    .map(|image| image.bind(owner, checked.limits).map(Arc::new))
+                    .collect::<Result<Vec<_>, _>>()
+                    .ok()?;
+                bound.insert(item, applications);
+            }
+            checked.applications = Some(bound);
         }
         let revisions = monitors
             .revisions

@@ -121,6 +121,7 @@ impl<'a> CheckedResidualIdentities<'a> {
             module_index: self.modules,
             effect_registry: registry,
             effects: None,
+            archived_items: None,
             foreign_type_bindings: self.foreign_type_bindings,
         }
     }
@@ -714,6 +715,7 @@ flow use_both() -> unit ![Gate.tick] { both(() => { perform Gate.tick(); return;
                     occurrences += 1
                 }
                 etas_effects::ActionTraceDomain::Seq(parts) => work.extend(parts),
+                etas_effects::ActionTraceDomain::Shared(trace) => work.push(&trace.body),
                 other => panic!("unexpected callback trace: {other:?}"),
             }
         }

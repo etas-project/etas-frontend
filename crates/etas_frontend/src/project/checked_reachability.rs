@@ -29,6 +29,7 @@ pub struct CheckedExecutionReachability {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CheckedReachabilityError {
+    InvalidImage(&'static str),
     InvalidEntry(HirItemId),
     MissingItem(HirItemId),
     MissingAnalysis(HirItemId),
@@ -266,8 +267,8 @@ impl crate::CheckedProgramData {
                 .map(|fact| &fact.summary)
                 .ok_or(CheckedReachabilityError::InvalidStdReference(expr)),
             CheckedCallableRoot::Item(item) => self
-                .effects
-                .item_effects
+                .compiler_item_summaries()
+                .map_err(CheckedReachabilityError::InvalidImage)?
                 .get(&item)
                 .ok_or(CheckedReachabilityError::MissingAnalysis(owner)),
             CheckedCallableRoot::Lambda(expr) => self
@@ -442,7 +443,10 @@ impl crate::CheckedProgramData {
             if matches!(
                 declaration,
                 HirItem::Flow(_) | HirItem::Tool(_) | HirItem::TopLevelLet(_)
-            ) && !self.effects.item_effects.contains_key(&item)
+            ) && !self
+                .compiler_item_summaries()
+                .map_err(CheckedReachabilityError::InvalidImage)?
+                .contains_key(&item)
             {
                 return Err(CheckedReachabilityError::MissingAnalysis(item));
             }
@@ -464,7 +468,11 @@ impl crate::CheckedProgramData {
                 if method.body != item {
                     pending.push(method.body);
                 }
-                if !self.effects.item_effects.contains_key(&method.body) {
+                if !self
+                    .compiler_item_summaries()
+                    .map_err(CheckedReachabilityError::InvalidImage)?
+                    .contains_key(&method.body)
+                {
                     return Err(CheckedReachabilityError::MissingAnalysis(method.body));
                 }
             }

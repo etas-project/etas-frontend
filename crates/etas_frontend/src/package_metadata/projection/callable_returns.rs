@@ -626,9 +626,12 @@ impl Builder<'_, '_> {
                 }
             }
         } else {
-            checked.effects.unit_summary(&unit).ok_or_else(|| {
-                invalid("returned callable is missing its solved unit effect facts")
-            })?
+            checked
+                .compiler_unit_summary(&unit)
+                .map_err(|e| PackageMetadataError::InvalidMetadataType { reason: e.into() })?
+                .ok_or_else(|| {
+                    invalid("returned callable is missing its solved unit effect facts")
+                })?
         };
         let (params, output, names, parameter_symbols) = match unit {
             EffectUnit::Item(item) => {

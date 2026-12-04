@@ -69,8 +69,8 @@ impl CheckedCallableApplication {
     ) -> Result<AppliedCallableBehavior, CallableBehaviorError> {
         let checked = self.program();
         let source = checked
-            .effects
-            .item_effects
+            .compiler_item_summaries()
+            .map_err(|e| CallableBehaviorError::InvalidApplication(e.into()))?
             .get(&self.owner())
             .ok_or(CallableBehaviorError::MissingSummary(self.owner()))?;
         let template = signature(&checked.types, self.owner()).ok_or_else(|| {

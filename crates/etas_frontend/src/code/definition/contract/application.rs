@@ -110,8 +110,8 @@ impl FrozenDefinitionContract {
         let template_fingerprint = Self::capture_flow(catalog, template_header)?.fingerprint();
         let residual_bindings = if catalog
             .checked
-            .effects
-            .item_effects
+            .compiler_item_summaries()
+            .map_err(|e| ProjectionError::Invalid(e.into()))?
             .get(&application.owner())
             .is_some_and(|summary| !summary.residual_checks.is_empty())
         {

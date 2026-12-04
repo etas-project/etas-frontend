@@ -163,9 +163,8 @@ pub(super) fn needs_completion(overlay: &DefaultBodyOverlay) -> bool {
                     !overlay
                         .frozen()
                         .checked()
-                        .effects
-                        .item_effects
-                        .contains_key(&owner)
+                        .compiler_item_summaries()
+                        .is_ok_and(|s| s.contains_key(&owner))
                 });
             missing_residual_summary
                 || analysis.effects.requested.is_none()

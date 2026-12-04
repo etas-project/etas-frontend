@@ -114,7 +114,14 @@ impl DefinitionDescriptorProjector<'_> {
             if checked_action.params.len() != data.patterns.len() {
                 return None;
             }
-            let summary = effects.unit_summary(&fact.unit)?;
+            let summary = match &fact.unit {
+                etas_effects::EffectUnit::Item(item)
+                    if !effects.unit_effects.contains_key(&fact.unit) =>
+                {
+                    self.checked.item_summary(*item).ok()??
+                }
+                unit => effects.unit_summary(unit)?,
+            };
             let completion = summary.exits.as_ref()?;
             if !completion.gaps.is_empty()
                 || !completion.handler_gaps.is_empty()

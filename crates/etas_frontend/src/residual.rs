@@ -163,6 +163,7 @@ pub enum ResidualActionError {
 
 /// All residual plans required by one checked program.
 pub struct CheckedResidualPlans {
+    applications: Option<BTreeMap<HirItemId, Vec<Arc<CheckedResidualApplication>>>>,
     target: ResidualTargetCapabilities,
     plans: Vec<Arc<CheckedResidualPlan>>,
     by_item: BTreeMap<HirItemId, Vec<usize>>,
@@ -175,6 +176,7 @@ pub struct CheckedResidualPlans {
 impl Default for CheckedResidualPlans {
     fn default() -> Self {
         Self {
+            applications: None,
             target: ResidualTargetCapabilities::none(),
             plans: Vec::new(),
             by_item: BTreeMap::new(),
@@ -315,6 +317,7 @@ impl CheckedResidualPlans {
             module_index: &program.module_index,
             effect_registry: &program.effect_registry,
             effects: None,
+            archived_items: None,
             foreign_type_bindings: self
                 .foreign_type_bindings
                 .then_some(program.foreign_type_bindings.as_ref()),
@@ -489,8 +492,8 @@ impl CheckedResidualPlans {
             ],
         );
         let summary = program
-            .effects
-            .item_effects
+            .compiler_item_summaries()
+            .map_err(owner_error)?
             .get(&item)
             .ok_or_else(|| owner_error("residual owner has no checked effect summary"))?;
         let row = |row: &etas_effects::EffectRow| -> Result<CodeFingerprint, ResidualBindingError> {

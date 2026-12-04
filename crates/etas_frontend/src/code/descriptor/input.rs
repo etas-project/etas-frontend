@@ -14,6 +14,7 @@ pub(crate) struct DescriptorInput<'a> {
     pub module_index: &'a crate::ModuleIndex,
     pub effect_registry: &'a etas_effects::EffectRegistry,
     pub effects: Option<&'a etas_effects::EffectFacts>,
+    pub archived_items: Option<&'a crate::run_cache::ArchivedItemSummaries>,
     pub foreign_type_bindings: Option<&'a crate::code::definition::ForeignTypeBindings>,
 }
 
@@ -30,7 +31,23 @@ impl<'a> From<&'a CheckedProgramData> for DescriptorInput<'a> {
             module_index: &checked.module_index,
             effect_registry: &checked.effect_registry,
             effects: Some(&checked.effects),
+            archived_items: checked.archived_item_summaries.as_deref(),
             foreign_type_bindings: Some(&checked.foreign_type_bindings),
+        }
+    }
+}
+
+impl<'a> DescriptorInput<'a> {
+    pub(super) fn item_summary(
+        &self,
+        item: etas_hir::HirItemId,
+    ) -> Result<Option<&'a etas_effects::EffectSummary>, super::ProjectionError> {
+        match self.archived_items {
+            Some(rows) => Ok(rows
+                .get()
+                .map_err(|e| super::ProjectionError::Invalid(e.into()))?
+                .get(&item)),
+            None => Ok(self.effects.and_then(|e| e.item_effects.get(&item))),
         }
     }
 }

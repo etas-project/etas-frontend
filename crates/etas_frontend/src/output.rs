@@ -1645,6 +1645,8 @@ impl ProjectOutput {
 
 #[derive(Clone, Debug, etas_core::RetainedSize)]
 pub struct CheckedProgramData {
+    pub(crate) archived_item_summaries: Option<Arc<crate::run_cache::ArchivedItemSummaries>>,
+    pub(crate) entry_interfaces: Arc<crate::project::EntryInterfaces>,
     pub(crate) archived_callable_proofs: Option<Arc<crate::run_cache::ArchivedCallableProofs>>,
     pub(crate) entry_run_cache: Option<crate::RunPreparationCache>,
     pub semantic_dependencies: Arc<crate::project::CheckedSemanticDependencies>,

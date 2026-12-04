@@ -153,6 +153,14 @@ impl Pass<ProjectContext> for BuildCheckedProjectPass {
                 Err(reason) => return PassResult::failed(reason),
             };
             let mut data = CheckedProgramData {
+                entry_interfaces: crate::project::EntryInterfaces::lower(
+                    &hir.hir,
+                    &types.facts,
+                    &types.store,
+                    &effects.facts,
+                    entry.resolved.as_ref().map(|e| e.item),
+                ),
+                archived_item_summaries: None,
                 archived_callable_proofs: None,
                 entry_run_cache: None,
                 definition_catalog_cache: std::sync::Arc::default(),

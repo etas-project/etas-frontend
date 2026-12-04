@@ -170,8 +170,8 @@ impl ProjectMetadataProjection<'_> {
     ) -> Result<etas_package_metadata::MethodRequirements, PackageMetadataError> {
         let summary = self
             .checked
-            .effects
-            .unit_summary(&etas_effects::EffectUnit::Item(item))
+            .compiler_unit_summary(&etas_effects::EffectUnit::Item(item))
+            .map_err(|e| PackageMetadataError::InvalidMetadataType { reason: e.into() })?
             .ok_or_else(|| invalid("published method has no solved behavior requirements"))?;
         self.summary_requirements(summary)
     }

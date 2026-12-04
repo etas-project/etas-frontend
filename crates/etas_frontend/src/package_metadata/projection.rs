@@ -1504,7 +1504,12 @@ impl<'a> ProjectMetadataProjection<'a> {
                 etas_types::ItemSignature::TopLevelLet(_) => false,
             };
             if callable && let Some(path) = self.item_path(*item) {
-                if !self.checked.effects.item_effects.contains_key(item) {
+                if !self
+                    .checked
+                    .compiler_item_summaries()
+                    .map_err(|e| PackageMetadataError::InvalidMetadataType { reason: e.into() })?
+                    .contains_key(item)
+                {
                     return Err(PackageMetadataError::InvalidMetadataType {
                         reason: format!(
                             "{} is missing checked effect summary facts",
@@ -1544,8 +1549,8 @@ impl<'a> ProjectMetadataProjection<'a> {
             if let Some(path) = self.item_path(contract.item)
                 && !self
                     .checked
-                    .effects
-                    .item_effects
+                    .compiler_item_summaries()
+                    .map_err(|e| PackageMetadataError::InvalidMetadataType { reason: e.into() })?
                     .contains_key(&contract.item)
             {
                 return Err(PackageMetadataError::InvalidMetadataType {
@@ -1553,7 +1558,11 @@ impl<'a> ProjectMetadataProjection<'a> {
                 });
             }
         }
-        for (item, summary) in &self.checked.effects.item_effects {
+        for (item, summary) in self
+            .checked
+            .compiler_item_summaries()
+            .map_err(|e| PackageMetadataError::InvalidMetadataType { reason: e.into() })?
+        {
             let Some(path) = self.item_path(*item) else {
                 continue;
             };
@@ -2637,8 +2646,8 @@ impl<'a> ProjectMetadataProjection<'a> {
         };
         let summary = self
             .checked
-            .effects
-            .unit_summary(&unit)
+            .compiler_unit_summary(&unit)
+            .map_err(|e| PackageMetadataError::InvalidMetadataType { reason: e.into() })?
             .ok_or_else(|| invalid("injected parameter has no solved binding summary"))?;
         let signature = self.checked.types.item_signatures.get(&owner);
         let mut types = signature

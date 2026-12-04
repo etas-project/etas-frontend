@@ -10,10 +10,7 @@ impl DefinitionDescriptorProjector<'_> {
         item: etas_hir::HirItemId,
         signature: ProjectedSignature,
     ) -> Result<CallableAnalysisInfo, ProjectionError> {
-        let summary = self
-            .checked
-            .effects
-            .and_then(|effects| effects.item_effects.get(&item));
+        let summary = self.checked.item_summary(item)?;
         let mut analysis = self
             .project_analysis_with_summary(callable, item, signature, summary)
             .map_err(|source| self.projection_error(callable, "analysis", source))?;

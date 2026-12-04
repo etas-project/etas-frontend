@@ -1,7 +1,9 @@
 //! Disposable artifacts for one checked caller and its installed SDK. A driver
 //! supplies a private, user-owned cache directory separate from project inputs.
 mod callable_proofs;
+mod item_summaries;
 pub(crate) use callable_proofs::ArchivedCallableProofs;
+pub(crate) use item_summaries::ArchivedItemSummaries;
 mod entry;
 mod revision;
 pub use entry::{CachedRunEntry, RunEntryCache};

@@ -162,6 +162,10 @@ impl FrozenDefinitionContract {
         owner: FrozenContractOwner,
         applied: Option<application::AppliedContract>,
     ) -> Result<Arc<Self>, ProjectionError> {
+        let summaries = catalog
+            .checked
+            .compiler_item_summaries()
+            .map_err(|e| ProjectionError::Invalid(e.into()))?;
         let mut callables = BTreeMap::new();
         for id in owner.entry().into_iter().chain(owner.methods()) {
             let callable = catalog.callables.get(id).ok_or_else(|| {
@@ -198,7 +202,7 @@ impl FrozenDefinitionContract {
             // Latent source keys belong to this pinned source program. Keep
             // their lexical graph paired with the sealed root application;
             // changing reference keys would sever the checked provenance.
-            if let Some(summary) = catalog.checked.effects.item_effects.get(&item)
+            if let Some(summary) = summaries.get(&item)
                 && let Some(graph) = crate::package_metadata::checked_callable_graph(
                     &catalog.checked,
                     item,
@@ -286,7 +290,7 @@ impl FrozenDefinitionContract {
                 Some(applied) => Some(&applied.behavior.summary().residual_checks),
                 None => catalog
                     .item_owner(&callable.id)
-                    .and_then(|item| catalog.checked.effects.item_effects.get(&item))
+                    .and_then(|item| summaries.get(&item))
                     .map(|summary| &summary.residual_checks),
             };
             fields.push(match residuals {
@@ -562,7 +566,12 @@ pub(crate) fn callable_request_instances(
     let item = catalog.item_owner(id).ok_or_else(|| {
         ProjectionError::MissingIdentity("request contract callable owner".into())
     })?;
-    let Some(summary) = catalog.checked.effects.item_effects.get(&item) else {
+    let Some(summary) = catalog
+        .checked
+        .compiler_item_summaries()
+        .map_err(|e| ProjectionError::Invalid(e.into()))?
+        .get(&item)
+    else {
         return Ok(None);
     };
     request_instances_from_summary(catalog, id, summary)

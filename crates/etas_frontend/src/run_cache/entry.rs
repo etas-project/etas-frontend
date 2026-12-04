@@ -16,6 +16,12 @@ use std::{
 
 pub struct RunEntryCache(RunPreparationCache);
 
+#[derive(Clone, Copy)]
+enum EntryUse {
+    Inspect,
+    Execute,
+}
+
 #[derive(Serialize, Deserialize)]
 struct Entry {
     // Use the published registry wire format, including optional declaration fields.
@@ -95,13 +101,48 @@ pub struct CachedRunEntry {
     pub dependencies: BTreeSet<crate::ExternalPackageId>,
 }
 
+const REVISION_WITH_INTERFACES: &[u8] = b"ETASREV1";
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct RevisionContracts {
+    pub interfaces: Arc<crate::project::EntryInterfaces>,
+    pub summaries: Arc<super::ArchivedItemSummaries>,
+}
+
+fn encode_revision<T: Serialize>(
+    program: &crate::CheckedProgram,
+    profile: &ProfileHandle,
+    owner: &T,
+) -> Option<Vec<u8>> {
+    let contracts = RevisionContracts {
+        interfaces: program.entry_interfaces.clone(),
+        summaries: super::ArchivedItemSummaries::capture(program, profile)?,
+    };
+    let mut bytes = REVISION_WITH_INTERFACES.to_vec();
+    bytes.extend(encode_prepared_value(&(contracts, owner)).ok()?);
+    Some(bytes)
+}
+fn decode_revision<T: serde::de::DeserializeOwned>(
+    bytes: &[u8],
+) -> Option<(T, Option<RevisionContracts>)> {
+    if let Some(payload) = bytes.strip_prefix(REVISION_WITH_INTERFACES) {
+        let (contracts, owner) = decode_prepared_value(payload).ok()?;
+        Some((owner, Some(contracts)))
+    } else {
+        Some((decode_prepared_value(bytes).ok()?, None))
+    }
+}
 impl Entry {
     fn decode(bytes: &[u8], profile: &ProfileHandle) -> Option<CachedRunEntry> {
-        let owner: Self = decode_prepared_value(bytes).ok()?;
-        owner.restore(profile)
+        let (owner, interfaces) = decode_revision::<Self>(bytes)?;
+        owner.restore(profile, interfaces)
     }
 
-    fn restore(self, profile: &ProfileHandle) -> Option<CachedRunEntry> {
+    fn restore(
+        self,
+        profile: &ProfileHandle,
+        interfaces: Option<RevisionContracts>,
+    ) -> Option<CachedRunEntry> {
         let dependencies = self
             .caller
             .sources
@@ -115,7 +156,9 @@ impl Entry {
         let registry = Arc::new(registry.into_registry().ok()?);
         let interface = self.interface.restore()?;
         interface.restore_installed_validation(&registry);
-        let mut caller = self.caller.restore(registry, profile, Some(&interface))?;
+        let mut caller = self
+            .caller
+            .restore(registry, profile, Some(&interface), interfaces)?;
         caller.standard_library_interface = Some(interface);
         Some(CachedRunEntry {
             catalog: None,
@@ -131,9 +174,9 @@ impl LinkedSdk {
         bytes: &[u8],
         profile: &ProfileHandle,
     ) -> Option<(CheckedProgram, crate::project::LinkImage)> {
-        let sdk: Self = decode_prepared_value(bytes).ok()?;
+        let (sdk, interfaces) = decode_revision::<Self>(bytes)?;
         let registry = Arc::new(sdk.registry.into_registry().ok()?);
-        let program = sdk.program.restore(registry, profile, None)?;
+        let program = sdk.program.restore(registry, profile, None, interfaces)?;
         Some((Arc::new(program), sdk.owners))
     }
 }
@@ -216,16 +259,29 @@ impl RunEntryCache {
     }
 
     pub fn load(&self, profile: &ProfileHandle) -> Option<CachedRunEntry> {
+        self.load_as(profile, EntryUse::Inspect)
+    }
+
+    pub fn load_for_execution(&self, profile: &ProfileHandle) -> Option<CachedRunEntry> {
+        self.load_as(profile, EntryUse::Execute)
+    }
+
+    fn load_as(&self, profile: &ProfileHandle, purpose: EntryUse) -> Option<CachedRunEntry> {
         let _span = profile.span("run.load_entry", "driver");
         let bytes = self.0.read("run", self.0.inputs)?;
-        self.decode(bytes, profile)
+        self.decode(bytes, profile, purpose)
     }
 
     pub fn fingerprint(&self) -> String {
         self.0.inputs.to_hex().to_string()
     }
 
-    fn decode(&self, bytes: Vec<u8>, profile: &ProfileHandle) -> Option<CachedRunEntry> {
+    fn decode(
+        &self,
+        bytes: Vec<u8>,
+        profile: &ProfileHandle,
+        purpose: EntryUse,
+    ) -> Option<CachedRunEntry> {
         let config = bincode::config::standard();
         let (image, proofs) = if let Some(payload) = bytes.strip_prefix(ENTRY_WITH_PROOFS) {
             let ((image, proofs), used): ((EntryImage<'_>, CompilerProofSections<'_>), _) =
@@ -249,7 +305,12 @@ impl RunEntryCache {
                 let sdk = (!image.sdk_revision.is_empty()).then(|| {
                     scope.spawn(|| {
                         let _span = profile.span("run.decode_sdk_revision", "driver");
-                        LinkedSdk::decode(&unpack(image.sdk_revision)?, profile)
+                        let (mut program, owners) =
+                            LinkedSdk::decode(&unpack(image.sdk_revision)?, profile)?;
+                        if matches!(purpose, EntryUse::Inspect) {
+                            Arc::make_mut(&mut program).restore_public_summaries()?;
+                        }
+                        Some((program, owners))
                     })
                 });
                 let definitions = (!image.catalog.is_empty()).then(|| {
@@ -262,7 +323,11 @@ impl RunEntryCache {
                 });
                 let entry = {
                     let _span = profile.span("run.decode_caller_revision", "driver");
-                    Entry::decode(&unpack(image.caller_revision)?, profile)?
+                    let mut entry = Entry::decode(&unpack(image.caller_revision)?, profile)?;
+                    if matches!(purpose, EntryUse::Inspect) {
+                        Arc::make_mut(&mut entry.program).restore_public_summaries()?;
+                    }
+                    entry
                 };
                 let sdk = match sdk {
                     Some(job) => Some(job.join().expect("SDK revision decoder")?),
@@ -356,33 +421,41 @@ impl PendingEntry {
         let (sdk, sdk_proofs) = if let Some(library) = &checked.standard_library {
             let (program, proofs) = Revision::capture(&library.program, profile)?;
             (
-                encode_prepared_value(&LinkedSdk {
-                    program,
-                    owners: crate::project::LinkImage::capture(
-                        checked,
-                        &library.program,
-                        checked,
-                        &library.program,
-                    )?,
-                    registry: etas_std::StdRegistryImage::capture(&library.program.std_registry)
+                encode_revision(
+                    &library.program,
+                    profile,
+                    &LinkedSdk {
+                        program,
+                        owners: crate::project::LinkImage::capture(
+                            checked,
+                            &library.program,
+                            checked,
+                            &library.program,
+                        )?,
+                        registry: etas_std::StdRegistryImage::capture(
+                            &library.program.std_registry,
+                        )
                         .ok()?,
-                })
-                .ok()?,
+                    },
+                )?,
                 proofs,
             )
         } else {
             (Vec::new(), Vec::new())
         };
-        let bytes = encode_prepared_value(&Entry {
-            registry: serde_json::to_vec(
-                &etas_std::StdRegistryImage::capture(&checked.std_registry).ok()?,
-            )
-            .ok()?,
-            interface: RuntimeInterface::capture(interface, checked)?,
-            caller,
-            diagnostics: diagnostics.to_vec(),
-        })
-        .ok()?;
+        let bytes = encode_revision(
+            checked,
+            profile,
+            &Entry {
+                registry: serde_json::to_vec(
+                    &etas_std::StdRegistryImage::capture(&checked.std_registry).ok()?,
+                )
+                .ok()?,
+                interface: RuntimeInterface::capture(interface, checked)?,
+                caller,
+                diagnostics: diagnostics.to_vec(),
+            },
+        )?;
         profile.counter("run.entry_bytes", (bytes.len() + sdk.len()) as u64);
         let needs_sdk = checked
             .standard_library
@@ -519,13 +592,21 @@ impl CachedRunEntry {
     }
 
     pub fn decode(bytes: Vec<u8>, profile: &ProfileHandle) -> Option<Self> {
+        Self::decode_as(bytes, profile, EntryUse::Inspect)
+    }
+
+    pub fn decode_for_execution(bytes: Vec<u8>, profile: &ProfileHandle) -> Option<Self> {
+        Self::decode_as(bytes, profile, EntryUse::Execute)
+    }
+
+    fn decode_as(bytes: Vec<u8>, profile: &ProfileHandle, purpose: EntryUse) -> Option<Self> {
         // Ready entries only expose the layouts embedded in the image.
         RunEntryCache(RunPreparationCache::from_slot(
             PathBuf::new(),
             blake3::Hash::from([0; 32]),
             DiskCacheAccess::ReadOnly,
         ))
-        .decode(bytes, profile)
+        .decode(bytes, profile, purpose)
     }
 }
 

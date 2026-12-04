@@ -210,6 +210,7 @@ fn prepare(input: PreparationInput<'_>) -> Result<PreparedCandidateApplication, 
         module_index: modules,
         effect_registry: registry,
         effects: None,
+        archived_items: None,
         foreign_type_bindings: None,
     };
     let source_origins = frozen

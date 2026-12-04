@@ -112,6 +112,7 @@ impl FrozenCalls<'_> {
             module_index: self.modules,
             effect_registry: registry,
             effects: None,
+            archived_items: None,
             foreign_type_bindings: self.foreign_type_bindings,
         };
         let from =
@@ -149,7 +150,11 @@ impl FrozenCalls<'_> {
                 continue;
             }
             let scope = projection::owner(id)?;
-            let summary = match original.effects.item_effects.get(source) {
+            let summary = match original
+                .compiler_item_summaries()
+                .map_err(invalid)?
+                .get(source)
+            {
                 Some(summary) => {
                     let returned = if summary
                         .exits

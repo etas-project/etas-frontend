@@ -111,6 +111,14 @@ pub(super) fn load(
         }
     })?;
     let data = CheckedProgramData {
+        entry_interfaces: crate::project::EntryInterfaces::lower(
+            &hir,
+            &types.facts,
+            &types.store,
+            &image.effects,
+            image.entry.resolved.as_ref().map(|e| e.item),
+        ),
+        archived_item_summaries: None,
         archived_callable_proofs: None,
         entry_run_cache: None,
         definition_catalog_cache: Arc::default(),

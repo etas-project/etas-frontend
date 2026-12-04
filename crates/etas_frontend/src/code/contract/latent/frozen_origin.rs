@@ -50,8 +50,8 @@ pub(in crate::code::contract) fn preserves(
     };
     let key = identity.key();
     let Some(sources) = candidate
-        .effects
-        .item_effects
+        .compiler_item_summaries()
+        .map_err(invalid)?
         .get(&candidate_owner)
         .and_then(|summary| summary.exits.as_ref())
         .and_then(|exits| exits.callable_return_sources())

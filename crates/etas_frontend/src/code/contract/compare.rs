@@ -309,6 +309,13 @@ pub(crate) fn analyze(
             .item_owner(id)
             .ok_or_else(|| ProjectionError::MissingIdentity("candidate callable owner".into()))?;
         let expected_owner = frozen.callable_owner(id);
+        let frozen_summaries = frozen
+            .checked()
+            .compiler_item_summaries()
+            .map_err(|e| ProjectionError::Invalid(e.into()))?;
+        let candidate_summaries = candidate
+            .compiler_item_summaries()
+            .map_err(|e| ProjectionError::Invalid(e.into()))?;
         let expected_root = if baseline.entry() == Some(id) {
             baseline
                 .applied_behavior()
@@ -318,13 +325,13 @@ pub(crate) fn analyze(
         }
         .or_else(|| {
             let owner = expected_owner?;
-            frozen.checked().effects.item_effects.get(&owner)
+            frozen_summaries.get(&owner)
         });
         let actual_root = applied_candidate
             .filter(|applied| applied.entry() == Some(id))
             .and_then(|applied| applied.applied_behavior())
             .map(|behavior| behavior.summary())
-            .or_else(|| candidate.effects.item_effects.get(&item));
+            .or_else(|| candidate_summaries.get(&item));
         let expected_has_latent = has_latent_output(expected_graph, expected.signature)?;
         let actual_has_latent = has_latent_output(actual_graph, actual.signature)?;
         let mut expected_presence = expected_owner
@@ -347,7 +354,10 @@ pub(crate) fn analyze(
                 let completed_catalog = completed.catalog();
                 if let Some(owner) = completed_catalog.item_owner(id) {
                     let checked = completed_catalog.checked_program();
-                    let root = checked.effects.item_effects.get(&owner);
+                    let root = checked
+                        .compiler_item_summaries()
+                        .map_err(|e| ProjectionError::Invalid(e.into()))?
+                        .get(&owner);
                     expected_presence = residual_requirements(
                         checked,
                         owner,
@@ -434,7 +444,11 @@ fn residual_requirements(
         return Ok(None);
     };
     for dependency in reachable {
-        if let Some(summary) = checked.effects.item_effects.get(&dependency) {
+        if let Some(summary) = checked
+            .compiler_item_summaries()
+            .map_err(|e| ProjectionError::Invalid(e.into()))?
+            .get(&dependency)
+        {
             required.extend(summary.residual_checks.iter().cloned());
         } else if matches!(
             checked.hir.items.get(dependency),
@@ -553,7 +567,7 @@ fn reachable_residual_requirements(
         .ok()?;
     let mut required = BTreeSet::new();
     for item in &reachable {
-        if let Some(summary) = checked.effects.item_effects.get(item) {
+        if let Some(summary) = checked.compiler_item_summaries().ok()?.get(item) {
             required.extend(summary.residual_checks.iter().cloned());
         }
     }

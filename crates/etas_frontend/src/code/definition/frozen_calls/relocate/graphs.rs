@@ -74,7 +74,7 @@ impl Relocation<'_> {
                     O::Native {
                         unit,
                         environment: None,
-                    } => self.original.effects.unit_summary(unit),
+                    } => self.original.compiler_unit_summary(unit).map_err(invalid)?,
                     O::Native {
                         unit,
                         environment: Some(environment),

@@ -213,9 +213,12 @@ impl LibraryHirImage {
             program: checked.hir.shared_program().clone(),
             type_store: checked.type_store.clone(),
             types: checked.types.clone(),
-            effects: if checked.archived_callable_proofs.is_some() {
+            effects: if checked.archived_callable_proofs.is_some()
+                || checked.archived_item_summaries.is_some()
+            {
                 let proofs = checked.compiler_callable_proofs().map_err(error)?;
                 let mut facts = (*checked.effects).clone();
+                facts.item_effects = checked.compiler_item_summaries().map_err(error)?.clone();
                 facts.callable_environments = proofs.environments.clone();
                 facts.captured_callables = proofs.captures.clone();
                 facts.callable_references = proofs.references.clone();

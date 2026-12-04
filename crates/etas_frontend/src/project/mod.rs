@@ -9,12 +9,14 @@ pub use callable_application::{
 pub(crate) use method_requirements::lower as lower_method_requirements;
 pub use storage_layout::{StorageLayoutDescription, StorageLayoutDescriptionError};
 mod checked_reachability;
+mod entry_interface;
 pub(crate) use callable_graph::{
     lower_callable_graph, lower_callable_graph_in_scope, lower_callable_objects,
     lower_callable_objects_in_scope, lower_callable_request_target,
     lower_callable_request_target_in_scope, lower_default_behavior, lower_parameter_binding,
 };
 pub(crate) use checked_reachability::trace_defers_method;
+pub(crate) use entry_interface::EntryInterfaces;
 mod context;
 mod dependency_namespaces;
 mod external_anchors;

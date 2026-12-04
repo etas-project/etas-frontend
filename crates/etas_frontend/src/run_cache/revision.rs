@@ -52,7 +52,7 @@ pub(super) struct Revision {
 
 impl Revision {
     pub(super) fn capture(
-        p: &CheckedProgramData,
+        p: &crate::CheckedProgram,
         profile: &ProfileHandle,
     ) -> Option<(Self, Vec<u8>)> {
         let sources = p.definition_sources.source_set();
@@ -97,6 +97,7 @@ impl Revision {
             "run.image.omitted_expr_summaries",
             (p.effects.expr_effects.len() - effects.expr_effects.len()) as u64,
         );
+        effects.item_effects = HashMap::new();
         let proofs = super::ArchivedCallableProofs::capture(p, &mut effects, profile)?;
         Some((
             Self {
@@ -104,7 +105,7 @@ impl Revision {
                 types: p.types.clone(),
                 type_store: p.type_store.clone(),
                 effects: Arc::new(effects),
-                residual: crate::residual::ResidualImage::capture(&p.residual)?,
+                residual: crate::residual::ResidualImage::capture(p)?,
                 effect_registry: p.effect_registry.clone(),
                 instances: p.native_instantiations.clone(),
                 concurrency: p.concurrency.clone(),
@@ -151,6 +152,7 @@ impl Revision {
         registry: Arc<etas_std::StdRegistry>,
         profile: &ProfileHandle,
         interface: Option<&StandardLibraryInterface>,
+        contracts: Option<super::entry::RevisionContracts>,
     ) -> Option<CheckedProgramData> {
         let env = Arc::new(crate::ValidatedExternalEnvironment::from_checked(
             self.env.restore(interface)?,
@@ -189,7 +191,22 @@ impl Revision {
             None,
         )
         .ok()?;
+        let (entry_interfaces, archived_item_summaries) = match contracts {
+            Some(contracts) => (contracts.interfaces, Some(contracts.summaries)),
+            None => (
+                crate::project::EntryInterfaces::lower(
+                    &hir,
+                    &self.types,
+                    &self.type_store,
+                    &self.effects,
+                    self.entry.resolved.as_ref().map(|e| e.item),
+                ),
+                None,
+            ),
+        };
         Some(CheckedProgramData {
+            archived_item_summaries,
+            entry_interfaces,
             archived_callable_proofs: None,
             entry_run_cache: None,
             definition_catalog_cache: Default::default(),
