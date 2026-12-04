@@ -33,10 +33,10 @@ pub trait StorageIdentities {
     -> Result<StorageIdentity, String>;
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct StorageNodeId(pub usize);
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct StorageField {
     pub name: String,
     /// Native enum payload position; record access uses the field name.
@@ -44,21 +44,21 @@ pub struct StorageField {
     pub node: StorageNodeId,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct StorageVariant {
     pub name: String,
     pub named: bool,
     pub fields: Vec<StorageField>,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub struct StorageCall {
     pub identity: MethodId,
     pub target: MethodTarget,
     pub owner_bindings: Vec<(TypeId, TypeId)>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum StorageCollection {
     Map,
     Set,
@@ -69,7 +69,7 @@ pub enum StorageCollection {
     BoundedDeque,
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 pub enum StorageKind {
     Primitive(PrimitiveType),
     Tuple(Vec<StorageNodeId>),

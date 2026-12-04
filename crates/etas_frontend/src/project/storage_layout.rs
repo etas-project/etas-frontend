@@ -1,15 +1,21 @@
 //! Describes checked storage representations. This query does not grant a
 //! caller access to private constructors or protected provenance.
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    sync::Arc,
+};
 
+use super::instantiation::NativeGenericArgument;
 use etas_code::{
     CodeFingerprint,
     descriptor::{
         DescriptorFingerprintBudget, DescriptorGraph, DescriptorLimits, GenericOwner, TypeInfoRef,
     },
 };
+use etas_hir::{HirFlowBody, HirItem};
+use etas_std::StdExecutionRole;
 use etas_types::{
-    TypeId, TypeInterner, TypeStore,
+    TypeId, TypeInterner, TypeStore, TypeSubstitutionEngine,
     storage_layout::{StorageIdentities, StorageIdentity, StorageLayout, StorageLayoutError},
 };
 
@@ -44,31 +50,74 @@ impl std::fmt::Display for StorageLayoutDescriptionError {
 impl std::error::Error for StorageLayoutDescriptionError {}
 
 impl CheckedProgramData {
+    /// Lower the exact types reached by the storage execution roles after native
+    /// generic instantiation has prepared their logical-view and adapter types.
+    pub fn lower_storage_layouts(
+        &self,
+        limits: DescriptorLimits,
+    ) -> Result<BTreeMap<TypeId, Result<StorageLayout, String>>, StorageLayoutDescriptionError>
+    {
+        let names = HashMap::new();
+        let mut resolved = TypeSubstitutionEngine::existing(&self.type_store, &names);
+        let roots: BTreeSet<_> = self
+            .native_instantiations
+            .instances()
+            .iter()
+            .filter_map(|instance| {
+                let HirItem::Flow(flow) = self.items.get(instance.owner)? else {
+                    return None;
+                };
+                if !matches!(
+                    flow.body,
+                    HirFlowBody::Runtime {
+                        role: StdExecutionRole::CaptureStorage
+                            | StdExecutionRole::RestoreStorage
+                            | StdExecutionRole::StorageSchema,
+                        ..
+                    }
+                ) {
+                    return None;
+                }
+                let [NativeGenericArgument::Type(ty)] = instance.arguments.as_slice() else {
+                    unreachable!("checked storage role has one generic type operand");
+                };
+                resolved.validate_closed_argument(*ty).ok().map(|()| *ty)
+            })
+            .collect();
+        if roots.is_empty() {
+            return Ok(BTreeMap::new());
+        }
+        let mut identities = CheckedIdentities::new(self, limits)
+            .map_err(StorageLayoutDescriptionError::Projection)?;
+        let mut interner = TypeInterner::from_store(self.type_store.as_ref().clone());
+        Ok(roots
+            .into_iter()
+            .map(|ty| {
+                // Each schema has the same fingerprint budget as a single query.
+                // The declaration index can be reused across schemas.
+                identities.arguments.clear();
+                identities.identities.clear();
+                identities.budget = DescriptorFingerprintBudget::new(limits.max_edges);
+                let layout = StorageLayout::derive(
+                    &mut interner,
+                    &self.types,
+                    ty,
+                    &mut identities,
+                    limits.max_nodes,
+                )
+                .map_err(|error| error.to_string());
+                (ty, layout)
+            })
+            .collect())
+    }
+
     pub fn describe_storage_layout(
         &self,
         ty: TypeId,
         limits: DescriptorLimits,
     ) -> Result<StorageLayoutDescription, StorageLayoutDescriptionError> {
-        let (index, origins) = (|| -> Result<_, ProjectionError> {
-            let origins = DefinitionOrigins {
-                source_modules: DefinitionOrigins::checked_source_modules(self)?,
-                standard_package: standard_package_key(&self.std_registry)?,
-                external_definitions: DefinitionOrigins::checked_external_definitions(self)?,
-            }
-            .canonicalized_for_checked(self)?;
-            let index = DefinitionIdentityIndex::declarations(self.into(), &origins)?;
-            Ok((index, origins))
-        })()
-        .map_err(StorageLayoutDescriptionError::Projection)?;
-        let mut identities = CheckedIdentities {
-            program: self,
-            index,
-            callable_origins: Some(origins),
-            limits,
-            arguments: HashMap::new(),
-            identities: HashMap::new(),
-            budget: DescriptorFingerprintBudget::new(limits.max_edges),
-        };
+        let mut identities = CheckedIdentities::new(self, limits)
+            .map_err(StorageLayoutDescriptionError::Projection)?;
         let mut interner = TypeInterner::from_store(self.type_store.as_ref().clone());
         let layout = StorageLayout::derive(
             &mut interner,
@@ -95,7 +144,29 @@ struct CheckedIdentities<'a> {
     budget: DescriptorFingerprintBudget,
 }
 
-impl CheckedIdentities<'_> {
+impl<'a> CheckedIdentities<'a> {
+    fn new(
+        program: &'a CheckedProgramData,
+        limits: DescriptorLimits,
+    ) -> Result<Self, ProjectionError> {
+        let origins = DefinitionOrigins {
+            source_modules: DefinitionOrigins::checked_source_modules(program)?,
+            standard_package: standard_package_key(&program.std_registry)?,
+            external_definitions: DefinitionOrigins::checked_external_definitions(program)?,
+        }
+        .canonicalized_for_checked(program)?;
+        let index = DefinitionIdentityIndex::declarations(program.into(), &origins)?;
+        Ok(Self {
+            program,
+            index,
+            callable_origins: Some(origins),
+            limits,
+            arguments: HashMap::new(),
+            identities: HashMap::new(),
+            budget: DescriptorFingerprintBudget::new(limits.max_edges),
+        })
+    }
+
     fn project_arguments(
         &self,
         store: &TypeStore,
