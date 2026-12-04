@@ -4,7 +4,7 @@ mod method_requirements;
 mod storage_layout;
 pub use callable_application::{
     AppliedCallableBehavior, CallableApplicationError, CallableBehaviorError,
-    CheckedCallableApplication,
+    CheckedCallableApplication, CheckedCallableInstance,
 };
 pub(crate) use method_requirements::lower as lower_method_requirements;
 pub use storage_layout::{StorageLayoutDescription, StorageLayoutDescriptionError};

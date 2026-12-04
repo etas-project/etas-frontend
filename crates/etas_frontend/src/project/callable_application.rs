@@ -6,7 +6,7 @@ use etas_types::{
     TypeSubstitutionEngine,
 };
 
-use super::instantiation::{normalized_row, signature};
+use super::instantiation::{NativeGenericArgument, normalized_row, signature};
 use crate::{CheckedProgram, CheckedProgramData};
 
 mod behavior;
@@ -22,6 +22,14 @@ pub struct CheckedCallableApplication {
     owner_bindings: Vec<(TypeId, TypeId)>,
     signature: CallableSignature,
     presented_type: Option<TypeId>,
+}
+
+/// Instance keys already solved by the compiler, borrowed while lowering an
+/// execution image. This view carries no callable body or invocation authority.
+pub struct CheckedCallableInstance<'a> {
+    pub owner: HirItemId,
+    pub arguments: Vec<CallableGenericArg>,
+    pub owner_bindings: &'a [(TypeId, TypeId)],
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -143,6 +151,26 @@ impl CheckedCallableApplication {
 }
 
 impl CheckedProgramData {
+    pub fn checked_callable_instances(&self) -> impl Iterator<Item = CheckedCallableInstance<'_>> {
+        self.native_instantiations
+            .instances()
+            .iter()
+            .map(|instance| CheckedCallableInstance {
+                owner: instance.owner,
+                arguments: instance
+                    .arguments
+                    .iter()
+                    .map(|argument| match argument {
+                        NativeGenericArgument::Type(ty) => CallableGenericArg::Type(*ty),
+                        NativeGenericArgument::EffectRow(row) => {
+                            CallableGenericArg::EffectRow(row.clone())
+                        }
+                    })
+                    .collect(),
+                owner_bindings: &instance.owner_bindings,
+            })
+    }
+
     /// Enumerate the applications already proved and materialized for this
     /// program. These are local checked facts, not portable type identities.
     pub fn checked_callable_applications(
