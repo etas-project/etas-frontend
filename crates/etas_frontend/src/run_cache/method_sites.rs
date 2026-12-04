@@ -139,7 +139,8 @@ pub(super) fn separate(
     let raw = crate::library_hir::encode_prepared_value(&accesses).ok()?;
     let accesses = super::entry::pack(&raw, "access_proofs", profile)?;
     let declarations = ArchivedCallableSymbols::separate(&mut types, profile)?;
-    let method_index = pack_method_index(&std::mem::take(&mut types.methods), profile)?;
+    let compiler_methods = std::mem::take(&mut types.methods);
+    let method_index = pack_method_index(&compiler_methods, profile)?;
     let mut section = WITH_METHOD_INDEX.to_vec();
     bincode::serde::encode_into_std_write(
         (methods, lexicals, accesses, declarations, method_index),
