@@ -1645,6 +1645,8 @@ impl ProjectOutput {
 
 #[derive(Clone, Debug, etas_core::RetainedSize)]
 pub struct CheckedProgramData {
+    /// SDK reachability established before moving method evidence into executable layouts.
+    pub(crate) lowered_methods_sdk_required: Option<bool>,
     pub(crate) archived_effects: Option<Arc<crate::run_cache::ArchivedEffects>>,
     pub(crate) archived_item_summaries: Option<Arc<crate::run_cache::ArchivedItemSummaries>>,
     pub(crate) entry_interfaces: Arc<crate::project::EntryInterfaces>,
@@ -1763,6 +1765,11 @@ impl CheckedProgramData {
             .collect()
     }
 
+    /// The executable image supplies method targets, dictionaries and packing instructions.
+    pub fn methods_in_prepared_layouts(&self) -> bool {
+        self.lowered_methods_sdk_required.is_some()
+    }
+
     pub fn requires_definition_catalog(&self) -> bool {
         if !self.types.agent_inferences.is_empty() {
             return true;
@@ -1780,6 +1787,9 @@ impl CheckedProgramData {
 
     /// Whether this application can enter SDK-owned code or need its runtime proofs.
     pub fn requires_executable_standard_library(&self) -> bool {
+        if let Some(required) = self.lowered_methods_sdk_required {
+            return required;
+        }
         let types = &self.types;
         if self.requires_definition_catalog()
             || !types.definition_operations.is_empty()

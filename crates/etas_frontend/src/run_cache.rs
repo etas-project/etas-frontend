@@ -4,6 +4,7 @@ mod callable_proofs;
 mod effect_archive;
 pub(crate) use effect_archive::ArchivedEffects;
 mod item_summaries;
+mod method_sites;
 pub(crate) use callable_proofs::ArchivedCallableProofs;
 pub(crate) use item_summaries::ArchivedItemSummaries;
 mod entry;

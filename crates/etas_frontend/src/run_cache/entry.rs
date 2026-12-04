@@ -19,7 +19,7 @@ pub struct RunEntryCache(RunPreparationCache);
 #[derive(Clone, Copy)]
 enum EntryUse {
     Inspect,
-    Execute,
+    Execute(Option<[u8; 8]>),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -263,7 +263,16 @@ impl RunEntryCache {
     }
 
     pub fn load_for_execution(&self, profile: &ProfileHandle) -> Option<CachedRunEntry> {
-        self.load_as(profile, EntryUse::Execute)
+        self.load_as(profile, EntryUse::Execute(None))
+    }
+
+    /// Load ordinary execution data for an interpreter that implements this method layout.
+    pub fn load_with_method_layout(
+        &self,
+        profile: &ProfileHandle,
+        format: [u8; 8],
+    ) -> Option<CachedRunEntry> {
+        self.load_as(profile, EntryUse::Execute(Some(format)))
     }
 
     fn load_as(&self, profile: &ProfileHandle, purpose: EntryUse) -> Option<CachedRunEntry> {
@@ -283,7 +292,31 @@ impl RunEntryCache {
         purpose: EntryUse,
     ) -> Option<CachedRunEntry> {
         let config = bincode::config::standard();
-        let (image, proofs) = if let Some(payload) = bytes
+        let accepted = match purpose {
+            EntryUse::Inspect => None,
+            EntryUse::Execute(format) => format,
+        };
+        let (image, proofs, methods) = if let Some(payload) =
+            bytes.strip_prefix(ENTRY_WITH_METHOD_SITES)
+        {
+            type Sections<'a> = (
+                EntryImage<'a>,
+                CompilerProofSections<'a>,
+                [super::method_sites::Section<'a>; 2],
+            );
+            let ((image, proofs, methods), used): (Sections<'_>, _) =
+                bincode::serde::borrow_decode_from_slice(payload, config).ok()?;
+            if used != payload.len()
+                || !proofs.caller.starts_with(super::effect_archive::MAGIC)
+                || (image.sdk_revision.is_empty()
+                    && (!proofs.sdk.is_empty() || !methods[1].data.is_empty()))
+                || (!image.sdk_revision.is_empty()
+                    && !proofs.sdk.starts_with(super::effect_archive::MAGIC))
+            {
+                return None;
+            }
+            (image, Some(proofs), Some(methods))
+        } else if let Some(payload) = bytes
             .strip_prefix(ENTRY_WITH_ARCHIVED_EFFECTS)
             .or_else(|| bytes.strip_prefix(ENTRY_WITH_PROOFS))
         {
@@ -299,14 +332,14 @@ impl RunEntryCache {
             {
                 return None;
             }
-            (image, Some(proofs))
+            (image, Some(proofs), None)
         } else {
             // Earlier entries carry these proofs inside their checked revision.
             let (image, used) = bincode::serde::borrow_decode_from_slice(&bytes, config).ok()?;
             if used != bytes.len() {
                 return None;
             }
-            (image, None)
+            (image, None, None)
         };
 
         let (mut entry, sdk, definitions) = {
@@ -318,6 +351,9 @@ impl RunEntryCache {
                         let (mut program, owners) =
                             LinkedSdk::decode(&unpack(image.sdk_revision)?, profile)?;
                         let revision = Arc::make_mut(&mut program);
+                        if let Some(sections) = &methods {
+                            sections[1].load(revision, accepted, profile)?;
+                        }
                         if let Some(sections) = &proofs {
                             super::ArchivedEffects::attach(revision, sections.sdk, profile)?;
                         }
@@ -339,6 +375,9 @@ impl RunEntryCache {
                     let _span = profile.span("run.decode_caller_revision", "driver");
                     let mut entry = Entry::decode(&unpack(image.caller_revision)?, profile)?;
                     let revision = Arc::make_mut(&mut entry.program);
+                    if let Some(sections) = &methods {
+                        sections[0].load(revision, accepted, profile)?;
+                    }
                     if let Some(sections) = &proofs {
                         super::ArchivedEffects::attach(revision, sections.caller, profile)?;
                     }
@@ -414,6 +453,9 @@ pub(super) struct PendingEntry {
     caller_revision: Vec<u8>,
     sdk_revision: Vec<u8>,
     catalog: Vec<u8>,
+    caller_methods: Vec<u8>,
+    sdk_methods: Vec<u8>,
+    needs_std: [bool; 2],
     caller_proofs: Vec<u8>,
     sdk_proofs: Vec<u8>,
     needs_sdk: bool,
@@ -427,9 +469,9 @@ impl PendingEntry {
         diagnostics: &[etas_core::Diagnostic],
         profile: &ProfileHandle,
     ) -> Option<Self> {
-        let (caller, caller_proofs) = Revision::capture(checked, profile)?;
-        let (sdk, sdk_proofs) = if let Some(library) = &checked.standard_library {
-            let (program, proofs) = Revision::capture(&library.program, profile)?;
+        let (caller, caller_proofs, caller_methods) = Revision::capture(checked, profile)?;
+        let (sdk, sdk_proofs, sdk_methods) = if let Some(library) = &checked.standard_library {
+            let (program, proofs, methods) = Revision::capture(&library.program, profile)?;
             (
                 encode_revision(
                     &library.program,
@@ -449,9 +491,10 @@ impl PendingEntry {
                     },
                 )?,
                 proofs,
+                methods,
             )
         } else {
-            (Vec::new(), Vec::new())
+            (Vec::new(), Vec::new(), Vec::new())
         };
         let bytes = encode_revision(
             checked,
@@ -482,6 +525,15 @@ impl PendingEntry {
             catalog: pack(&catalog, "definitions", profile)?,
             caller_proofs,
             sdk_proofs,
+            caller_methods,
+            sdk_methods,
+            needs_std: [
+                checked.requires_executable_standard_library(),
+                checked
+                    .standard_library
+                    .as_ref()
+                    .is_some_and(|s| s.program.requires_executable_standard_library()),
+            ],
             needs_sdk,
             sdk: None,
         })
@@ -501,9 +553,21 @@ impl PendingEntry {
             caller: &self.caller_proofs,
             sdk: &self.sdk_proofs,
         };
-        let mut bytes = ENTRY_WITH_ARCHIVED_EFFECTS.to_vec();
+        let methods = [
+            super::method_sites::Section {
+                layout_format: caller.first_chunk().copied(),
+                sdk_required: self.needs_std[0],
+                data: &self.caller_methods,
+            },
+            super::method_sites::Section {
+                layout_format: sdk.first_chunk().copied(),
+                sdk_required: self.needs_std[1],
+                data: &self.sdk_methods,
+            },
+        ];
+        let mut bytes = ENTRY_WITH_METHOD_SITES.to_vec();
         bincode::serde::encode_into_std_write(
-            (image, proofs),
+            (image, proofs, methods),
             &mut bytes,
             bincode::config::standard(),
         )
@@ -523,6 +587,7 @@ struct EntryImage<'a> {
     catalog: &'a [u8],
 }
 
+const ENTRY_WITH_METHOD_SITES: &[u8] = b"ETASRN10";
 const ENTRY_WITH_ARCHIVED_EFFECTS: &[u8] = b"ETASRUN9";
 const ENTRY_WITH_PROOFS: &[u8] = b"ETASRUN8";
 #[derive(Serialize, Deserialize)]
@@ -607,7 +672,15 @@ impl CachedRunEntry {
     }
 
     pub fn decode_for_execution(bytes: Vec<u8>, profile: &ProfileHandle) -> Option<Self> {
-        Self::decode_as(bytes, profile, EntryUse::Execute)
+        Self::decode_as(bytes, profile, EntryUse::Execute(None))
+    }
+
+    pub fn decode_with_method_layout(
+        bytes: Vec<u8>,
+        profile: &ProfileHandle,
+        format: [u8; 8],
+    ) -> Option<Self> {
+        Self::decode_as(bytes, profile, EntryUse::Execute(Some(format)))
     }
 
     fn decode_as(bytes: Vec<u8>, profile: &ProfileHandle, purpose: EntryUse) -> Option<Self> {

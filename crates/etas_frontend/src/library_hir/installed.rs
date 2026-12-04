@@ -121,6 +121,7 @@ pub(super) fn load(
         archived_effects: None,
         archived_item_summaries: None,
         archived_callable_proofs: None,
+        lowered_methods_sdk_required: None,
         entry_run_cache: None,
         definition_catalog_cache: Arc::default(),
         semantic_dependencies: image.semantic_dependencies,

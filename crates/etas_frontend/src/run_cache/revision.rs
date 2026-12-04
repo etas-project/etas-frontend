@@ -54,7 +54,7 @@ impl Revision {
     pub(super) fn capture(
         p: &crate::CheckedProgram,
         profile: &ProfileHandle,
-    ) -> Option<(Self, Vec<u8>)> {
+    ) -> Option<(Self, Vec<u8>, Vec<u8>)> {
         let sources = p.definition_sources.source_set();
         let mut hir = p.hir.program().clone();
         // Execution and diagnostics use forward origins. The inverse syntax
@@ -62,10 +62,11 @@ impl Revision {
         hir.source_map.syntax_nodes = Default::default();
         hir.source_map.syntax_to_hir = Default::default();
         let proofs = super::ArchivedEffects::capture(p, profile)?;
+        let (types, method_sites) = super::method_sites::separate(p, profile)?;
         Some((
             Self {
                 hir: Arc::new(hir),
-                types: p.types.clone(),
+                types,
                 type_store: p.type_store.clone(),
                 effects: Arc::default(),
                 residual: crate::residual::ResidualImage::capture(p)?,
@@ -107,6 +108,7 @@ impl Revision {
                 origins: DefinitionOrigins::checked_source_modules(p).ok()?,
             },
             proofs,
+            method_sites,
         ))
     }
 
@@ -172,6 +174,7 @@ impl Revision {
             archived_item_summaries,
             entry_interfaces,
             archived_callable_proofs: None,
+            lowered_methods_sdk_required: None,
             entry_run_cache: None,
             definition_catalog_cache: Default::default(),
             semantic_dependencies: Default::default(),

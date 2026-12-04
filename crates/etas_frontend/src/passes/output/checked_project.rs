@@ -163,6 +163,7 @@ impl Pass<ProjectContext> for BuildCheckedProjectPass {
                 archived_effects: None,
                 archived_item_summaries: None,
                 archived_callable_proofs: None,
+                lowered_methods_sdk_required: None,
                 entry_run_cache: None,
                 definition_catalog_cache: std::sync::Arc::default(),
                 semantic_dependencies: std::sync::Arc::default(),
