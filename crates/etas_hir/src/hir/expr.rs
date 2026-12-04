@@ -333,6 +333,12 @@ impl std::ops::Deref for HirArguments {
     }
 }
 
+impl std::ops::DerefMut for HirArguments {
+    fn deref_mut(&mut self) -> &mut [HirArg] {
+        std::sync::Arc::make_mut(&mut self.0)
+    }
+}
+
 impl<'a> IntoIterator for &'a HirArguments {
     type Item = &'a HirArg;
     type IntoIter = std::slice::Iter<'a, HirArg>;
