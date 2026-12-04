@@ -243,7 +243,7 @@ pub(super) fn prepare(
                 facts: facts.clone(),
                 diagnostics: vec![],
             },
-            effects: &owner.effects,
+            effects: owner.compiler_effects()?,
             limits,
             control: Some(control),
         },

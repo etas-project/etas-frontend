@@ -46,7 +46,7 @@ impl crate::CheckedProgramData {
                         unreachable!("checked Handler arm belongs to its Handler expression")
                     };
                     result.finishing = self
-                        .effects
+                        .compiler_effects()?
                         .handler_values
                         .get(&handler)
                         .ok_or("lexical Handler has no checked answer contract")?

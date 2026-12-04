@@ -300,7 +300,7 @@ impl DefinitionDescriptorProjector<'_> {
                 .and_then(super::analysis::checked_argument_values);
             let call = super::analysis::parameter_call(
                 self.checked
-                    .effects
+                    .effects()?
                     .map(|effects| &effects.parameter_projections),
                 callable,
                 signature,
@@ -322,7 +322,7 @@ impl DefinitionDescriptorProjector<'_> {
             let template = if let etas_effects::ParameterCallTarget::Projection(id) = exit.target {
                 let projection = self
                     .checked
-                    .effects
+                    .effects()?
                     .and_then(|effects| effects.parameter_projections.get(&id))
                     .ok_or_else(|| {
                         ProjectionError::Invalid(

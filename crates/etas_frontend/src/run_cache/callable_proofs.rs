@@ -45,6 +45,9 @@ pub(crate) struct ArchivedCallableProofs {
 }
 
 impl ArchivedCallableProofs {
+    pub(super) fn section(&self) -> &[u8] {
+        &self.packed
+    }
     pub(super) fn from_section(bytes: &[u8]) -> Option<std::sync::Arc<Self>> {
         (!bytes.is_empty()).then(|| {
             std::sync::Arc::new(Self {
@@ -118,24 +121,26 @@ impl crate::CheckedProgramData {
                 })
                 .as_ref()
                 .map_err(|e| *e)?;
+            let (references, metadata) = match &proofs.references {
+                Some(saved) => (&saved.references, &saved.metadata),
+                None => {
+                    let facts = self.compiler_effects()?;
+                    (&facts.callable_references, &facts.metadata_callables)
+                }
+            };
             return Ok(CallableProofs {
                 environments: &proofs.closures.environments,
                 captures: &proofs.closures.captures,
-                references: proofs
-                    .references
-                    .as_ref()
-                    .map_or(&self.effects.callable_references, |r| &r.references),
-                metadata: proofs
-                    .references
-                    .as_ref()
-                    .map_or(&self.effects.metadata_callables, |r| &r.metadata),
+                references,
+                metadata,
             });
         }
+        let facts = self.compiler_effects()?;
         Ok(CallableProofs {
-            environments: &self.effects.callable_environments,
-            captures: &self.effects.captured_callables,
-            references: &self.effects.callable_references,
-            metadata: &self.effects.metadata_callables,
+            environments: &facts.callable_environments,
+            captures: &facts.captured_callables,
+            references: &facts.callable_references,
+            metadata: &facts.metadata_callables,
         })
     }
 }

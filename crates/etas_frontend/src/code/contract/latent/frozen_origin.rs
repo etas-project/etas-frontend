@@ -109,7 +109,12 @@ pub(in crate::code::contract) fn preserves(
             }
             Source::Metadata(source) => {
                 if source.graph != key
-                    || candidate.effects.frozen_callable_graphs.get(&key) != Some(&identity)
+                    || candidate
+                        .compiler_effects()
+                        .map_err(|e| crate::code::descriptor::ProjectionError::Invalid(e.into()))?
+                        .frozen_callable_graphs
+                        .get(&key)
+                        != Some(&identity)
                     || !graph.sources.contains(&match source.analysis {
                         etas_effects::CallableAnalysisKind::CheckedRevision => {
                             CallableValueSource::Value(source.value)
@@ -121,7 +126,11 @@ pub(in crate::code::contract) fn preserves(
                 {
                     return Ok(false);
                 }
-                let Some(checked_graph) = candidate.effects.metadata_callable_graphs.get(&key)
+                let Some(checked_graph) = candidate
+                    .compiler_effects()
+                    .map_err(|e| crate::code::descriptor::ProjectionError::Invalid(e.into()))?
+                    .metadata_callable_graphs
+                    .get(&key)
                 else {
                     return Ok(false);
                 };

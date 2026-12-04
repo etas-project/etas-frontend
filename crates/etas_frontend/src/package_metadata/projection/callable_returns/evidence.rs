@@ -14,7 +14,6 @@ impl ProjectMetadataProjection<'_> {
         match target {
             ParameterCallTarget::Projection(id) if !labels.contains_key(&target) => {
                 let projection = self
-                    .checked
                     .effects
                     .parameter_projections
                     .get(&id)
@@ -30,7 +29,6 @@ impl ProjectMetadataProjection<'_> {
             }
             ParameterCallTarget::ExternalProjection(id) if !labels.contains_key(&target) => {
                 let projection = self
-                    .checked
                     .effects
                     .external_parameter_projections
                     .get(&id)
@@ -80,7 +78,6 @@ impl ProjectMetadataProjection<'_> {
     ) -> Result<SpecMethodInvocation, PackageMetadataError> {
         use etas_effects::facts::{CallableGenericParameter, CallableGenericValue};
         let definition = self
-            .checked
             .effects
             .method_evidence
             .get(&invocation)

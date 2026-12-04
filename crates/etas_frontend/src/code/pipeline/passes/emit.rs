@@ -104,7 +104,10 @@ impl Pass<ProjectContext> for EmitCheckedCandidatePass {
         else {
             return PassResult::failed("candidate emission target differs from checked entry");
         };
-        let support = &checked.effects.interpreter_support;
+        let support = match checked.compiler_effects() {
+            Ok(facts) => &facts.interpreter_support,
+            Err(reason) => return PassResult::failed(reason),
+        };
         let (Some(item_support), Some(entry_support)) = (support.items.get(&entry), &support.entry)
         else {
             return PassResult::failed(

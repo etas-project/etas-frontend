@@ -160,6 +160,7 @@ impl Pass<ProjectContext> for BuildCheckedProjectPass {
                     &effects.facts,
                     entry.resolved.as_ref().map(|e| e.item),
                 ),
+                archived_effects: None,
                 archived_item_summaries: None,
                 archived_callable_proofs: None,
                 entry_run_cache: None,

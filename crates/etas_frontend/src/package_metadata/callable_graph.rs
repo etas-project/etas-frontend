@@ -87,7 +87,8 @@ pub(crate) fn graph_residual_facts<'a>(
                     ..
                 } => Some(
                     &checked
-                        .effects
+                        .compiler_effects()
+                        .ok()?
                         .latent_effects
                         .get(value)?
                         .summary
@@ -109,7 +110,7 @@ pub(crate) fn checked_callable_graph(
     summary: &etas_effects::EffectSummary,
     identities: Option<&crate::code::identity::DefinitionIdentityIndex>,
 ) -> Result<Option<CheckedCallableGraph>, PackageMetadataError> {
-    ProjectMetadataProjection::new(checked).returned_callable_projection(item, summary, identities)
+    ProjectMetadataProjection::new(checked)?.returned_callable_projection(item, summary, identities)
 }
 
 pub(crate) fn checked_request_template(
@@ -118,7 +119,7 @@ pub(crate) fn checked_request_template(
     summary: &etas_effects::EffectSummary,
     identities: &crate::code::identity::DefinitionIdentityIndex,
 ) -> Result<Option<etas_package_metadata::RequestInstantiationTemplate>, PackageMetadataError> {
-    ProjectMetadataProjection::new(checked)
+    ProjectMetadataProjection::new(checked)?
         .with_identities(Some(identities))
         .item_request_template(item, summary)
 }

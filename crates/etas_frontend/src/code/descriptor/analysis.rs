@@ -16,7 +16,7 @@ impl DefinitionDescriptorProjector<'_> {
             .map_err(|source| self.projection_error(callable, "analysis", source))?;
         analysis.suspension = self
             .checked
-            .effects
+            .effects()?
             .and_then(|effects| {
                 effects
                     .suspension
@@ -88,12 +88,11 @@ impl DefinitionDescriptorProjector<'_> {
         // Uninstantiated dispatch and provider-returned callbacks cannot
         // advertise partial sets as solved analysis. The checked body retains
         // the symbolic dependency for specialization under its caller handler.
+        let effects = self.checked.effects()?;
         let deferred_analysis = |target| {
             let parameter = match target {
                 etas_effects::ParameterCallTarget::Native(parameter) => Some(parameter),
-                etas_effects::ParameterCallTarget::Projection(id) => self
-                    .checked
-                    .effects
+                etas_effects::ParameterCallTarget::Projection(id) => effects
                     .and_then(|effects| effects.parameter_projections.get(&id))
                     .map(|projection| projection.parameter),
                 _ => None,
@@ -330,7 +329,7 @@ impl DefinitionDescriptorProjector<'_> {
                     )?;
                     TraceInfo::ParameterCall(parameter_call(
                         self.checked
-                            .effects
+                            .effects()?
                             .map(|effects| &effects.parameter_projections),
                         callable,
                         signature,
@@ -393,7 +392,7 @@ impl DefinitionDescriptorProjector<'_> {
                             )?;
                             calls.push(parameter_call(
                                 self.checked
-                                    .effects
+                                    .effects()?
                                     .map(|effects| &effects.parameter_projections),
                                 callable,
                                 signature,
@@ -471,7 +470,13 @@ impl DefinitionDescriptorProjector<'_> {
         exits: Option<&etas_effects::CallableExitSummary>,
     ) -> Option<Vec<ParameterArgumentInfo>> {
         let arity = if let etas_effects::ParameterCallTarget::Projection(id) = target {
-            let projection = self.checked.effects?.parameter_projections.get(&id)?;
+            let projection = self
+                .checked
+                .effects()
+                .ok()
+                .flatten()?
+                .parameter_projections
+                .get(&id)?;
             let etas_types::Type::Function(callback) =
                 self.checked.type_store.get(projection.ty)?
             else {

@@ -37,10 +37,8 @@ pub(crate) fn relocate_reference_bindings(
 ) -> Result<Vec<ReferenceBindings>, ProjectionError> {
     let frozen = overlay.frozen();
     let original = frozen.checked();
-    let mut source_input: DescriptorInput<'_> = original.as_ref().into();
-    source_input.effects = None;
-    let mut target_input: DescriptorInput<'_> = candidate.as_ref().into();
-    target_input.effects = None;
+    let source_input = DescriptorInput::from(original.as_ref()).without_effects();
+    let target_input = DescriptorInput::from(candidate.as_ref()).without_effects();
     let from = projection::Projection::build(source_input, &frozen.origins_for(original)?, limits)?;
     let to = projection::Projection::build(target_input, &frozen.origins_for(candidate)?, limits)?;
     let target_output = etas_types::TypeOutput {
@@ -56,10 +54,17 @@ pub(crate) fn relocate_reference_bindings(
         &to,
         overlay,
         original
-            .effects
+            .compiler_effects()
+            .map_err(|e| crate::code::descriptor::ProjectionError::Invalid(e.into()))?
             .parameter_projections
             .values()
-            .chain(candidate.effects.parameter_projections.values())
+            .chain(
+                candidate
+                    .compiler_effects()
+                    .map_err(|e| crate::code::descriptor::ProjectionError::Invalid(e.into()))?
+                    .parameter_projections
+                    .values(),
+            )
             .flat_map(|projection| projection.call_inputs.keys())
             .max()
             .map_or(0, |id| id + 1),

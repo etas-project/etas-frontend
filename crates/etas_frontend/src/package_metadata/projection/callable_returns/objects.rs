@@ -113,7 +113,8 @@ impl Builder<'_, '_> {
                 }
                 etas_types::method::MethodTarget::External { identity } => {
                     let mut graphs = checked
-                        .effects
+                        .compiler_effects()
+                        .map_err(invalid)?
                         .metadata_callable_graphs
                         .iter()
                         .filter(|(_, graph)| graph.implementation.as_ref() == Some(identity));

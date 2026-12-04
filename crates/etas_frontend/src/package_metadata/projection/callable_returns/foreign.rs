@@ -54,7 +54,6 @@ impl Builder<'_, '_> {
     ) -> Result<CallableValueParameter, PackageMetadataError> {
         let source = self
             .projection
-            .checked
             .effects
             .metadata_callable_graphs
             .get(&instance.source.graph)
@@ -80,7 +79,8 @@ impl Builder<'_, '_> {
     ) -> Result<Option<CallableValueNode>, PackageMetadataError> {
         let checked = self.projection.checked;
         let graph = checked
-            .effects
+            .compiler_effects()
+            .map_err(invalid)?
             .metadata_callable_graphs
             .get(&instance.source.graph)
             .ok_or_else(|| invalid("exported metadata callable has no checked graph fact"))?;
@@ -354,7 +354,8 @@ impl Builder<'_, '_> {
         projected.behavior.suspension = (instance.source.analysis
             == etas_effects::CallableAnalysisKind::CheckedRevision
             && !checked
-                .effects
+                .compiler_effects()
+                .map_err(invalid)?
                 .frozen_callable_graphs
                 .contains_key(&instance.source.graph))
         .then_some(node.behavior.suspension)

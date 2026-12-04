@@ -503,7 +503,8 @@ fn residual_requirements(
         );
     if requires_public_contract
         && !checked
-            .effects
+            .compiler_effects()
+            .map_err(|e| crate::code::descriptor::ProjectionError::Invalid(e.into()))?
             .public_contracts
             .iter()
             .any(|contract| contract.item == item)
@@ -511,14 +512,20 @@ fn residual_requirements(
         return Ok(None);
     }
     for contract in checked
-        .effects
+        .compiler_effects()
+        .map_err(|e| crate::code::descriptor::ProjectionError::Invalid(e.into()))?
         .public_contracts
         .iter()
         .filter(|contract| contract.item == item)
     {
         required.extend(contract.residual_checks.iter().cloned());
         for latent in &contract.latent_flows {
-            let Some(fact) = checked.effects.latent_effects.get(&latent.value) else {
+            let Some(fact) = checked
+                .compiler_effects()
+                .map_err(|e| crate::code::descriptor::ProjectionError::Invalid(e.into()))?
+                .latent_effects
+                .get(&latent.value)
+            else {
                 return Ok(None);
             };
             required.extend(fact.summary.residual_checks.iter().cloned());
@@ -572,7 +579,7 @@ fn reachable_residual_requirements(
         }
     }
     let mut lambda_units = std::collections::BTreeSet::new();
-    for (unit, summary) in &checked.effects.unit_effects {
+    for (unit, summary) in &checked.compiler_effects().ok()?.unit_effects {
         if unit.owner().is_some_and(|owner| reachable.contains(&owner)) {
             required.extend(summary.residual_checks.iter().cloned());
             if let etas_effects::EffectUnit::AnonymousFlow { value, .. } = unit {
@@ -589,7 +596,11 @@ fn reachable_residual_requirements(
         if !reachable.contains(&owner) {
             continue;
         }
-        let fact = checked.effects.latent_effects.get(&value)?;
+        let fact = checked
+            .compiler_effects()
+            .ok()?
+            .latent_effects
+            .get(&value)?;
         required.extend(fact.summary.residual_checks.iter().cloned());
         if !lambda_units.contains(&value) {
             return None;

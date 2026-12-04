@@ -572,7 +572,8 @@ impl DefinitionDescriptorProjector<'_> {
             })?;
         let trace_facts = &self
             .checked
-            .effects
+            .effects()
+            .map_err(TraceTemplateProjectionError::Projection)?
             .ok_or(TraceTemplateProjectionError::AnalyzedSourceMismatch)?
             .trace_specs;
         let mut current = trace_facts
@@ -616,7 +617,8 @@ impl DefinitionDescriptorProjector<'_> {
             .ok_or(TraceTemplateProjectionError::AnalyzedSourceMismatch)?;
         let trace_facts = &self
             .checked
-            .effects
+            .effects()
+            .map_err(TraceTemplateProjectionError::Projection)?
             .ok_or(TraceTemplateProjectionError::AnalyzedSourceMismatch)?
             .trace_specs;
         let span = self
@@ -675,7 +677,8 @@ impl DefinitionDescriptorProjector<'_> {
             .ok_or(TraceTemplateProjectionError::AnalyzedSourceMismatch)?;
         let trace_facts = &self
             .checked
-            .effects
+            .effects()
+            .map_err(TraceTemplateProjectionError::Projection)?
             .ok_or(TraceTemplateProjectionError::AnalyzedSourceMismatch)?
             .trace_specs;
         let item = self

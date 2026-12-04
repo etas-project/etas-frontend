@@ -120,7 +120,8 @@ impl<'a> CheckedResidualIdentities<'a> {
             resolved_imports: self.imports,
             module_index: self.modules,
             effect_registry: registry,
-            effects: None,
+            archived_effects: None,
+            analysis: None,
             archived_items: None,
             foreign_type_bindings: self.foreign_type_bindings,
         }
@@ -296,7 +297,8 @@ impl etas_effects::TraceMonitorProjector for CheckedResidualIdentities<'_> {
             .get_or_init(|| self.sources.to_source_bundle());
         let input = DescriptorInput {
             sources: Some(sources),
-            effects: Some(request.facts),
+            archived_effects: None,
+            analysis: Some(request.facts),
             ..self.input(registry)
         };
         let signature =

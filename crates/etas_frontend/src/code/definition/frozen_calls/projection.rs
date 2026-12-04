@@ -45,7 +45,7 @@ impl Projection {
             let projected =
                 projector.project_signature(scope.clone(), signature, &names, declared)?;
             projector.project_scoped_types(&scope, &named)?;
-            if input.effects.is_some() {
+            if input.effects()?.is_some() {
                 projector.project_analysis(&id, item, projected)?;
             }
             if callables.insert(id, item).is_some() {

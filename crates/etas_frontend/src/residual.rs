@@ -316,7 +316,8 @@ impl CheckedResidualPlans {
             resolved_imports: &program.resolved_imports,
             module_index: &program.module_index,
             effect_registry: &program.effect_registry,
-            effects: None,
+            archived_effects: None,
+            analysis: None,
             archived_items: None,
             foreign_type_bindings: self
                 .foreign_type_bindings

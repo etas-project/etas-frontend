@@ -88,9 +88,13 @@ impl crate::CheckedProgramData {
             parameter,
             expr: expression,
         };
-        let summary = self.effects.unit_summary(&unit).ok_or(
-            CheckedReachabilityError::MissingParameterDefaultAnalysis(parameter),
-        )?;
+        let summary = self
+            .compiler_effects()
+            .map_err(CheckedReachabilityError::InvalidImage)?
+            .unit_summary(&unit)
+            .ok_or(CheckedReachabilityError::MissingParameterDefaultAnalysis(
+                parameter,
+            ))?;
         if matches!(
             summary.support,
             etas_effects::InterpreterSupport::Rejected(_)
@@ -105,7 +109,8 @@ impl crate::CheckedProgramData {
                     etas_effects::InterpreterSupport::Rejected(_)
                 )
                 || !self
-                    .effects
+                    .compiler_effects()
+                    .map_err(CheckedReachabilityError::InvalidImage)?
                     .suspension
                     .get(&unit)
                     .is_some_and(|fact| fact.proven_non_suspending())))
@@ -132,7 +137,8 @@ impl crate::CheckedProgramData {
             CheckedCallableRoot::StdReference(expr) => {
                 let invalid = || CheckedReachabilityError::InvalidStdReference(expr);
                 let fact = self
-                    .effects
+                    .compiler_effects()
+                    .map_err(CheckedReachabilityError::InvalidImage)?
                     .std_callable_values
                     .get(&expr)
                     .ok_or_else(invalid)?;
@@ -190,7 +196,8 @@ impl crate::CheckedProgramData {
                     return Err(CheckedReachabilityError::InvalidLambda(expr));
                 };
                 let fact = self
-                    .effects
+                    .compiler_effects()
+                    .map_err(CheckedReachabilityError::InvalidImage)?
                     .latent_effects
                     .get(&expr)
                     .ok_or(CheckedReachabilityError::MissingLambdaAnalysis(expr))?;
@@ -250,7 +257,8 @@ impl crate::CheckedProgramData {
         match root {
             CheckedCallableRoot::ParameterDefault(parameter) => {
                 let expr = self.checked_parameter_default(parameter)?.expression;
-                self.effects
+                self.compiler_effects()
+                    .map_err(CheckedReachabilityError::InvalidImage)?
                     .unit_summary(&etas_effects::EffectUnit::ParameterDefault {
                         owner,
                         parameter,
@@ -261,7 +269,8 @@ impl crate::CheckedProgramData {
                     ))
             }
             CheckedCallableRoot::StdReference(expr) => self
-                .effects
+                .compiler_effects()
+                .map_err(CheckedReachabilityError::InvalidImage)?
                 .std_callable_values
                 .get(&expr)
                 .map(|fact| &fact.summary)
@@ -272,7 +281,8 @@ impl crate::CheckedProgramData {
                 .get(&item)
                 .ok_or(CheckedReachabilityError::MissingAnalysis(owner)),
             CheckedCallableRoot::Lambda(expr) => self
-                .effects
+                .compiler_effects()
+                .map_err(CheckedReachabilityError::InvalidImage)?
                 .latent_effects
                 .get(&expr)
                 .map(|fact| &fact.summary)
@@ -298,7 +308,12 @@ impl crate::CheckedProgramData {
             }
             CheckedCallableRoot::Item(item) => etas_effects::EffectUnit::Item(item),
             CheckedCallableRoot::Lambda(value) => {
-                let body = match self.effects.latent_effects[&value].body {
+                let body = match self
+                    .compiler_effects()
+                    .map_err(CheckedReachabilityError::InvalidImage)?
+                    .latent_effects[&value]
+                    .body
+                {
                     etas_effects::LatentEffectBodyRef::Expr(expr) => {
                         etas_effects::infer::unit::EffectAnonymousFlowBody::Expr(expr)
                     }
@@ -313,7 +328,8 @@ impl crate::CheckedProgramData {
             }
         };
         Ok(self
-            .effects
+            .compiler_effects()
+            .map_err(CheckedReachabilityError::InvalidImage)?
             .suspension
             .get(&unit)
             .copied()
@@ -342,6 +358,9 @@ impl crate::CheckedProgramData {
         let mut defaults_seen = HashSet::new();
         let mut visitor = References {
             checked: self,
+            effects: self
+                .compiler_effects()
+                .map_err(CheckedReachabilityError::InvalidImage)?,
             pending: &mut pending,
             error: None,
             defaults_seen: &mut defaults_seen,
@@ -478,6 +497,9 @@ impl crate::CheckedProgramData {
             }
             let mut visitor = References {
                 checked: self,
+                effects: self
+                    .compiler_effects()
+                    .map_err(CheckedReachabilityError::InvalidImage)?,
                 pending,
                 error: None,
                 defaults_seen,
@@ -506,6 +528,9 @@ impl crate::CheckedProgramData {
             };
             let mut visitor = References {
                 checked: self,
+                effects: self
+                    .compiler_effects()
+                    .map_err(CheckedReachabilityError::InvalidImage)?,
                 pending,
                 error: None,
                 defaults_seen,
@@ -520,6 +545,7 @@ impl crate::CheckedProgramData {
 }
 
 struct References<'a> {
+    effects: &'a etas_effects::EffectFacts,
     checked: &'a crate::CheckedProgramData,
     pending: &'a mut Vec<HirItemId>,
     error: Option<CheckedReachabilityError>,
@@ -646,22 +672,15 @@ impl<'view, 'hir> HirVisitor<'view, 'hir> for References<'_> {
             })
         {
             let deferred = self
-                .checked
                 .effects
                 .contract_method_calls
                 .contains_key(&expression.id())
                 || self
-                    .checked
                     .effects
                     .expr_effects
                     .get(&expression.id())
                     .is_some_and(|summary| trace_defers_method(expression.id(), summary));
-            let metadata = match self
-                .checked
-                .effects
-                .metadata_call_targets
-                .get(&expression.id())
-            {
+            let metadata = match self.effects.metadata_call_targets.get(&expression.id()) {
                 Some(targets) if !targets.is_empty() => {
                     let Ok(proofs) = self.checked.compiler_callable_proofs() else {
                         self.error =
@@ -677,12 +696,7 @@ impl<'view, 'hir> HirVisitor<'view, 'hir> for References<'_> {
                 }
                 _ => false,
             };
-            let Some(targets) = self
-                .checked
-                .effects
-                .native_call_targets
-                .get(&expression.id())
-            else {
+            let Some(targets) = self.effects.native_call_targets.get(&expression.id()) else {
                 // A generic method is linked when its checked binding is applied.
                 if !deferred && !metadata {
                     self.error = Some(CheckedReachabilityError::MissingSpecMethod(expression.id()));

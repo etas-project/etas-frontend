@@ -54,7 +54,7 @@ pub fn build_package_metadata_artifact_from_checked(
         dependency_lock_hash: input.dependency_lock_hash.clone(),
         created_target: CREATED_TARGET.to_owned(),
     };
-    let sections = ProjectMetadataProjection::new(checked).build_sections(&input, &header)?;
+    let sections = ProjectMetadataProjection::new(checked)?.build_sections(&input, &header)?;
     let bytes = encode_artifact(&header, sections)?;
     let artifact_hash = blake3_hash(&bytes);
     Ok(PackageMetadataArtifact {

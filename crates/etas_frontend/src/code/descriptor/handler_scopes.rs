@@ -70,7 +70,7 @@ impl DefinitionDescriptorProjector<'_> {
         if evidence.any(|gap| !gap.normal_control) {
             return None;
         }
-        let effects = self.checked.effects?;
+        let effects = self.checked.effects().ok().flatten()?;
         let HirExpr::Handler { handlers, .. } = self.checked.exprs.get(handler)? else {
             return None;
         };
@@ -211,7 +211,11 @@ impl DefinitionDescriptorProjector<'_> {
                     .checked_handler_scope(*handler, exits, exit.source.span())
                     .map(CheckedHandlerScope::Native),
                 external @ etas_effects::ParameterHandlerScopeRef::External { .. } => {
-                    self.checked.effects?.external_handler_scope(*external)?;
+                    self.checked
+                        .effects()
+                        .ok()
+                        .flatten()?
+                        .external_handler_scope(*external)?;
                     Some(CheckedHandlerScope::External(*external))
                 }
             })
@@ -377,7 +381,7 @@ impl DefinitionDescriptorProjector<'_> {
             let (etas_effects::ParameterHandlerScopeRef::External { graph: left_id, .. },
                  etas_effects::ParameterHandlerScopeRef::External { graph: right_id, .. }) = (left, right) else { return false; };
             if left_id != right_id { return false; }
-            let Some(facts) = self.checked.effects else { return false; };
+            let Some(facts) = self.checked.effects().ok().flatten() else { return false; };
             let (Some((graph, ParameterHandlerScopeInfo::Handle { arms: left })),
                  Some((_, ParameterHandlerScopeInfo::Handle { arms: right }))) =
                 (facts.external_handler_scope(*left), facts.external_handler_scope(*right)) else { return false; };
@@ -404,7 +408,7 @@ impl DefinitionDescriptorProjector<'_> {
         };
         let Some((graph, scope)) = self
             .checked
-            .effects
+            .effects()?
             .and_then(|facts| facts.external_handler_scope(reference))
         else {
             return Ok(None);
@@ -602,7 +606,8 @@ mod tests {
             .external_descriptor_graphs
             .insert(fingerprint, Arc::new(foreign));
         let input = super::super::DescriptorInput {
-            effects: Some(&facts),
+            archived_effects: None,
+            analysis: Some(&facts),
             ..(&*checked).into()
         };
         let mut projector =

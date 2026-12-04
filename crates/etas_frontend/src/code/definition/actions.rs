@@ -111,7 +111,12 @@ pub(super) fn native_signatures<'a>(
     limits: DescriptorLimits,
 ) -> Result<Vec<NativeActionSignature<'a>>, ProjectionError> {
     let mut uses = BTreeMap::new();
-    for fact in checked.effects.performed_actions.values() {
+    for fact in checked
+        .compiler_effects()
+        .map_err(|e| crate::code::descriptor::ProjectionError::Invalid(e.into()))?
+        .performed_actions
+        .values()
+    {
         if let Some(symbol) = fact.action_symbol {
             if fact.invocation.is_action() {
                 bind(&mut uses, symbol, action_ref(&fact.invocation)?)?;
@@ -120,7 +125,8 @@ pub(super) fn native_signatures<'a>(
     }
     for (arm, fact) in &checked.types.handler_actions {
         let effect = checked
-            .effects
+            .compiler_effects()
+            .map_err(|e| crate::code::descriptor::ProjectionError::Invalid(e.into()))?
             .handler_action_effects
             .get(arm)
             .ok_or_else(|| invalid("handler action has no checked effect identity"))?;

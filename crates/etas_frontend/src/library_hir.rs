@@ -217,7 +217,7 @@ impl LibraryHirImage {
                 || checked.archived_item_summaries.is_some()
             {
                 let proofs = checked.compiler_callable_proofs().map_err(error)?;
-                let mut facts = (*checked.effects).clone();
+                let mut facts = checked.compiler_effects().map_err(error)?.as_ref().clone();
                 facts.item_effects = checked.compiler_item_summaries().map_err(error)?.clone();
                 facts.callable_environments = proofs.environments.clone();
                 facts.captured_callables = proofs.captures.clone();
@@ -225,7 +225,7 @@ impl LibraryHirImage {
                 facts.metadata_callables = proofs.metadata.clone();
                 Arc::new(facts)
             } else {
-                checked.effects.clone()
+                checked.compiler_effects().map_err(error)?.clone()
             },
             effect_registry: checked.effect_registry.clone(),
             concurrency: checked.concurrency.clone(),

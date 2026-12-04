@@ -184,7 +184,8 @@ impl Builder<'_, '_> {
         };
         projected.behavior.suspension = match &reference.target {
             etas_effects::CallableReferenceTarget::Source(item) => checked
-                .effects
+                .compiler_effects()
+                .map_err(invalid)?
                 .suspension
                 .get(&etas_effects::EffectUnit::Item(*item))
                 .map(|summary| etas_code::descriptor::SuspensionInfo {

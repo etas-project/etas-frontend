@@ -76,7 +76,6 @@ impl Builder<'_, '_> {
                         }
                         let projection = self
                             .projection
-                            .checked
                             .effects
                             .parameter_projections
                             .get(&id)
@@ -126,12 +125,7 @@ impl Builder<'_, '_> {
                     )?
                     else {
                         if self.method_root {
-                            let fact = self
-                                .projection
-                                .checked
-                                .effects
-                                .parameter_projections
-                                .get(&id);
+                            let fact = self.projection.effects.parameter_projections.get(&id);
                             return Err(invalid(&format!(
                                 "returned projection {id:?} has no lexical parameter in {scope:?}: {fact:?}; capture {environment:?}"
                             )));

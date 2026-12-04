@@ -313,7 +313,13 @@ impl FrozenDefinitionContract {
             let item = catalog.item_owner(&callable.id).ok_or_else(|| {
                 ProjectionError::MissingIdentity("frozen residual callable owner".into())
             })?;
-            fields.push(public_residual_fingerprint(&catalog.checked, item));
+            fields.push(public_residual_fingerprint(
+                catalog
+                    .checked
+                    .compiler_effects()
+                    .map_err(|e| ProjectionError::Invalid(e.into()))?,
+                item,
+            ));
             fields.push(match latent_graphs.get(&callable.id) {
                 Some(graph) => latent_fingerprint::fingerprint(catalog, &graph.graph)?,
                 None => CodeFingerprint::of_bytes("etas.code.no-latent-contract-proof.v1", b""),
@@ -499,12 +505,11 @@ fn graph_residual_fingerprint(
 // These references currently gate execution rather than proving installation.
 // An exact portable latent-plan binding remains required before that gate opens.
 fn public_residual_fingerprint(
-    checked: &CheckedProgram,
+    effects: &etas_effects::EffectFacts,
     item: etas_hir::HirItemId,
 ) -> CodeFingerprint {
     let mut contracts = Vec::new();
-    for contract in checked
-        .effects
+    for contract in effects
         .public_contracts
         .iter()
         .filter(|contract| contract.item == item)
@@ -521,7 +526,7 @@ fn public_residual_fingerprint(
         );
         let mut latents = Vec::new();
         for latent in &contract.latent_flows {
-            let fingerprint = match checked.effects.latent_effects.get(&latent.value) {
+            let fingerprint = match effects.latent_effects.get(&latent.value) {
                 Some(fact) => {
                     let mut references = fact
                         .summary

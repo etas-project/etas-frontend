@@ -240,7 +240,9 @@ fn materialize(
         instantiation::PreparationInput {
             hir: &target.hir,
             types,
-            effects: &target.effects,
+            effects: target
+                .compiler_effects()
+                .map_err(|e| InstantiationError::Invalid(e.into()))?,
             limits,
             control,
         },

@@ -69,7 +69,8 @@ impl Builder<'_, '_> {
     ) -> Result<Option<ExistentialValueNode>, PackageMetadataError> {
         let checked = self.projection.checked;
         let graph = checked
-            .effects
+            .compiler_effects()
+            .map_err(invalid)?
             .metadata_callable_graphs
             .get(&instance.source.graph)
             .ok_or_else(|| invalid("exported object has no checked metadata graph"))?;

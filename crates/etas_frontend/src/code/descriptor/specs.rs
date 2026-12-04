@@ -83,7 +83,7 @@ impl DefinitionDescriptorProjector<'_> {
                 }
                 TraceSpecConformanceTarget::Inline => {
                     let models = checked
-                        .effects
+                        .effects()?
                         .and_then(|effects| effects.trace_specs.conformances.get(&fact.item));
                     let mut matches = models
                         .into_iter()

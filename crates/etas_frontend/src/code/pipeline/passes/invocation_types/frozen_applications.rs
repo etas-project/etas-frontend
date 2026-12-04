@@ -52,7 +52,8 @@ pub(super) fn prepare(
         }
         let mut has_native_target = false;
         for target in candidate
-            .effects
+            .compiler_effects()
+            .map_err(|e| InstantiationError::Invalid(e.into()))?
             .native_call_targets
             .get(expr)
             .into_iter()
@@ -102,7 +103,12 @@ pub(super) fn prepare(
     if callable_value_reflection {
         // The runtime value may come from any checked native target in the
         // reachable candidate. Preparing its type application does not run it.
-        for targets in candidate.effects.native_call_targets.values() {
+        for targets in candidate
+            .compiler_effects()
+            .map_err(|e| InstantiationError::Invalid(e.into()))?
+            .native_call_targets
+            .values()
+        {
             if let Some(control) = control {
                 control
                     .checkpoint()
@@ -292,7 +298,9 @@ pub(super) fn prepare(
         instantiation::PreparationInput {
             hir: &original.hir,
             types: &types,
-            effects: &original.effects,
+            effects: original
+                .compiler_effects()
+                .map_err(|e| InstantiationError::Invalid(e.into()))?,
             limits,
             control,
         },

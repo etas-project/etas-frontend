@@ -45,7 +45,7 @@ impl CheckedSemanticDependencies {
                 .extend(etas_types::type_dependencies(value).into_iter().map(Type));
         }
         let body_effects = etas_effects::BodyEffectOutput::project_facts(
-            &checked.effects,
+            checked.compiler_effects()?,
             &checked.hir,
             checked.types.item_signatures.keys().copied(),
         )?;

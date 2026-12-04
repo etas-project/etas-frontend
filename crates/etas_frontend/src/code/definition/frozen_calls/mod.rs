@@ -111,7 +111,8 @@ impl FrozenCalls<'_> {
             resolved_imports: self.imports,
             module_index: self.modules,
             effect_registry: registry,
-            effects: None,
+            archived_effects: None,
+            analysis: None,
             archived_items: None,
             foreign_type_bindings: self.foreign_type_bindings,
         };
@@ -126,7 +127,8 @@ impl FrozenCalls<'_> {
             &to,
             self.overlay,
             original
-                .effects
+                .compiler_effects()
+                .map_err(|e| crate::code::descriptor::ProjectionError::Invalid(e.into()))?
                 .parameter_projections
                 .values()
                 .flat_map(|projection| projection.call_inputs.keys())
@@ -282,7 +284,8 @@ impl FrozenCalls<'_> {
             }
             for (source_param, target_param) in source_params.iter().zip(target_params) {
                 if let Some(summary) = original
-                    .effects
+                    .compiler_effects()
+                    .map_err(|e| crate::code::descriptor::ProjectionError::Invalid(e.into()))?
                     .inferred_parameter_effects
                     .get(source_param)
                 {

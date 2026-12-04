@@ -255,7 +255,11 @@ impl NativeDefinitionStore {
             instantiation::PreparationInput {
                 hir: &producer_program.hir,
                 types: &types_output,
-                effects: &producer_program.effects,
+                effects: producer_program.compiler_effects().map_err(|e| {
+                    NativeDefinitionError::Projection(
+                        crate::code::descriptor::ProjectionError::Invalid(e.into()),
+                    )
+                })?,
                 limits,
                 control: Some(control),
             },

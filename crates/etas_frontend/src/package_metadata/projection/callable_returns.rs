@@ -16,14 +16,10 @@ impl ProjectMetadataProjection<'_> {
         use etas_effects::ParameterCallTarget as Target;
         let needs_inputs = summary_parameters(summary).into_iter().any(|target| {
             let path = match target {
-                Target::Projection(id) => self
-                    .checked
-                    .effects
-                    .parameter_projections
-                    .get(&id)
-                    .map(|p| &p.path),
+                Target::Projection(id) => {
+                    self.effects.parameter_projections.get(&id).map(|p| &p.path)
+                }
                 Target::ExternalProjection(id) => self
-                    .checked
                     .effects
                     .external_parameter_projections
                     .get(&id)
@@ -431,7 +427,6 @@ impl Builder<'_, '_> {
             etas_effects::ParameterCallTarget::ExternalProjection(id) => {
                 let projection = self
                     .projection
-                    .checked
                     .effects
                     .external_parameter_projections
                     .get(&id)
@@ -453,7 +448,6 @@ impl Builder<'_, '_> {
             etas_effects::ParameterCallTarget::Projection(id) => {
                 let projection = self
                     .projection
-                    .checked
                     .effects
                     .parameter_projections
                     .get(&id)
@@ -785,7 +779,6 @@ impl Builder<'_, '_> {
         };
         projected.behavior.suspension =
             self.projection
-                .checked
                 .effects
                 .suspension
                 .get(&unit)

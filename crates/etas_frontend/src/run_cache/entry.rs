@@ -205,7 +205,7 @@ impl RunEntryCache {
             config,
         )
         .ok()?;
-        let mut inputs = blake3::Hasher::new_derive_key("etas.run-entry.v8");
+        let mut inputs = blake3::Hasher::new_derive_key("etas.run-entry.v9");
         bincode::serde::encode_into_std_write(
             (
                 slot.finalize().as_bytes(),
@@ -283,10 +283,20 @@ impl RunEntryCache {
         purpose: EntryUse,
     ) -> Option<CachedRunEntry> {
         let config = bincode::config::standard();
-        let (image, proofs) = if let Some(payload) = bytes.strip_prefix(ENTRY_WITH_PROOFS) {
+        let (image, proofs) = if let Some(payload) = bytes
+            .strip_prefix(ENTRY_WITH_ARCHIVED_EFFECTS)
+            .or_else(|| bytes.strip_prefix(ENTRY_WITH_PROOFS))
+        {
             let ((image, proofs), used): ((EntryImage<'_>, CompilerProofSections<'_>), _) =
                 bincode::serde::borrow_decode_from_slice(payload, config).ok()?;
             if used != payload.len() || (image.sdk_revision.is_empty() && !proofs.sdk.is_empty()) {
+                return None;
+            }
+            if bytes.starts_with(ENTRY_WITH_ARCHIVED_EFFECTS)
+                && (!proofs.caller.starts_with(super::effect_archive::MAGIC)
+                    || (!image.sdk_revision.is_empty()
+                        && !proofs.sdk.starts_with(super::effect_archive::MAGIC)))
+            {
                 return None;
             }
             (image, Some(proofs))
@@ -307,8 +317,12 @@ impl RunEntryCache {
                         let _span = profile.span("run.decode_sdk_revision", "driver");
                         let (mut program, owners) =
                             LinkedSdk::decode(&unpack(image.sdk_revision)?, profile)?;
+                        let revision = Arc::make_mut(&mut program);
+                        if let Some(sections) = &proofs {
+                            super::ArchivedEffects::attach(revision, sections.sdk, profile)?;
+                        }
                         if matches!(purpose, EntryUse::Inspect) {
-                            Arc::make_mut(&mut program).restore_public_summaries()?;
+                            revision.restore_public_effects()?;
                         }
                         Some((program, owners))
                     })
@@ -324,8 +338,12 @@ impl RunEntryCache {
                 let entry = {
                     let _span = profile.span("run.decode_caller_revision", "driver");
                     let mut entry = Entry::decode(&unpack(image.caller_revision)?, profile)?;
+                    let revision = Arc::make_mut(&mut entry.program);
+                    if let Some(sections) = &proofs {
+                        super::ArchivedEffects::attach(revision, sections.caller, profile)?;
+                    }
                     if matches!(purpose, EntryUse::Inspect) {
-                        Arc::make_mut(&mut entry.program).restore_public_summaries()?;
+                        revision.restore_public_effects()?;
                     }
                     entry
                 };
@@ -340,15 +358,7 @@ impl RunEntryCache {
                 Some((entry, sdk, definitions))
             })?
         };
-        if let Some(proofs) = &proofs {
-            Arc::make_mut(&mut entry.program).archived_callable_proofs =
-                super::ArchivedCallableProofs::from_section(proofs.caller);
-        }
-        if let Some((mut program, owners)) = sdk {
-            if let Some(proofs) = &proofs {
-                Arc::make_mut(&mut program).archived_callable_proofs =
-                    super::ArchivedCallableProofs::from_section(proofs.sdk);
-            }
+        if let Some((program, owners)) = sdk {
             let _span = profile.span("run.restore_link_owners", "driver");
             let caller = Arc::make_mut(&mut entry.program);
             let interface = caller.standard_library_interface.clone()?;
@@ -491,7 +501,7 @@ impl PendingEntry {
             caller: &self.caller_proofs,
             sdk: &self.sdk_proofs,
         };
-        let mut bytes = ENTRY_WITH_PROOFS.to_vec();
+        let mut bytes = ENTRY_WITH_ARCHIVED_EFFECTS.to_vec();
         bincode::serde::encode_into_std_write(
             (image, proofs),
             &mut bytes,
@@ -513,6 +523,7 @@ struct EntryImage<'a> {
     catalog: &'a [u8],
 }
 
+const ENTRY_WITH_ARCHIVED_EFFECTS: &[u8] = b"ETASRUN9";
 const ENTRY_WITH_PROOFS: &[u8] = b"ETASRUN8";
 #[derive(Serialize, Deserialize)]
 struct CompilerProofSections<'a> {

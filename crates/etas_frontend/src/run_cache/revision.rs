@@ -61,50 +61,13 @@ impl Revision {
         // indexes belong to frontend/editor queries.
         hir.source_map.syntax_nodes = Default::default();
         hir.source_map.syntax_to_hir = Default::default();
-        // The checked graph and its callable contracts are already solved.
-        // Execution reachability consults an expression trace for a deferred
-        // spec method. SDK linking reads the request types at library calls.
-        let mut effects = p.effects.for_execution();
-        effects.stmt_effects = HashMap::new();
-        effects.expr_effects.retain(|site, summary| {
-            let library_requests = p.types.library_flow_calls.contains_key(site)
-                && matches!(&summary.handler_requests,
-                    etas_effects::RequestInstantiationSummary::Available { actions, .. } if !actions.is_empty());
-            library_requests || (p.types.checked_method_calls.get(site).is_some_and(|method|
-                matches!(method.target, etas_types::method::MethodTarget::BoundSpec { .. }
-                                      | etas_types::method::MethodTarget::External { .. }))
-                && !p.effects.contract_method_calls.contains_key(site)
-                && crate::project::trace_defers_method(*site, summary))
-        });
-        effects.expr_effects.shrink_to_fit();
-        profile.counter(
-            "run.image.omitted_item_unit_summaries",
-            (p.effects.unit_effects.len() - effects.unit_effects.len()) as u64,
-        );
-        profile.counter(
-            "run.image.omitted_symbol_summaries",
-            p.effects.symbol_effects.len() as u64,
-        );
-        profile.counter(
-            "run.image.omitted_call_input_sites",
-            p.effects.source_call_arguments.len() as u64,
-        );
-        profile.counter(
-            "run.image.omitted_stmt_summaries",
-            p.effects.stmt_effects.len() as u64,
-        );
-        profile.counter(
-            "run.image.omitted_expr_summaries",
-            (p.effects.expr_effects.len() - effects.expr_effects.len()) as u64,
-        );
-        effects.item_effects = HashMap::new();
-        let proofs = super::ArchivedCallableProofs::capture(p, &mut effects, profile)?;
+        let proofs = super::ArchivedEffects::capture(p, profile)?;
         Some((
             Self {
                 hir: Arc::new(hir),
                 types: p.types.clone(),
                 type_store: p.type_store.clone(),
-                effects: Arc::new(effects),
+                effects: Arc::default(),
                 residual: crate::residual::ResidualImage::capture(p)?,
                 effect_registry: p.effect_registry.clone(),
                 instances: p.native_instantiations.clone(),
@@ -205,6 +168,7 @@ impl Revision {
             ),
         };
         Some(CheckedProgramData {
+            archived_effects: None,
             archived_item_summaries,
             entry_interfaces,
             archived_callable_proofs: None,

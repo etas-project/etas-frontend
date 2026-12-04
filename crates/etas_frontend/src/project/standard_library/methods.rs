@@ -157,7 +157,7 @@ pub(super) fn relocate(
             unreachable!()
         };
         if let Some(contract) = source
-            .effects
+            .compiler_effects()?
             .public_contracts
             .iter()
             .find(|contract| contract.item == callable)

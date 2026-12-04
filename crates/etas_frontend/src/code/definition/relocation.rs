@@ -412,10 +412,8 @@ mod tests {
         let (target, target_catalog, target_signatures) = catalog(
             "module app; type B; type A; flow run() -> unit ![Console.stdout_write] { perform Console.stdout_write(\"b\"); return; }",
         );
-        let mut source_input: DescriptorInput<'_> = source.as_ref().into();
-        let mut target_input: DescriptorInput<'_> = target.as_ref().into();
-        source_input.effects = None;
-        target_input.effects = None;
+        let mut source_input = DescriptorInput::from(source.as_ref()).without_effects();
+        let mut target_input = DescriptorInput::from(target.as_ref()).without_effects();
         source_input.types = &source_signatures.facts;
         source_input.type_store = &source_signatures.store;
         target_input.types = &target_signatures.facts;

@@ -31,7 +31,7 @@ impl CheckedProgramData {
         let signature = instantiation::signature(&self.types, item)
             .ok_or("standard library body has no checked signature")?;
         if let Some(contract) = self
-            .effects
+            .compiler_effects()?
             .public_contracts
             .iter()
             .find(|contract| contract.item == item)
@@ -266,7 +266,7 @@ impl StandardLibrary {
                     facts: consumer.types.clone(),
                     diagnostics: vec![],
                 },
-                effects: &consumer.effects,
+                effects: consumer.compiler_effects()?,
                 limits: Default::default(),
                 control: None,
             },
@@ -368,7 +368,7 @@ impl StandardLibrary {
                     NativeGenericArgument::EffectRow(row) => rows.push(row),
                 }
             }
-            if let Some(summary) = consumer.effects.expr_effects.get(site)
+            if let Some(summary) = consumer.compiler_effects()?.expr_effects.get(site)
                 && let etas_effects::RequestInstantiationSummary::Available { actions, .. } =
                     &summary.handler_requests
             {
@@ -708,7 +708,7 @@ impl StandardLibrary {
             instantiation::PreparationInput {
                 hir: &base_program.hir,
                 types: &types,
-                effects: &base_program.effects,
+                effects: base_program.compiler_effects()?,
                 limits,
                 control: Some(&control),
             },

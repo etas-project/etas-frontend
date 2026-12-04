@@ -58,14 +58,14 @@ impl crate::CheckedProgramData {
     pub fn compiler_item_summaries(&self) -> Result<&ItemSummaries, &'static str> {
         match &self.archived_item_summaries {
             Some(archive) => archive.get(),
-            None => Ok(&self.effects.item_effects),
+            None => Ok(&self.compiler_effects()?.item_effects),
         }
     }
     pub(crate) fn compiler_unit_summary(
         &self,
         unit: &EffectUnit,
     ) -> Result<Option<&EffectSummary>, &'static str> {
-        if let Some(s) = self.effects.unit_effects.get(unit) {
+        if let Some(s) = self.compiler_effects()?.unit_effects.get(unit) {
             return Ok(Some(s));
         }
         match unit {

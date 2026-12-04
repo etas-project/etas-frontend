@@ -52,6 +52,7 @@ use callable_returns::invalid;
 use type_projection::{metadata_effect_arg, metadata_effect_row_ref, metadata_type};
 
 pub(crate) struct ProjectMetadataProjection<'a> {
+    pub(super) effects: &'a etas_effects::EffectFacts,
     pub(super) checked: &'a CheckedProject,
     canonical_type_paths: std::sync::Arc<BTreeMap<String, Option<Vec<String>>>>,
     effect_registry: &'a EffectRegistry,
@@ -60,14 +61,15 @@ pub(crate) struct ProjectMetadataProjection<'a> {
 }
 
 impl<'a> ProjectMetadataProjection<'a> {
-    pub(crate) fn new(checked: &'a CheckedProject) -> Self {
-        Self {
+    pub(crate) fn new(checked: &'a CheckedProject) -> Result<Self, PackageMetadataError> {
+        Ok(Self {
+            effects: checked.compiler_effects().map_err(invalid)?,
             checked,
             canonical_type_paths: std::sync::Arc::new(build_canonical_type_paths(checked)),
             effect_registry: &checked.effect_registry,
             identities: None,
             invocation_parameters: None,
-        }
+        })
     }
 
     pub(super) fn with_identities<'b>(
@@ -76,6 +78,7 @@ impl<'a> ProjectMetadataProjection<'a> {
     ) -> ProjectMetadataProjection<'b> {
         ProjectMetadataProjection {
             checked: self.checked,
+            effects: self.effects,
             canonical_type_paths: self.canonical_type_paths.clone(),
             effect_registry: self.effect_registry,
             identities,
@@ -1545,7 +1548,7 @@ impl<'a> ProjectMetadataProjection<'a> {
                 }
             }
         }
-        for contract in &self.checked.effects.public_contracts {
+        for contract in &self.effects.public_contracts {
             if let Some(path) = self.item_path(contract.item)
                 && !self
                     .checked
@@ -1585,7 +1588,6 @@ impl<'a> ProjectMetadataProjection<'a> {
                 }
                 for latent in &contract.latent_flows {
                     let fact = self
-                        .checked
                         .effects
                         .latent_effects
                         .get(&latent.value)
@@ -1666,7 +1668,6 @@ impl<'a> ProjectMetadataProjection<'a> {
                 residual_checks: summary.residual_checks.iter().cloned().collect(),
                 behavior: callable_returns::behavior(summary).map(|mut behavior| {
                     behavior.suspension = self
-                        .checked
                         .effects
                         .suspension
                         .get(&etas_effects::EffectUnit::Item(*item))
@@ -1756,7 +1757,6 @@ impl<'a> ProjectMetadataProjection<'a> {
                 continue;
             };
             let alternatives = self
-                .checked
                 .effects
                 .trace_specs
                 .declaration_alternatives
@@ -1981,8 +1981,7 @@ impl<'a> ProjectMetadataProjection<'a> {
         &self,
         item: HirItemId,
     ) -> Option<&etas_effects::PublicEffectContract> {
-        self.checked
-            .effects
+        self.effects
             .public_contracts
             .iter()
             .find(|contract| contract.item == item)
@@ -1994,8 +1993,7 @@ impl<'a> ProjectMetadataProjection<'a> {
         type_generic_names: &BTreeSet<String>,
         effect_generic_names: &BTreeSet<String>,
     ) -> Result<Vec<MetadataLatentFlowSummary>, PackageMetadataError> {
-        self.checked
-            .effects
+        self.effects
             .public_contracts
             .iter()
             .filter(|contract| contract.item == item)
@@ -2014,7 +2012,6 @@ impl<'a> ProjectMetadataProjection<'a> {
                         .unwrap_or_default();
                     Ok(MetadataLatentFlowSummary {
                         residual_checks: self
-                            .checked
                             .effects
                             .latent_effects
                             .get(&latent.value)
@@ -2589,7 +2586,6 @@ impl<'a> ProjectMetadataProjection<'a> {
                             .get(parameter)
                             .ok_or_else(|| invalid("default expression is missing"))?;
                         let summary = self
-                            .checked
                             .effects
                             .unit_summary(&etas_effects::EffectUnit::ParameterDefault {
                                 owner,
@@ -2676,7 +2672,7 @@ impl<'a> ProjectMetadataProjection<'a> {
         let labels = self.trace_parameter_labels(owner)?;
         let mut behavior = callable_returns::behavior(summary)
             .ok_or_else(|| invalid("injected parameter has incomplete behavior"))?;
-        behavior.suspension = self.checked.effects.suspension.get(&unit).map(|summary| {
+        behavior.suspension = self.effects.suspension.get(&unit).map(|summary| {
             etas_code::descriptor::SuspensionInfo {
                 may_suspend: summary.may_suspend,
                 unknown: summary.unknown,

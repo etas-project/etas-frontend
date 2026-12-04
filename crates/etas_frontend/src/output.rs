@@ -1645,6 +1645,7 @@ impl ProjectOutput {
 
 #[derive(Clone, Debug, etas_core::RetainedSize)]
 pub struct CheckedProgramData {
+    pub(crate) archived_effects: Option<Arc<crate::run_cache::ArchivedEffects>>,
     pub(crate) archived_item_summaries: Option<Arc<crate::run_cache::ArchivedItemSummaries>>,
     pub(crate) entry_interfaces: Arc<crate::project::EntryInterfaces>,
     pub(crate) archived_callable_proofs: Option<Arc<crate::run_cache::ArchivedCallableProofs>>,
@@ -1682,6 +1683,8 @@ pub struct CheckedProgramData {
     pub top_level_lets: TopLevelLetFacts,
     pub types: Arc<TypeFacts>,
     pub type_store: Arc<TypeStore>,
+    /// Resident compiler facts. Executable revisions can carry these separately. Compiler
+    /// services consuming a restored revision must use `compiler_effects()`.
     pub effects: Arc<EffectFacts>,
     pub concurrency: Arc<crate::ConcurrencyFacts>,
     pub cpu_parallel: Arc<crate::CpuParallelEligibilityFacts>,
@@ -1782,11 +1785,7 @@ impl CheckedProgramData {
             || !types.definition_operations.is_empty()
             || !types.library_flow_calls.is_empty()
             || !types.action_calls.is_empty()
-            || self
-                .effects
-                .metadata_callable_graphs
-                .values()
-                .any(|graph| graph.implementation.is_some())
+            || self.has_external_callable_implementations()
         {
             return true;
         }

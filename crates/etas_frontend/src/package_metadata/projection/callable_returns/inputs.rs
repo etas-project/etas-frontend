@@ -46,7 +46,6 @@ impl Builder<'_, '_> {
             InputInstance::Native { id, scope } => {
                 let inputs = self
                     .projection
-                    .checked
                     .effects
                     .parameter_projections
                     .values()
@@ -77,7 +76,6 @@ impl Builder<'_, '_> {
             InputInstance::Foreign { id, instance } => {
                 let graph = self
                     .projection
-                    .checked
                     .effects
                     .metadata_callable_graphs
                     .get(&instance.source.graph)

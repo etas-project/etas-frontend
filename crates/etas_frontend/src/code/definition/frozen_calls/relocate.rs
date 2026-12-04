@@ -302,7 +302,8 @@ impl<'a> Relocation<'a> {
             original,
             target,
             target_output,
-            metadata_projection: crate::package_metadata::ProjectMetadataProjection::new(original),
+            metadata_projection: crate::package_metadata::ProjectMetadataProjection::new(original)
+                .map_err(|e| invalid(&e.to_string()))?,
             method_targets: Default::default(),
             method_evidence: Default::default(),
             from,
@@ -693,7 +694,8 @@ impl<'a> Relocation<'a> {
             ParameterCallTarget::ExternalProjection(id) => {
                 let source = self
                     .original
-                    .effects
+                    .compiler_effects()
+                    .map_err(|e| crate::code::descriptor::ProjectionError::Invalid(e.into()))?
                     .external_parameter_projections
                     .get(&id)
                     .ok_or_else(|| {
@@ -866,7 +868,8 @@ impl<'a> Relocation<'a> {
         }
         let source = self
             .original
-            .effects
+            .compiler_effects()
+            .map_err(|e| crate::code::descriptor::ProjectionError::Invalid(e.into()))?
             .parameter_projections
             .get(&id)
             .ok_or_else(|| invalid("frozen value projection has no checked source contract"))?;

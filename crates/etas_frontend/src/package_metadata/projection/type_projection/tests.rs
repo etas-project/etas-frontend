@@ -13,7 +13,7 @@ fn projected(source: &str, name: &str) -> MetadataType {
             matches!(ty, Type::Nominal(nominal) if nominal.name == name).then_some(id)
         })
         .unwrap();
-    let projection = super::super::ProjectMetadataProjection::new(&checked);
+    let projection = super::super::ProjectMetadataProjection::new(&checked).unwrap();
     metadata_type(
         ty,
         &checked.type_store,
