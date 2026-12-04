@@ -1,9 +1,8 @@
-//! Optional compiler evidence for method sites. The matching executable layout
-//! already contains the selected targets, witness slots and default argument ABI.
+//! Archive compiler evidence separately from the instructions that execute it.
 use crate::{CheckedProgram, CheckedProgramData};
-use etas_hir::{HirExprId, SymbolDef, SymbolId};
+use etas_hir::{HirExprId, HirStmtId, SymbolDef, SymbolId};
 use etas_types::{
-    SymbolTypeFact, TypeFacts, TypeId,
+    CheckedIndexKind, CheckedSliceKind, SymbolTypeFact, TypeFacts, TypeId,
     facts::{
         CheckedBoundMethodValueFact, CheckedMethodCallFact,
         existentials::CheckedExistentialPackFact,
@@ -20,6 +19,22 @@ struct MethodSites {
     packs: HashMap<HirExprId, CheckedExistentialPackFact>,
 }
 
+#[derive(Serialize, Deserialize)]
+struct AccessProofs {
+    indices: HashMap<HirExprId, CheckedIndexKind>,
+    slices: HashMap<HirExprId, CheckedSliceKind>,
+    errors: HashMap<HirExprId, TypeId>,
+    statements: HashMap<HirStmtId, TypeId>,
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum LayoutCoverage {
+    Methods,
+    Bindings,
+    Accesses,
+}
+
+const WITH_ACCESSES: &[u8; 8] = b"ETASACC1";
 const WITH_BINDINGS: &[u8; 8] = b"ETASBND1";
 
 #[derive(Serialize, Deserialize)]
@@ -80,6 +95,10 @@ pub(super) fn separate(
         && original.checked_method_calls.is_empty()
         && original.bound_method_values.is_empty()
         && original.existential_packs.is_empty()
+        && original.index_facts.is_empty()
+        && original.slice_facts.is_empty()
+        && original.checked_index_errors.is_empty()
+        && original.stmt_types.is_empty()
     {
         return Some((original.clone(), Vec::new()));
     }
@@ -98,9 +117,17 @@ pub(super) fn separate(
     let methods = super::entry::pack(&raw, "method_proofs", profile)?;
     let raw = crate::library_hir::encode_prepared_value(&lexicals).ok()?;
     let lexicals = super::entry::pack(&raw, "lexical_binding_proofs", profile)?;
-    let mut section = WITH_BINDINGS.to_vec();
+    let accesses = AccessProofs {
+        indices: std::mem::take(&mut types.index_facts),
+        slices: std::mem::take(&mut types.slice_facts),
+        errors: std::mem::take(&mut types.checked_index_errors),
+        statements: std::mem::take(&mut types.stmt_types),
+    };
+    let raw = crate::library_hir::encode_prepared_value(&accesses).ok()?;
+    let accesses = super::entry::pack(&raw, "access_proofs", profile)?;
+    let mut section = WITH_ACCESSES.to_vec();
     bincode::serde::encode_into_std_write(
-        (methods, lexicals),
+        (methods, lexicals, accesses),
         &mut section,
         bincode::config::standard(),
     )
@@ -119,21 +146,52 @@ impl Section<'_> {
     pub fn load(
         &self,
         program: &mut CheckedProgramData,
-        accepted: Option<[u8; 8]>,
-        has_bindings: bool,
+        accepted: Option<([u8; 8], LayoutCoverage)>,
         profile: &ProfileHandle,
     ) -> Option<()> {
         if self.data.is_empty() {
             return Some(());
         }
-        let matched = accepted.is_some() && accepted == self.layout_format;
-        let methods = if let Some(data) = self.data.strip_prefix(WITH_BINDINGS) {
+        let coverage = accepted
+            .filter(|(format, _)| Some(*format) == self.layout_format)
+            .map(|(_, coverage)| coverage);
+        let (methods, lexicals, accesses) = if let Some(data) =
+            self.data.strip_prefix(WITH_ACCESSES)
+        {
+            let ((methods, lexicals, accesses), used): ((&[u8], &[u8], &[u8]), _) =
+                bincode::serde::borrow_decode_from_slice(data, bincode::config::standard()).ok()?;
+            if used != data.len() {
+                return None;
+            }
+            (methods, Some(lexicals), Some(accesses))
+        } else if let Some(data) = self.data.strip_prefix(WITH_BINDINGS) {
             let ((methods, lexicals), used): ((&[u8], &[u8]), _) =
                 bincode::serde::borrow_decode_from_slice(data, bincode::config::standard()).ok()?;
             if used != data.len() {
                 return None;
             }
-            if matched && has_bindings {
+            (methods, Some(lexicals), None)
+        } else {
+            (self.data, None, None)
+        };
+        if let Some(accesses) = accesses {
+            if matches!(coverage, Some(LayoutCoverage::Accesses)) {
+                profile.counter("run.skipped_access_proof_bytes", accesses.len() as u64);
+            } else {
+                let raw = super::entry::unpack(accesses)?;
+                let proofs: AccessProofs = crate::library_hir::decode_prepared_value(&raw).ok()?;
+                let types = Arc::make_mut(&mut program.types);
+                types.index_facts = proofs.indices;
+                types.slice_facts = proofs.slices;
+                types.checked_index_errors = proofs.errors;
+                types.stmt_types = proofs.statements;
+            }
+        }
+        if let Some(lexicals) = lexicals {
+            if matches!(
+                coverage,
+                Some(LayoutCoverage::Bindings | LayoutCoverage::Accesses)
+            ) {
                 profile.counter(
                     "run.skipped_lexical_binding_proof_bytes",
                     lexicals.len() as u64,
@@ -148,11 +206,8 @@ impl Section<'_> {
                         .map(|(symbol, ty, kind)| (symbol, kind.into_fact(ty))),
                 );
             }
-            methods
-        } else {
-            self.data
-        };
-        if matched {
+        }
+        if coverage.is_some() {
             program.lowered_methods_sdk_required = Some(self.sdk_required);
             profile.counter("run.skipped_method_proof_bytes", methods.len() as u64);
         } else {
@@ -174,7 +229,7 @@ mod tests {
 
     #[test]
     fn prepared_slots_release_lexical_facts_while_compiler_inspection_restores_them() {
-        let source = "module app; flow plus(value: i32, bias: i32 = 2) -> i32 { var n = value; return n + bias; } flow main() -> i32 { return plus(40); }";
+        let source = "module app; flow plus(value: i32, bias: i32 = 2) -> i32 { var n = value; let nums = [n, bias]; return nums[0] + bias; } flow main() -> i32 { return plus(40); }";
         let output =
             Frontend.check_project(ProjectInput::single_source(SourceInput::anonymous(source)));
         assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
@@ -183,6 +238,8 @@ mod tests {
         let (types, bytes) = separate(&checked, &ProfileHandle::disabled()).unwrap();
         let lookup = |name| checked.symbols.iter().find(|s| s.name == name).unwrap().id;
         let (local, param, default) = (lookup("n"), lookup("value"), lookup("bias"));
+        assert!(!original.index_facts.is_empty() && !original.stmt_types.is_empty());
+        assert!(types.index_facts.is_empty() && types.stmt_types.is_empty());
         assert!(!types.symbol_types.contains_key(&local));
         assert!(!types.symbol_types.contains_key(&param));
         assert!(types.symbol_types.contains_key(&default));
@@ -195,12 +252,23 @@ mod tests {
             data: &bytes,
         };
         section
-            .load(prepared, Some(tag), true, &ProfileHandle::disabled())
+            .load(
+                prepared,
+                Some((tag, LayoutCoverage::Accesses)),
+                &ProfileHandle::disabled(),
+            )
             .unwrap();
         assert!(!prepared.types.symbol_types.contains_key(&local));
+        assert!(prepared.types.index_facts.is_empty() && prepared.types.stmt_types.is_empty());
         section
-            .load(prepared, None, false, &ProfileHandle::disabled())
+            .load(prepared, None, &ProfileHandle::disabled())
             .unwrap();
         assert_eq!(prepared.types.symbol_types, original.symbol_types);
+        assert_eq!(prepared.types.index_facts, original.index_facts);
+        assert_eq!(prepared.types.stmt_types, original.stmt_types);
+        assert_eq!(
+            prepared.types.checked_index_errors,
+            original.checked_index_errors
+        );
     }
 }

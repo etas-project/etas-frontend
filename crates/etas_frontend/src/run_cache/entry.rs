@@ -1,6 +1,6 @@
 //! Process-independent inputs for the interpreter. The driver validates the
 //! project and locked dependency snapshots before giving this revision to run.
-use super::{RunPreparationCache, revision::Revision};
+use super::{RunPreparationCache, method_sites::LayoutCoverage, revision::Revision};
 use crate::{
     CheckedProgram, CheckedProgramData, DiskCacheAccess, ProjectInput, StandardLibrary,
     StandardLibraryInterface,
@@ -19,8 +19,7 @@ pub struct RunEntryCache(RunPreparationCache);
 #[derive(Clone, Copy)]
 enum EntryUse {
     Inspect,
-    Execute(Option<[u8; 8]>),
-    BindingLayouts([u8; 8]),
+    Execute(Option<([u8; 8], LayoutCoverage)>),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -273,7 +272,10 @@ impl RunEntryCache {
         profile: &ProfileHandle,
         format: [u8; 8],
     ) -> Option<CachedRunEntry> {
-        self.load_as(profile, EntryUse::Execute(Some(format)))
+        self.load_as(
+            profile,
+            EntryUse::Execute(Some((format, LayoutCoverage::Methods))),
+        )
     }
 
     /// Load a layout that also carries the types of lexical frame slots.
@@ -282,7 +284,22 @@ impl RunEntryCache {
         profile: &ProfileHandle,
         format: [u8; 8],
     ) -> Option<CachedRunEntry> {
-        self.load_as(profile, EntryUse::BindingLayouts(format))
+        self.load_as(
+            profile,
+            EntryUse::Execute(Some((format, LayoutCoverage::Bindings))),
+        )
+    }
+
+    /// Load a layout with checked method, lexical, index, slice and iteration instructions.
+    pub fn load_with_execution_layout(
+        &self,
+        profile: &ProfileHandle,
+        format: [u8; 8],
+    ) -> Option<CachedRunEntry> {
+        self.load_as(
+            profile,
+            EntryUse::Execute(Some((format, LayoutCoverage::Accesses))),
+        )
     }
 
     fn load_as(&self, profile: &ProfileHandle, purpose: EntryUse) -> Option<CachedRunEntry> {
@@ -305,10 +322,10 @@ impl RunEntryCache {
         let accepted = match purpose {
             EntryUse::Inspect => None,
             EntryUse::Execute(format) => format,
-            EntryUse::BindingLayouts(format) => Some(format),
         };
         let (image, proofs, methods) = if let Some(payload) = bytes
-            .strip_prefix(ENTRY_WITH_BINDINGS)
+            .strip_prefix(ENTRY_WITH_ACCESSES)
+            .or_else(|| bytes.strip_prefix(ENTRY_WITH_BINDINGS))
             .or_else(|| bytes.strip_prefix(ENTRY_WITH_METHOD_SITES))
         {
             type Sections<'a> = (
@@ -364,12 +381,7 @@ impl RunEntryCache {
                             LinkedSdk::decode(&unpack(image.sdk_revision)?, profile)?;
                         let revision = Arc::make_mut(&mut program);
                         if let Some(sections) = &methods {
-                            sections[1].load(
-                                revision,
-                                accepted,
-                                matches!(purpose, EntryUse::BindingLayouts(_)),
-                                profile,
-                            )?;
+                            sections[1].load(revision, accepted, profile)?;
                         }
                         if let Some(sections) = &proofs {
                             super::ArchivedEffects::attach(revision, sections.sdk, profile)?;
@@ -393,12 +405,7 @@ impl RunEntryCache {
                     let mut entry = Entry::decode(&unpack(image.caller_revision)?, profile)?;
                     let revision = Arc::make_mut(&mut entry.program);
                     if let Some(sections) = &methods {
-                        sections[0].load(
-                            revision,
-                            accepted,
-                            matches!(purpose, EntryUse::BindingLayouts(_)),
-                            profile,
-                        )?;
+                        sections[0].load(revision, accepted, profile)?;
                     }
                     if let Some(sections) = &proofs {
                         super::ArchivedEffects::attach(revision, sections.caller, profile)?;
@@ -587,7 +594,7 @@ impl PendingEntry {
                 data: &self.sdk_methods,
             },
         ];
-        let mut bytes = ENTRY_WITH_BINDINGS.to_vec();
+        let mut bytes = ENTRY_WITH_ACCESSES.to_vec();
         bincode::serde::encode_into_std_write(
             (image, proofs, methods),
             &mut bytes,
@@ -609,6 +616,7 @@ struct EntryImage<'a> {
     catalog: &'a [u8],
 }
 
+const ENTRY_WITH_ACCESSES: &[u8] = b"ETASRN12";
 const ENTRY_WITH_BINDINGS: &[u8] = b"ETASRN11";
 const ENTRY_WITH_METHOD_SITES: &[u8] = b"ETASRN10";
 const ENTRY_WITH_ARCHIVED_EFFECTS: &[u8] = b"ETASRUN9";
@@ -703,7 +711,11 @@ impl CachedRunEntry {
         profile: &ProfileHandle,
         format: [u8; 8],
     ) -> Option<Self> {
-        Self::decode_as(bytes, profile, EntryUse::Execute(Some(format)))
+        Self::decode_as(
+            bytes,
+            profile,
+            EntryUse::Execute(Some((format, LayoutCoverage::Methods))),
+        )
     }
 
     pub fn decode_with_binding_layout(
@@ -711,7 +723,24 @@ impl CachedRunEntry {
         profile: &ProfileHandle,
         format: [u8; 8],
     ) -> Option<Self> {
-        Self::decode_as(bytes, profile, EntryUse::BindingLayouts(format))
+        Self::decode_as(
+            bytes,
+            profile,
+            EntryUse::Execute(Some((format, LayoutCoverage::Bindings))),
+        )
+    }
+
+    /// Load a layout with checked method, lexical, index, slice and iteration instructions.
+    pub fn decode_with_execution_layout(
+        bytes: Vec<u8>,
+        profile: &ProfileHandle,
+        format: [u8; 8],
+    ) -> Option<Self> {
+        Self::decode_as(
+            bytes,
+            profile,
+            EntryUse::Execute(Some((format, LayoutCoverage::Accesses))),
+        )
     }
 
     fn decode_as(bytes: Vec<u8>, profile: &ProfileHandle, purpose: EntryUse) -> Option<Self> {
