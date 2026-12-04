@@ -374,36 +374,13 @@ impl crate::CheckedProgramData {
         root: CheckedCallableRoot,
     ) -> Result<CheckedExecutionReachability, CheckedReachabilityError> {
         self.checked_callable_effects(root)?;
-        let view = self.hir.view();
         let mut visited = BTreeSet::new();
         let mut pending = Vec::new();
         let mut defaults_seen = HashSet::new();
-        match root {
-            CheckedCallableRoot::Item(item) => pending.push(item),
-            CheckedCallableRoot::Lambda(_)
-            | CheckedCallableRoot::StdReference(_)
-            | CheckedCallableRoot::ParameterDefault(_) => {
-                let expr = match root {
-                    CheckedCallableRoot::Lambda(expr) | CheckedCallableRoot::StdReference(expr) => {
-                        expr
-                    }
-                    CheckedCallableRoot::ParameterDefault(parameter) => {
-                        defaults_seen.insert(parameter);
-                        self.checked_parameter_default(parameter)?.expression
-                    }
-                    _ => unreachable!(),
-                };
-                let mut visitor = References {
-                    checked: self,
-                    pending: &mut pending,
-                    error: None,
-                    defaults_seen: &mut defaults_seen,
-                };
-                walk_expr_tree(&view, expr, &mut visitor);
-                if let Some(error) = visitor.error {
-                    return Err(error);
-                }
-            }
+        if let CheckedCallableRoot::Item(item) = root {
+            pending.push(item);
+        } else {
+            self.visit_execution_dependencies(root, &mut pending, &mut defaults_seen)?;
         }
         while let Some(item) = pending.pop() {
             if root != CheckedCallableRoot::Item(item)
@@ -411,9 +388,52 @@ impl crate::CheckedProgramData {
             {
                 continue;
             }
-            if !visited.insert(item) {
-                continue;
+            if visited.insert(item) {
+                self.visit_execution_dependencies(
+                    CheckedCallableRoot::Item(item),
+                    &mut pending,
+                    &mut defaults_seen,
+                )?;
             }
+        }
+        Ok(CheckedExecutionReachability {
+            items: visited,
+            default_expressions: defaults_seen
+                .iter()
+                .map(|parameter| self.hir.parameter_defaults[parameter])
+                .collect(),
+        })
+    }
+    /// Direct body dependencies for lowering an executable graph. Dependencies
+    /// of called declarations are visited separately. Local default bodies
+    /// contribute their own references and dispatch sites to this node.
+    pub fn checked_execution_dependencies(
+        &self,
+        root: CheckedCallableRoot,
+    ) -> Result<CheckedExecutionReachability, CheckedReachabilityError> {
+        let mut items = Vec::new();
+        let mut defaults = HashSet::new();
+        self.visit_execution_dependencies(root, &mut items, &mut defaults)?;
+        Ok(CheckedExecutionReachability {
+            items: items
+                .into_iter()
+                .filter(|id| !self.frozen_agent_call_boundaries.contains(id))
+                .collect(),
+            default_expressions: defaults
+                .into_iter()
+                .map(|p| self.hir.parameter_defaults[&p])
+                .collect(),
+        })
+    }
+
+    fn visit_execution_dependencies(
+        &self,
+        root: CheckedCallableRoot,
+        pending: &mut Vec<HirItemId>,
+        defaults_seen: &mut HashSet<SymbolId>,
+    ) -> Result<(), CheckedReachabilityError> {
+        let view = self.hir.view();
+        if let CheckedCallableRoot::Item(item) = root {
             let declaration = self
                 .hir
                 .items
@@ -450,9 +470,9 @@ impl crate::CheckedProgramData {
             }
             let mut visitor = References {
                 checked: self,
-                pending: &mut pending,
+                pending,
                 error: None,
-                defaults_seen: &mut defaults_seen,
+                defaults_seen,
             };
             walk_item(&view, item, &mut visitor);
             for annotation in self.hir.execution_annotations(item) {
@@ -467,14 +487,27 @@ impl crate::CheckedProgramData {
             if let Some(error) = visitor.error {
                 return Err(error);
             }
+        } else {
+            let expr = match root {
+                CheckedCallableRoot::Lambda(expr) | CheckedCallableRoot::StdReference(expr) => expr,
+                CheckedCallableRoot::ParameterDefault(parameter) => {
+                    defaults_seen.insert(parameter);
+                    self.checked_parameter_default(parameter)?.expression
+                }
+                _ => unreachable!(),
+            };
+            let mut visitor = References {
+                checked: self,
+                pending,
+                error: None,
+                defaults_seen,
+            };
+            walk_expr_tree(&view, expr, &mut visitor);
+            if let Some(error) = visitor.error {
+                return Err(error);
+            }
         }
-        Ok(CheckedExecutionReachability {
-            items: visited,
-            default_expressions: defaults_seen
-                .iter()
-                .map(|parameter| self.hir.parameter_defaults[parameter])
-                .collect(),
-        })
+        Ok(())
     }
 }
 
