@@ -25,8 +25,9 @@ impl Builder<'_, '_> {
         let snapshot = self
             .projection
             .checked
-            .effects
-            .callable_environments
+            .compiler_callable_proofs()
+            .map_err(invalid)?
+            .environments
             .get(&environment)
             .ok_or_else(|| invalid("captured descriptor has no checked environment"))?;
         let mut projection = self.generic_context(Some(snapshot.owner))?;

@@ -53,8 +53,9 @@ impl Builder<'_, '_> {
         };
         let captured = self.captured_projection(owner, parameters, instance.environment)?;
         let environment = checked
-            .effects
-            .callable_environments
+            .compiler_callable_proofs()
+            .map_err(invalid)?
+            .environments
             .get(&instance.environment)
             .ok_or_else(|| invalid("object evidence has no checked capture environment"))?;
         let mut sources = BTreeSet::new();

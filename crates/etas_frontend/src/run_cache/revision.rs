@@ -51,7 +51,10 @@ pub(super) struct Revision {
 }
 
 impl Revision {
-    pub(super) fn capture(p: &CheckedProgramData, profile: &ProfileHandle) -> Option<Self> {
+    pub(super) fn capture(
+        p: &CheckedProgramData,
+        profile: &ProfileHandle,
+    ) -> Option<(Self, Vec<u8>)> {
         let sources = p.definition_sources.source_set();
         let mut hir = p.hir.program().clone();
         // Execution and diagnostics use forward origins. The inverse syntax
@@ -94,49 +97,53 @@ impl Revision {
             "run.image.omitted_expr_summaries",
             (p.effects.expr_effects.len() - effects.expr_effects.len()) as u64,
         );
-        Some(Self {
-            hir: Arc::new(hir),
-            types: p.types.clone(),
-            type_store: p.type_store.clone(),
-            effects: Arc::new(effects),
-            residual: crate::residual::ResidualImage::capture(&p.residual)?,
-            effect_registry: p.effect_registry.clone(),
-            instances: p.native_instantiations.clone(),
-            concurrency: p.concurrency.clone(),
-            cpu_parallel: p.cpu_parallel.clone(),
-            implementations: p.checked_std_library_implementations.clone(),
-            modules: p.module_index.clone(),
-            items: p.hir_item_bindings.clone(),
-            imports: p.resolved_imports.clone(),
-            reflection: p.reflection_targets.library_paths(&p.hir).ok()?,
-            top_level_lets: p.top_level_lets.clone(),
-            entry: p.entry_fact.clone(),
-            reachability: p.reachability.clone(),
-            frozen_agents: p.frozen_agent_call_boundaries.clone(),
-            options: p.compile_options.clone(),
-            kernels: p.kernels.clone(),
-            optimization: p.optimization_report.clone(),
-            env: Environment::capture(p)?,
-            environment_fingerprint: p.project_environment_fingerprint.clone(),
-            external_modules_fingerprint: sources.external_modules_fingerprint.clone(),
-            stable_source_keys: sources.stable_source_keys.clone(),
-            dependency_fingerprints: p.dependency_metadata_fingerprints.clone(),
-            project_root: sources.project_root.clone(),
-            source_root: sources.source_root.clone(),
-            sources: sources
-                .files
-                .iter()
-                .map(|s| crate::SourceInput {
-                    id: s.id,
-                    path: s.path.clone(),
-                    text: s.text.to_string(),
-                    kind: s.kind.clone(),
-                })
-                .collect(),
-            bodies: p.definition_sources.library_body_slots().ok()?,
-            exposure: p.definition_sources.installed_exposure(),
-            origins: DefinitionOrigins::checked_source_modules(p).ok()?,
-        })
+        let proofs = super::ArchivedCallableProofs::capture(p, &mut effects, profile)?;
+        Some((
+            Self {
+                hir: Arc::new(hir),
+                types: p.types.clone(),
+                type_store: p.type_store.clone(),
+                effects: Arc::new(effects),
+                residual: crate::residual::ResidualImage::capture(&p.residual)?,
+                effect_registry: p.effect_registry.clone(),
+                instances: p.native_instantiations.clone(),
+                concurrency: p.concurrency.clone(),
+                cpu_parallel: p.cpu_parallel.clone(),
+                implementations: p.checked_std_library_implementations.clone(),
+                modules: p.module_index.clone(),
+                items: p.hir_item_bindings.clone(),
+                imports: p.resolved_imports.clone(),
+                reflection: p.reflection_targets.library_paths(&p.hir).ok()?,
+                top_level_lets: p.top_level_lets.clone(),
+                entry: p.entry_fact.clone(),
+                reachability: p.reachability.clone(),
+                frozen_agents: p.frozen_agent_call_boundaries.clone(),
+                options: p.compile_options.clone(),
+                kernels: p.kernels.clone(),
+                optimization: p.optimization_report.clone(),
+                env: Environment::capture(p)?,
+                environment_fingerprint: p.project_environment_fingerprint.clone(),
+                external_modules_fingerprint: sources.external_modules_fingerprint.clone(),
+                stable_source_keys: sources.stable_source_keys.clone(),
+                dependency_fingerprints: p.dependency_metadata_fingerprints.clone(),
+                project_root: sources.project_root.clone(),
+                source_root: sources.source_root.clone(),
+                sources: sources
+                    .files
+                    .iter()
+                    .map(|s| crate::SourceInput {
+                        id: s.id,
+                        path: s.path.clone(),
+                        text: s.text.to_string(),
+                        kind: s.kind.clone(),
+                    })
+                    .collect(),
+                bodies: p.definition_sources.library_body_slots().ok()?,
+                exposure: p.definition_sources.installed_exposure(),
+                origins: DefinitionOrigins::checked_source_modules(p).ok()?,
+            },
+            proofs,
+        ))
     }
 
     pub(super) fn restore(
@@ -183,6 +190,7 @@ impl Revision {
         )
         .ok()?;
         Some(CheckedProgramData {
+            archived_callable_proofs: None,
             entry_run_cache: None,
             definition_catalog_cache: Default::default(),
             semantic_dependencies: Default::default(),

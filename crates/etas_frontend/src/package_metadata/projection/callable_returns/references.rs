@@ -70,8 +70,9 @@ impl Builder<'_, '_> {
             .environment
             .map(|id| {
                 checked
-                    .effects
-                    .callable_environments
+                    .compiler_callable_proofs()
+                    .map_err(invalid)?
+                    .environments
                     .get(&id)
                     .map(|env| env.owner)
                     .ok_or_else(|| invalid("reference creation environment is missing"))

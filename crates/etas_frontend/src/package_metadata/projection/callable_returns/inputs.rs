@@ -156,16 +156,19 @@ impl Builder<'_, '_> {
                         graph: instance.source.graph,
                         parameter,
                     };
-                    if let Some(origins) = instance
+                    let environment = instance
                         .source
                         .environment
-                        .and_then(|id| {
+                        .map(|id| {
                             self.projection
                                 .checked
-                                .effects
-                                .callable_environments
-                                .get(&id)
+                                .compiler_callable_proofs()
+                                .map(|proofs| proofs.environments.get(&id))
+                                .map_err(invalid)
                         })
+                        .transpose()?
+                        .flatten();
+                    if let Some(origins) = environment
                         .and_then(|environment| environment.parameters.get(&target))
                         .cloned()
                     {

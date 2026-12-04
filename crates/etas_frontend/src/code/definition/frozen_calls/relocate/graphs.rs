@@ -78,12 +78,15 @@ impl Relocation<'_> {
                     O::Native {
                         unit,
                         environment: Some(environment),
-                    } => match self.original.effects.captured_callables.get(
-                        &etas_effects::facts::CapturedCallableId {
+                    } => match self
+                        .original
+                        .compiler_callable_proofs()
+                        .map_err(invalid)?
+                        .captures
+                        .get(&etas_effects::facts::CapturedCallableId {
                             unit: *unit,
                             environment: *environment,
-                        },
-                    ) {
+                        }) {
                         Some(C::Solved(summary)) => Some(summary.as_ref()),
                         _ => None,
                     },

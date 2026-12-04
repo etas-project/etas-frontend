@@ -54,8 +54,9 @@ impl Builder<'_, '_> {
                         let snapshot = self
                             .projection
                             .checked
-                            .effects
-                            .callable_environments
+                            .compiler_callable_proofs()
+                            .map_err(invalid)?
+                            .environments
                             .get(&environment)
                             .ok_or_else(|| {
                                 invalid("returned projection has no checked capture environment")
@@ -216,8 +217,9 @@ impl Builder<'_, '_> {
                         let snapshot = self
                             .projection
                             .checked
-                            .effects
-                            .callable_environments
+                            .compiler_callable_proofs()
+                            .map_err(invalid)?
+                            .environments
                             .get(&environment)
                             .ok_or_else(|| {
                                 invalid("returned capture has no checked environment")

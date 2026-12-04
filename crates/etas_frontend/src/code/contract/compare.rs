@@ -581,7 +581,7 @@ fn reachable_residual_requirements(
             return None;
         }
     }
-    for (key, analysis) in &checked.effects.captured_callables {
+    for (key, analysis) in checked.compiler_callable_proofs().ok()?.captures {
         if !key
             .unit
             .owner()
@@ -610,8 +610,9 @@ fn reachable_residual_requirements(
     for (source, analysis) in &checked.effects.metadata_callables {
         if let Some(environment) = source.environment {
             let owner = checked
-                .effects
-                .callable_environments
+                .compiler_callable_proofs()
+                .ok()?
+                .environments
                 .get(&environment)?
                 .owner;
             if !reachable.contains(&owner) {

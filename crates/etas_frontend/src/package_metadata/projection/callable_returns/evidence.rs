@@ -87,8 +87,9 @@ impl ProjectMetadataProjection<'_> {
             .ok_or_else(|| invalid("exported method evidence has no checked descriptor"))?;
         let snapshot = self
             .checked
-            .effects
-            .callable_environments
+            .compiler_callable_proofs()
+            .map_err(invalid)?
+            .environments
             .get(&environment)
             .ok_or_else(|| invalid("exported method evidence binding environment is missing"))?;
         let builder = Builder::new(self, snapshot.owner);
@@ -274,8 +275,9 @@ impl ProjectMetadataProjection<'_> {
             .ok_or_else(|| invalid("method evidence has no lexical generic signature"))?;
         let snapshot = self
             .checked
-            .effects
-            .callable_environments
+            .compiler_callable_proofs()
+            .map_err(invalid)?
+            .environments
             .get(&environment)
             .ok_or_else(|| invalid("method evidence has no checked binding environment"))?;
         let builder = Builder::new(self, snapshot.owner);

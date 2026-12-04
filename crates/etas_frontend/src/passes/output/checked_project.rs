@@ -153,6 +153,7 @@ impl Pass<ProjectContext> for BuildCheckedProjectPass {
                 Err(reason) => return PassResult::failed(reason),
             };
             let mut data = CheckedProgramData {
+                archived_callable_proofs: None,
                 entry_run_cache: None,
                 definition_catalog_cache: std::sync::Arc::default(),
                 semantic_dependencies: std::sync::Arc::default(),

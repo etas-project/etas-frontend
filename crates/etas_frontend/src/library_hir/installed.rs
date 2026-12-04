@@ -111,6 +111,7 @@ pub(super) fn load(
         }
     })?;
     let data = CheckedProgramData {
+        archived_callable_proofs: None,
         entry_run_cache: None,
         definition_catalog_cache: Arc::default(),
         semantic_dependencies: image.semantic_dependencies,

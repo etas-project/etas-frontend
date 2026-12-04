@@ -213,7 +213,15 @@ impl LibraryHirImage {
             program: checked.hir.shared_program().clone(),
             type_store: checked.type_store.clone(),
             types: checked.types.clone(),
-            effects: checked.effects.clone(),
+            effects: if checked.archived_callable_proofs.is_some() {
+                let proofs = checked.compiler_callable_proofs().map_err(error)?;
+                let mut facts = (*checked.effects).clone();
+                facts.callable_environments = proofs.environments.clone();
+                facts.captured_callables = proofs.captures.clone();
+                Arc::new(facts)
+            } else {
+                checked.effects.clone()
+            },
             effect_registry: checked.effect_registry.clone(),
             concurrency: checked.concurrency.clone(),
             cpu_parallel: checked.cpu_parallel.clone(),

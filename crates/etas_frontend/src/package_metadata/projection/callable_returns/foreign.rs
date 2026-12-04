@@ -113,8 +113,9 @@ impl Builder<'_, '_> {
             .environment
             .map(|id| {
                 checked
-                    .effects
-                    .callable_environments
+                    .compiler_callable_proofs()
+                    .map_err(invalid)?
+                    .environments
                     .get(&id)
                     .ok_or_else(|| invalid("exported metadata callable has no capture environment"))
             })

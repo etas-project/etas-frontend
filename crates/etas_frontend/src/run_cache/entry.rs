@@ -162,7 +162,7 @@ impl RunEntryCache {
             config,
         )
         .ok()?;
-        let mut inputs = blake3::Hasher::new_derive_key("etas.run-entry.v7");
+        let mut inputs = blake3::Hasher::new_derive_key("etas.run-entry.v8");
         bincode::serde::encode_into_std_write(
             (
                 slot.finalize().as_bytes(),
@@ -226,11 +226,22 @@ impl RunEntryCache {
     }
 
     fn decode(&self, bytes: Vec<u8>, profile: &ProfileHandle) -> Option<CachedRunEntry> {
-        let (image, used): (EntryImage<'_>, _) =
-            bincode::serde::borrow_decode_from_slice(&bytes, bincode::config::standard()).ok()?;
-        if used != bytes.len() {
-            return None;
-        }
+        let config = bincode::config::standard();
+        let (image, proofs) = if let Some(payload) = bytes.strip_prefix(ENTRY_WITH_PROOFS) {
+            let ((image, proofs), used): ((EntryImage<'_>, CompilerProofSections<'_>), _) =
+                bincode::serde::borrow_decode_from_slice(payload, config).ok()?;
+            if used != payload.len() || (image.sdk_revision.is_empty() && !proofs.sdk.is_empty()) {
+                return None;
+            }
+            (image, Some(proofs))
+        } else {
+            // Earlier entries carry these proofs inside their checked revision.
+            let (image, used) = bincode::serde::borrow_decode_from_slice(&bytes, config).ok()?;
+            if used != bytes.len() {
+                return None;
+            }
+            (image, None)
+        };
 
         let (mut entry, sdk, definitions) = {
             let _span = profile.span("run.decode_entry", "driver");
@@ -264,7 +275,15 @@ impl RunEntryCache {
                 Some((entry, sdk, definitions))
             })?
         };
-        if let Some((program, owners)) = sdk {
+        if let Some(proofs) = &proofs {
+            Arc::make_mut(&mut entry.program).archived_callable_proofs =
+                super::ArchivedCallableProofs::from_section(proofs.caller);
+        }
+        if let Some((mut program, owners)) = sdk {
+            if let Some(proofs) = &proofs {
+                Arc::make_mut(&mut program).archived_callable_proofs =
+                    super::ArchivedCallableProofs::from_section(proofs.sdk);
+            }
             let _span = profile.span("run.restore_link_owners", "driver");
             let caller = Arc::make_mut(&mut entry.program);
             let interface = caller.standard_library_interface.clone()?;
@@ -320,6 +339,8 @@ pub(super) struct PendingEntry {
     caller_revision: Vec<u8>,
     sdk_revision: Vec<u8>,
     catalog: Vec<u8>,
+    caller_proofs: Vec<u8>,
+    sdk_proofs: Vec<u8>,
     needs_sdk: bool,
     sdk: Option<Vec<u8>>,
 }
@@ -331,22 +352,26 @@ impl PendingEntry {
         diagnostics: &[etas_core::Diagnostic],
         profile: &ProfileHandle,
     ) -> Option<Self> {
-        let caller = Revision::capture(checked, profile)?;
-        let sdk = if let Some(library) = &checked.standard_library {
-            encode_prepared_value(&LinkedSdk {
-                program: Revision::capture(&library.program, profile)?,
-                owners: crate::project::LinkImage::capture(
-                    checked,
-                    &library.program,
-                    checked,
-                    &library.program,
-                )?,
-                registry: etas_std::StdRegistryImage::capture(&library.program.std_registry)
-                    .ok()?,
-            })
-            .ok()?
+        let (caller, caller_proofs) = Revision::capture(checked, profile)?;
+        let (sdk, sdk_proofs) = if let Some(library) = &checked.standard_library {
+            let (program, proofs) = Revision::capture(&library.program, profile)?;
+            (
+                encode_prepared_value(&LinkedSdk {
+                    program,
+                    owners: crate::project::LinkImage::capture(
+                        checked,
+                        &library.program,
+                        checked,
+                        &library.program,
+                    )?,
+                    registry: etas_std::StdRegistryImage::capture(&library.program.std_registry)
+                        .ok()?,
+                })
+                .ok()?,
+                proofs,
+            )
         } else {
-            Vec::new()
+            (Vec::new(), Vec::new())
         };
         let bytes = encode_prepared_value(&Entry {
             registry: serde_json::to_vec(
@@ -372,6 +397,8 @@ impl PendingEntry {
             caller_revision: pack(&bytes, "caller_revision", profile)?,
             sdk_revision: pack(&sdk, "sdk_revision", profile)?,
             catalog: pack(&catalog, "definitions", profile)?,
+            caller_proofs,
+            sdk_proofs,
             needs_sdk,
             sdk: None,
         })
@@ -380,17 +407,25 @@ impl PendingEntry {
     fn finish(&self, sdk: &[u8], caller: &[u8], profile: &ProfileHandle) -> Option<Vec<u8>> {
         let sdk_layout = pack(sdk, "sdk_layout", profile)?;
         let caller_layout = pack(caller, "caller_layout", profile)?;
-        bincode::serde::encode_to_vec(
-            EntryImage {
-                sdk_layout: &sdk_layout,
-                caller_layout: &caller_layout,
-                caller_revision: &self.caller_revision,
-                sdk_revision: &self.sdk_revision,
-                catalog: &self.catalog,
-            },
+        let image = EntryImage {
+            sdk_layout: &sdk_layout,
+            caller_layout: &caller_layout,
+            caller_revision: &self.caller_revision,
+            sdk_revision: &self.sdk_revision,
+            catalog: &self.catalog,
+        };
+        let proofs = CompilerProofSections {
+            caller: &self.caller_proofs,
+            sdk: &self.sdk_proofs,
+        };
+        let mut bytes = ENTRY_WITH_PROOFS.to_vec();
+        bincode::serde::encode_into_std_write(
+            (image, proofs),
+            &mut bytes,
             bincode::config::standard(),
         )
-        .ok()
+        .ok()?;
+        Some(bytes)
     }
 }
 
@@ -405,9 +440,16 @@ struct EntryImage<'a> {
     catalog: &'a [u8],
 }
 
+const ENTRY_WITH_PROOFS: &[u8] = b"ETASRUN8";
+#[derive(Serialize, Deserialize)]
+struct CompilerProofSections<'a> {
+    caller: &'a [u8],
+    sdk: &'a [u8],
+}
+
 const MAX_SECTION_BYTES: usize = 512 * 1024 * 1024;
 
-fn pack(bytes: &[u8], section: &str, profile: &ProfileHandle) -> Option<Vec<u8>> {
+pub(super) fn pack(bytes: &[u8], section: &str, profile: &ProfileHandle) -> Option<Vec<u8>> {
     if bytes.len() > MAX_SECTION_BYTES {
         return None;
     }
@@ -426,7 +468,7 @@ fn pack(bytes: &[u8], section: &str, profile: &ProfileHandle) -> Option<Vec<u8>>
     Some(packed)
 }
 
-fn unpack(bytes: &[u8]) -> Option<Vec<u8>> {
+pub(super) fn unpack(bytes: &[u8]) -> Option<Vec<u8>> {
     let size = usize::try_from(zstd::zstd_safe::get_frame_content_size(bytes).ok()??).ok()?;
     if size > MAX_SECTION_BYTES {
         return None;

@@ -230,8 +230,9 @@ impl Relocation<'_> {
             }
             let source = self
                 .original
-                .effects
-                .callable_environments
+                .compiler_callable_proofs()
+                .map_err(invalid)?
+                .environments
                 .get(&id)
                 .ok_or_else(|| invalid("frozen callable's capture environment is missing"))?;
             let owner = *self

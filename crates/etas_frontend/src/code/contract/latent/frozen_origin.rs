@@ -243,8 +243,9 @@ fn preserves_bindings(
         .environment
         .map(|id| {
             candidate
-                .effects
-                .callable_environments
+                .compiler_callable_proofs()
+                .map_err(invalid)?
+                .environments
                 .get(&id)
                 .ok_or_else(|| invalid("frozen callable origin has no checked environment"))
         })

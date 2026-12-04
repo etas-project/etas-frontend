@@ -64,8 +64,9 @@ impl ProjectMetadataProjection<'_> {
             }
             let snapshot = self
                 .checked
-                .effects
-                .callable_environments
+                .compiler_callable_proofs()
+                .map_err(invalid)?
+                .environments
                 .get(&environment)
                 .ok_or_else(|| invalid("method capture has no checked parameter environment"))?;
             for origin in snapshot.parameters.values().flatten() {
@@ -610,8 +611,9 @@ impl Builder<'_, '_> {
         let summary = if let Some(environment) = instance.environment {
             let key = etas_effects::facts::CapturedCallableId { unit, environment };
             match checked
-                .effects
-                .captured_callables
+                .compiler_callable_proofs()
+                .map_err(invalid)?
+                .captures
                 .get(&key)
                 .ok_or_else(|| invalid("exported closure has no materialized capture analysis"))?
             {

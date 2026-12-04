@@ -87,8 +87,9 @@ impl Relocation<'_> {
         }
         let snapshot = self
             .original
-            .effects
-            .callable_environments
+            .compiler_callable_proofs()
+            .map_err(invalid)?
+            .environments
             .get(&environment)
             .ok_or_else(|| invalid("frozen method has no checked capture environment"))?;
         let owner = *self

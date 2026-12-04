@@ -44,13 +44,12 @@ pub(crate) fn graph_residual_facts<'a>(
                     unit,
                     environment: Some(environment),
                 } => {
-                    match checked
-                        .effects
-                        .captured_callables
-                        .get(&CapturedCallableId {
+                    match checked.compiler_callable_proofs().ok()?.captures.get(
+                        &CapturedCallableId {
                             unit: *unit,
                             environment: *environment,
-                        })? {
+                        },
+                    )? {
                         CapturedCallableAnalysis::Solved(summary) => summary.as_ref(),
                         CapturedCallableAnalysis::Unavailable { .. } => return None,
                     }
