@@ -302,6 +302,18 @@ impl RunEntryCache {
         )
     }
 
+    /// Load an executable layout with independent callable declaration operands.
+    pub fn load_with_declaration_layout(
+        &self,
+        profile: &ProfileHandle,
+        format: [u8; 8],
+    ) -> Option<CachedRunEntry> {
+        self.load_as(
+            profile,
+            EntryUse::Execute(Some((format, LayoutCoverage::Declarations))),
+        )
+    }
+
     fn load_as(&self, profile: &ProfileHandle, purpose: EntryUse) -> Option<CachedRunEntry> {
         let _span = profile.span("run.load_entry", "driver");
         let bytes = self.0.read("run", self.0.inputs)?;
@@ -740,6 +752,19 @@ impl CachedRunEntry {
             bytes,
             profile,
             EntryUse::Execute(Some((format, LayoutCoverage::Accesses))),
+        )
+    }
+
+    /// Load an executable layout with independent callable declaration operands.
+    pub fn decode_with_declaration_layout(
+        bytes: Vec<u8>,
+        profile: &ProfileHandle,
+        format: [u8; 8],
+    ) -> Option<Self> {
+        Self::decode_as(
+            bytes,
+            profile,
+            EntryUse::Execute(Some((format, LayoutCoverage::Declarations))),
         )
     }
 

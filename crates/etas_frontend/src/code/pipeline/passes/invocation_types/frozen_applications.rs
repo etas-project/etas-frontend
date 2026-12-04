@@ -290,7 +290,9 @@ pub(super) fn prepare(
         });
     }
     let types = TypeOutput {
-        facts: original.types.clone(),
+        facts: original
+            .compiler_types_with_callable_symbols()
+            .map_err(|e| InstantiationError::Invalid(e.into()))?,
         store: original.type_store.clone(),
         diagnostics: Vec::new(),
     };

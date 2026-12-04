@@ -1368,8 +1368,7 @@ impl DefinitionIdentityIndex {
             let owner = index.symbols[&group[0]].clone();
             let mut identities = std::collections::BTreeSet::new();
             for symbol in group {
-                let Some(SymbolTypeFact::Flow { signature }) =
-                    checked.types.symbol_types.get(symbol)
+                let Some(SymbolTypeFact::Flow { signature }) = checked.compiler_symbol_type(symbol)
                 else {
                     return Err(ProjectionError::MissingCallable(*symbol));
                 };

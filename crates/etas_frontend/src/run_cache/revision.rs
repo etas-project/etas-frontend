@@ -173,6 +173,7 @@ impl Revision {
             archived_effects: None,
             archived_item_summaries,
             entry_interfaces,
+            archived_callable_symbols: None,
             archived_callable_proofs: None,
             lowered_methods_sdk_required: None,
             entry_run_cache: None,

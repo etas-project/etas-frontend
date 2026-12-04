@@ -1,4 +1,5 @@
 //! Archive compiler evidence separately from the instructions that execute it.
+use super::ArchivedCallableSymbols;
 use crate::{CheckedProgram, CheckedProgramData};
 use etas_hir::{HirExprId, HirStmtId, SymbolDef, SymbolId};
 use etas_types::{
@@ -32,8 +33,10 @@ pub(super) enum LayoutCoverage {
     Methods,
     Bindings,
     Accesses,
+    Declarations,
 }
 
+const WITH_DECLARATIONS: &[u8; 8] = b"ETASDEC1";
 const WITH_ACCESSES: &[u8; 8] = b"ETASACC1";
 const WITH_BINDINGS: &[u8; 8] = b"ETASBND1";
 
@@ -91,7 +94,14 @@ pub(super) fn separate(
             Some((symbol, ty, kind))
         })
         .collect();
-    if lexicals.is_empty()
+    if !original.symbol_types.values().any(|fact| {
+        matches!(
+            fact,
+            SymbolTypeFact::Flow { .. }
+                | SymbolTypeFact::Tool { .. }
+                | SymbolTypeFact::EffectAction { .. }
+        )
+    }) && lexicals.is_empty()
         && original.checked_method_calls.is_empty()
         && original.bound_method_values.is_empty()
         && original.existential_packs.is_empty()
@@ -125,9 +135,10 @@ pub(super) fn separate(
     };
     let raw = crate::library_hir::encode_prepared_value(&accesses).ok()?;
     let accesses = super::entry::pack(&raw, "access_proofs", profile)?;
-    let mut section = WITH_ACCESSES.to_vec();
+    let declarations = ArchivedCallableSymbols::separate(&mut types, profile)?;
+    let mut section = WITH_DECLARATIONS.to_vec();
     bincode::serde::encode_into_std_write(
-        (methods, lexicals, accesses),
+        (methods, lexicals, accesses, declarations),
         &mut section,
         bincode::config::standard(),
     )
@@ -155,27 +166,38 @@ impl Section<'_> {
         let coverage = accepted
             .filter(|(format, _)| Some(*format) == self.layout_format)
             .map(|(_, coverage)| coverage);
-        let (methods, lexicals, accesses) = if let Some(data) =
-            self.data.strip_prefix(WITH_ACCESSES)
+        let (methods, lexicals, accesses, declarations) = if let Some(data) =
+            self.data.strip_prefix(WITH_DECLARATIONS)
         {
+            type Sections<'a> = (&'a [u8], &'a [u8], &'a [u8], &'a [u8]);
+            let ((methods, lexicals, accesses, declarations), used): (Sections<'_>, _) =
+                bincode::serde::borrow_decode_from_slice(data, bincode::config::standard()).ok()?;
+            if used != data.len() {
+                return None;
+            }
+            (methods, Some(lexicals), Some(accesses), Some(declarations))
+        } else if let Some(data) = self.data.strip_prefix(WITH_ACCESSES) {
             let ((methods, lexicals, accesses), used): ((&[u8], &[u8], &[u8]), _) =
                 bincode::serde::borrow_decode_from_slice(data, bincode::config::standard()).ok()?;
             if used != data.len() {
                 return None;
             }
-            (methods, Some(lexicals), Some(accesses))
+            (methods, Some(lexicals), Some(accesses), None)
         } else if let Some(data) = self.data.strip_prefix(WITH_BINDINGS) {
             let ((methods, lexicals), used): ((&[u8], &[u8]), _) =
                 bincode::serde::borrow_decode_from_slice(data, bincode::config::standard()).ok()?;
             if used != data.len() {
                 return None;
             }
-            (methods, Some(lexicals), None)
+            (methods, Some(lexicals), None, None)
         } else {
-            (self.data, None, None)
+            (self.data, None, None, None)
         };
         if let Some(accesses) = accesses {
-            if matches!(coverage, Some(LayoutCoverage::Accesses)) {
+            if matches!(
+                coverage,
+                Some(LayoutCoverage::Accesses | LayoutCoverage::Declarations)
+            ) {
                 profile.counter("run.skipped_access_proof_bytes", accesses.len() as u64);
             } else {
                 let raw = super::entry::unpack(accesses)?;
@@ -190,7 +212,11 @@ impl Section<'_> {
         if let Some(lexicals) = lexicals {
             if matches!(
                 coverage,
-                Some(LayoutCoverage::Bindings | LayoutCoverage::Accesses)
+                Some(
+                    LayoutCoverage::Bindings
+                        | LayoutCoverage::Accesses
+                        | LayoutCoverage::Declarations
+                )
             ) {
                 profile.counter(
                     "run.skipped_lexical_binding_proof_bytes",
@@ -205,6 +231,16 @@ impl Section<'_> {
                         .into_iter()
                         .map(|(symbol, ty, kind)| (symbol, kind.into_fact(ty))),
                 );
+            }
+        }
+        if let Some(declarations) = declarations {
+            if matches!(coverage, Some(LayoutCoverage::Declarations)) {
+                ArchivedCallableSymbols::attach(program, declarations, profile);
+            } else {
+                Arc::make_mut(&mut program.types)
+                    .symbol_types
+                    .extend(ArchivedCallableSymbols::decode(declarations)?);
+                program.archived_callable_symbols = None;
             }
         }
         if coverage.is_some() {
@@ -238,6 +274,7 @@ mod tests {
         let (types, bytes) = separate(&checked, &ProfileHandle::disabled()).unwrap();
         let lookup = |name| checked.symbols.iter().find(|s| s.name == name).unwrap().id;
         let (local, param, default) = (lookup("n"), lookup("value"), lookup("bias"));
+        let declaration = lookup("plus");
         assert!(!original.index_facts.is_empty() && !original.stmt_types.is_empty());
         assert!(types.index_facts.is_empty() && types.stmt_types.is_empty());
         assert!(!types.symbol_types.contains_key(&local));
@@ -254,11 +291,16 @@ mod tests {
         section
             .load(
                 prepared,
-                Some((tag, LayoutCoverage::Accesses)),
+                Some((tag, LayoutCoverage::Declarations)),
                 &ProfileHandle::disabled(),
             )
             .unwrap();
         assert!(!prepared.types.symbol_types.contains_key(&local));
+        assert!(!prepared.types.symbol_types.contains_key(&declaration));
+        assert_eq!(
+            prepared.compiler_symbol_type(&declaration),
+            original.symbol_types.get(&declaration)
+        );
         assert!(prepared.types.index_facts.is_empty() && prepared.types.stmt_types.is_empty());
         section
             .load(prepared, None, &ProfileHandle::disabled())

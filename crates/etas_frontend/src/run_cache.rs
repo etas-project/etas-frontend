@@ -1,6 +1,8 @@
 //! Disposable artifacts for one checked caller and its installed SDK. A driver
 //! supplies a private, user-owned cache directory separate from project inputs.
 mod callable_proofs;
+mod callable_symbols;
+pub(crate) use callable_symbols::ArchivedCallableSymbols;
 mod effect_archive;
 pub(crate) use effect_archive::ArchivedEffects;
 mod item_summaries;

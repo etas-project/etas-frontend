@@ -665,7 +665,7 @@ pub(crate) fn checked_spec_plan(
                             ));
                         }
                         let Some(etas_types::SymbolTypeFact::Param { ty }) =
-                            source.types.symbol_types.get(symbol)
+                            source.compiler_symbol_type(symbol)
                         else {
                             return Err(ProjectionError::MissingDeclaration(*symbol));
                         };

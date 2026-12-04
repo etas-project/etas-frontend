@@ -15,6 +15,7 @@ pub(crate) struct DescriptorInput<'a> {
     pub effect_registry: &'a etas_effects::EffectRegistry,
     pub analysis: Option<&'a etas_effects::EffectFacts>,
     pub archived_effects: Option<&'a crate::run_cache::ArchivedEffects>,
+    pub archived_callable_symbols: Option<&'a crate::run_cache::ArchivedCallableSymbols>,
     pub archived_items: Option<&'a crate::run_cache::ArchivedItemSummaries>,
     pub foreign_type_bindings: Option<&'a crate::code::definition::ForeignTypeBindings>,
 }
@@ -34,6 +35,7 @@ impl<'a> From<&'a CheckedProgramData> for DescriptorInput<'a> {
             analysis: Some(&checked.effects),
             archived_effects: checked.archived_effects.as_deref(),
             archived_items: checked.archived_item_summaries.as_deref(),
+            archived_callable_symbols: checked.archived_callable_symbols.as_deref(),
             foreign_type_bindings: Some(&checked.foreign_type_bindings),
         }
     }
@@ -47,6 +49,16 @@ impl<'a> DescriptorInput<'a> {
             archived_items: None,
             ..self
         }
+    }
+
+    pub(crate) fn compiler_symbol_type(
+        &self,
+        symbol: &etas_hir::SymbolId,
+    ) -> Option<&'a etas_types::SymbolTypeFact> {
+        self.types
+            .symbol_types
+            .get(symbol)
+            .or_else(|| self.archived_callable_symbols?.symbol(symbol))
     }
 
     pub(crate) fn effects(

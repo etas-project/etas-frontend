@@ -99,7 +99,7 @@ impl NativeDefinitionStore {
         };
         let Some(SymbolTypeFact::Flow {
             signature: template,
-        }) = program.types.symbol_types.get(&symbol)
+        }) = program.compiler_symbol_type(&symbol)
         else {
             return Err(invalid());
         };

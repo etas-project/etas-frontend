@@ -211,6 +211,7 @@ fn prepare(input: PreparationInput<'_>) -> Result<PreparedCandidateApplication, 
         effect_registry: registry,
         archived_effects: None,
         analysis: None,
+        archived_callable_symbols: None,
         archived_items: None,
         foreign_type_bindings: None,
     };

@@ -53,7 +53,11 @@ impl DefinitionCatalog {
             }
         }
         let mut bindings = required.clone();
-        for (symbol, fact) in &self.checked.types.symbol_types {
+        for (symbol, fact) in self
+            .checked
+            .compiler_symbol_types()
+            .map_err(|reason| ProjectionError::Invalid(reason.into()))?
+        {
             if !matches!(
                 fact,
                 SymbolTypeFact::Flow { .. } | SymbolTypeFact::Tool { .. }

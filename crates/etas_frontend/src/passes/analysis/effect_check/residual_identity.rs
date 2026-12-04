@@ -122,6 +122,7 @@ impl<'a> CheckedResidualIdentities<'a> {
             effect_registry: registry,
             archived_effects: None,
             analysis: None,
+            archived_callable_symbols: None,
             archived_items: None,
             foreign_type_bindings: self.foreign_type_bindings,
         }

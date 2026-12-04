@@ -46,7 +46,7 @@ pub(crate) fn type_method_identities(
         for method in declarations {
             let identity = if overloaded {
                 let Some(etas_types::SymbolTypeFact::Flow { signature }) =
-                    checked.types.symbol_types.get(&method.symbol)
+                    checked.compiler_symbol_type(&method.symbol)
                 else {
                     return Err(ProjectionError::MissingCallable(method.symbol));
                 };

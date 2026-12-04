@@ -318,6 +318,7 @@ impl CheckedResidualPlans {
             effect_registry: &program.effect_registry,
             archived_effects: None,
             analysis: None,
+            archived_callable_symbols: program.archived_callable_symbols.as_deref(),
             archived_items: None,
             foreign_type_bindings: self
                 .foreign_type_bindings
