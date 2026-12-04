@@ -20,6 +20,7 @@ pub struct RunEntryCache(RunPreparationCache);
 enum EntryUse {
     Inspect,
     Execute(Option<[u8; 8]>),
+    BindingLayouts([u8; 8]),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -275,6 +276,15 @@ impl RunEntryCache {
         self.load_as(profile, EntryUse::Execute(Some(format)))
     }
 
+    /// Load a layout that also carries the types of lexical frame slots.
+    pub fn load_with_binding_layout(
+        &self,
+        profile: &ProfileHandle,
+        format: [u8; 8],
+    ) -> Option<CachedRunEntry> {
+        self.load_as(profile, EntryUse::BindingLayouts(format))
+    }
+
     fn load_as(&self, profile: &ProfileHandle, purpose: EntryUse) -> Option<CachedRunEntry> {
         let _span = profile.span("run.load_entry", "driver");
         let bytes = self.0.read("run", self.0.inputs)?;
@@ -295,9 +305,11 @@ impl RunEntryCache {
         let accepted = match purpose {
             EntryUse::Inspect => None,
             EntryUse::Execute(format) => format,
+            EntryUse::BindingLayouts(format) => Some(format),
         };
-        let (image, proofs, methods) = if let Some(payload) =
-            bytes.strip_prefix(ENTRY_WITH_METHOD_SITES)
+        let (image, proofs, methods) = if let Some(payload) = bytes
+            .strip_prefix(ENTRY_WITH_BINDINGS)
+            .or_else(|| bytes.strip_prefix(ENTRY_WITH_METHOD_SITES))
         {
             type Sections<'a> = (
                 EntryImage<'a>,
@@ -352,7 +364,12 @@ impl RunEntryCache {
                             LinkedSdk::decode(&unpack(image.sdk_revision)?, profile)?;
                         let revision = Arc::make_mut(&mut program);
                         if let Some(sections) = &methods {
-                            sections[1].load(revision, accepted, profile)?;
+                            sections[1].load(
+                                revision,
+                                accepted,
+                                matches!(purpose, EntryUse::BindingLayouts(_)),
+                                profile,
+                            )?;
                         }
                         if let Some(sections) = &proofs {
                             super::ArchivedEffects::attach(revision, sections.sdk, profile)?;
@@ -376,7 +393,12 @@ impl RunEntryCache {
                     let mut entry = Entry::decode(&unpack(image.caller_revision)?, profile)?;
                     let revision = Arc::make_mut(&mut entry.program);
                     if let Some(sections) = &methods {
-                        sections[0].load(revision, accepted, profile)?;
+                        sections[0].load(
+                            revision,
+                            accepted,
+                            matches!(purpose, EntryUse::BindingLayouts(_)),
+                            profile,
+                        )?;
                     }
                     if let Some(sections) = &proofs {
                         super::ArchivedEffects::attach(revision, sections.caller, profile)?;
@@ -565,7 +587,7 @@ impl PendingEntry {
                 data: &self.sdk_methods,
             },
         ];
-        let mut bytes = ENTRY_WITH_METHOD_SITES.to_vec();
+        let mut bytes = ENTRY_WITH_BINDINGS.to_vec();
         bincode::serde::encode_into_std_write(
             (image, proofs, methods),
             &mut bytes,
@@ -587,6 +609,7 @@ struct EntryImage<'a> {
     catalog: &'a [u8],
 }
 
+const ENTRY_WITH_BINDINGS: &[u8] = b"ETASRN11";
 const ENTRY_WITH_METHOD_SITES: &[u8] = b"ETASRN10";
 const ENTRY_WITH_ARCHIVED_EFFECTS: &[u8] = b"ETASRUN9";
 const ENTRY_WITH_PROOFS: &[u8] = b"ETASRUN8";
@@ -681,6 +704,14 @@ impl CachedRunEntry {
         format: [u8; 8],
     ) -> Option<Self> {
         Self::decode_as(bytes, profile, EntryUse::Execute(Some(format)))
+    }
+
+    pub fn decode_with_binding_layout(
+        bytes: Vec<u8>,
+        profile: &ProfileHandle,
+        format: [u8; 8],
+    ) -> Option<Self> {
+        Self::decode_as(bytes, profile, EntryUse::BindingLayouts(format))
     }
 
     fn decode_as(bytes: Vec<u8>, profile: &ProfileHandle, purpose: EntryUse) -> Option<Self> {
