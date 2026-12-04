@@ -26,6 +26,14 @@ pub struct CheckedResidualApplication {
     pub bindings: BTreeMap<GenericParameterId, GenericArgumentIdentity>,
     pub type_descriptors: TypeArgumentDescriptors,
     pub actions: Vec<CanonicalEffect>,
+    action_indices: BTreeMap<etas_effects::Effect, usize>,
+}
+
+impl CheckedResidualApplication {
+    /// Label compiled for this concrete invocation in the owner's revision.
+    pub fn action_label(&self, action: &etas_effects::Effect) -> Option<&CanonicalEffect> {
+        self.actions.get(*self.action_indices.get(action)?)
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -47,6 +55,8 @@ pub(super) struct ApplicationImage {
     graph: etas_code::descriptor::DescriptorGraphInput,
     operands: Vec<Operand>,
     actions: Vec<CanonicalEffect>,
+    #[serde(default)]
+    action_indices: BTreeMap<etas_effects::Effect, usize>,
 }
 
 impl ApplicationImage {
@@ -55,6 +65,7 @@ impl ApplicationImage {
             graph: app.type_descriptors.graph().data().clone(),
             operands: app.operands.clone(),
             actions: app.actions.clone(),
+            action_indices: app.action_indices.clone(),
         }
     }
 
@@ -67,18 +78,26 @@ impl ApplicationImage {
             graph,
             operands,
             actions,
+            action_indices,
         } = self;
         let fail = |e: etas_code::descriptor::DescriptorError| {
             ResidualActionError::Projection(e.to_string())
         };
         let graph = etas_code::descriptor::DescriptorGraph::new(graph, limits).map_err(fail)?;
-        Self::bind_graph(graph, operands, actions, owner, limits)
+        if action_indices.values().any(|&index| index >= actions.len()) {
+            return Err(ResidualActionError::Projection(
+                "invalid residual action label index".into(),
+            ));
+        }
+        let mut application = Self::bind_graph(graph, operands, owner, limits)?;
+        application.actions = actions;
+        application.action_indices = action_indices;
+        Ok(application)
     }
 
     fn bind_graph(
         graph: etas_code::descriptor::DescriptorGraph,
         operands: Vec<Operand>,
-        actions: Vec<CanonicalEffect>,
         owner: etas_code::residual::identity::ResidualOwnerId,
         limits: etas_code::descriptor::DescriptorLimits,
     ) -> Result<CheckedResidualApplication, ResidualActionError> {
@@ -133,7 +152,8 @@ impl ApplicationImage {
             bindings,
             type_descriptors: TypeArgumentDescriptors::new(graph, type_roots, limits)
                 .map_err(fail)?,
-            actions,
+            actions: Vec::new(),
+            action_indices: BTreeMap::new(),
         })
     }
 }
@@ -228,13 +248,8 @@ impl CheckedResidualPlans {
                 });
             }
             let graph = projector.finish().map_err(|e| fail(e.to_string()))?;
-            let mut prepared = ApplicationImage::bind_graph(
-                graph,
-                operands,
-                Vec::new(),
-                source_owner,
-                self.limits,
-            )?;
+            let mut prepared =
+                ApplicationImage::bind_graph(graph, operands, source_owner, self.limits)?;
             let behavior = application
                 .as_ref()
                 .map(|application| {
@@ -255,7 +270,6 @@ impl CheckedResidualPlans {
                     .get(&item)
                     .ok_or_else(|| fail("residual owner has no effect summary".into()))?,
             };
-            let mut actions = Vec::new();
             for effect in summary
                 .requested_actions
                 .effects
@@ -263,12 +277,21 @@ impl CheckedResidualPlans {
                 .chain(summary.default_actions.effects.iter())
                 .filter(|effect| effect.is_action())
             {
-                let action = self.canonical_action(program, item, effect)?;
-                if !actions.contains(&action) {
-                    actions.push(action);
+                if let std::collections::btree_map::Entry::Vacant(slot) =
+                    prepared.action_indices.entry(effect.clone())
+                {
+                    let label = self.canonical_action(program, item, effect)?;
+                    let index = prepared
+                        .actions
+                        .iter()
+                        .position(|action| action == &label)
+                        .unwrap_or_else(|| {
+                            prepared.actions.push(label);
+                            prepared.actions.len() - 1
+                        });
+                    slot.insert(index);
                 }
             }
-            prepared.actions = actions;
             result.push(Arc::new(prepared));
         }
         Ok(result)
