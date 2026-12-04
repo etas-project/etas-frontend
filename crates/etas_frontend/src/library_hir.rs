@@ -457,10 +457,12 @@ pub(crate) fn decode_prepared_value<T: serde::de::DeserializeOwned>(
     payload: &[u8],
 ) -> Result<T, LibraryHirImageError> {
     let _scope = etas_effects::infer::domain::trace_codec::TraceCodecScope::enter();
-    let (value, consumed) = bincode::serde::decode_from_slice(
-        payload,
-        bincode::config::standard().with_limit::<{ 512 * 1024 * 1024 }>(),
-    )
+    let (value, consumed) = etas_code::DefinitionKey::with_shared_decoding(|| {
+        bincode::serde::decode_from_slice(
+            payload,
+            bincode::config::standard().with_limit::<{ 512 * 1024 * 1024 }>(),
+        )
+    })
     .map_err(error)?;
     if consumed != payload.len() {
         return Err(error("trailing bytes in prepared library data"));

@@ -49,7 +49,8 @@ impl DefinitionCatalog {
             graphs,
             graph_refs,
         }: Image<DefinitionCatalogData, DescriptorGraphInput> =
-            ciborium::de::from_reader(bytes).ok()?;
+            etas_code::DefinitionKey::with_shared_decoding(|| ciborium::de::from_reader(bytes))
+                .ok()?;
         let graphs = graphs
             .into_iter()
             .map(|input| DescriptorGraph::new(input, Default::default()))
