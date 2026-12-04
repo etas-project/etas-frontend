@@ -187,8 +187,9 @@ impl Builder<'_, '_> {
                         let mut references = self
                             .projection
                             .checked
-                            .effects
-                            .callable_references
+                            .compiler_callable_proofs()
+                            .map_err(invalid)?
+                            .references
                             .keys()
                             .filter(|reference| {
                                 reference.value == value && reference.environment.is_none()
@@ -391,7 +392,7 @@ impl Builder<'_, '_> {
         value: etas_hir::HirExprId,
         frozen: bool,
     ) -> Result<etas_effects::CallableReturnReference, PackageMetadataError> {
-        let mut matches = self.projection.checked.effects.callable_references.keys().filter(|reference| {
+        let mut matches = self.projection.checked.compiler_callable_proofs().map_err(invalid)?.references.keys().filter(|reference| {
             reference.value == value && reference.environment.is_none()
                 && matches!(&reference.target, etas_effects::CallableReferenceTarget::External { frozen: actual, .. } if *actual == frozen)
         });
@@ -457,8 +458,9 @@ impl Builder<'_, '_> {
                 let mut references = self
                     .projection
                     .checked
-                    .effects
-                    .callable_references
+                    .compiler_callable_proofs()
+                    .map_err(invalid)?
+                    .references
                     .keys()
                     .filter(|reference| {
                         reference.value == value && reference.environment.is_none()

@@ -218,6 +218,8 @@ impl LibraryHirImage {
                 let mut facts = (*checked.effects).clone();
                 facts.callable_environments = proofs.environments.clone();
                 facts.captured_callables = proofs.captures.clone();
+                facts.callable_references = proofs.references.clone();
+                facts.metadata_callables = proofs.metadata.clone();
                 Arc::new(facts)
             } else {
                 checked.effects.clone()

@@ -59,13 +59,23 @@ pub(crate) fn graph_residual_facts<'a>(
                     environment: None,
                 } => checked.effects.unit_summary(unit)?,
                 CallableGraphOrigin::Reference(reference) => {
-                    match checked.effects.callable_references.get(reference)? {
+                    match checked
+                        .compiler_callable_proofs()
+                        .ok()?
+                        .references
+                        .get(reference)?
+                    {
                         CallableReferenceAnalysis::Solved { summary, .. } => summary.as_ref(),
                         CallableReferenceAnalysis::Unavailable { .. } => return None,
                     }
                 }
                 CallableGraphOrigin::Metadata(source) => {
-                    match checked.effects.metadata_callables.get(source)? {
+                    match checked
+                        .compiler_callable_proofs()
+                        .ok()?
+                        .metadata
+                        .get(source)?
+                    {
                         MetadataCallableAnalysis::Solved { summary, .. } => summary.as_ref(),
                         MetadataCallableAnalysis::Unavailable { .. } => return None,
                     }

@@ -91,13 +91,25 @@ impl Relocation<'_> {
                         _ => None,
                     },
                     O::Reference(reference) => {
-                        match self.original.effects.callable_references.get(reference) {
+                        match self
+                            .original
+                            .compiler_callable_proofs()
+                            .map_err(invalid)?
+                            .references
+                            .get(reference)
+                        {
                             Some(R::Solved { summary, .. }) => Some(summary.as_ref()),
                             _ => None,
                         }
                     }
                     O::Metadata(source) => {
-                        match self.original.effects.metadata_callables.get(source) {
+                        match self
+                            .original
+                            .compiler_callable_proofs()
+                            .map_err(invalid)?
+                            .metadata
+                            .get(source)
+                        {
                             Some(M::Solved { summary, .. }) => Some(summary.as_ref()),
                             _ => None,
                         }

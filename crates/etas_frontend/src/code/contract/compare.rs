@@ -596,7 +596,7 @@ fn reachable_residual_requirements(
             CapturedCallableAnalysis::Unavailable { .. } => return None,
         }
     }
-    for (reference, analysis) in &checked.effects.callable_references {
+    for (reference, analysis) in checked.compiler_callable_proofs().ok()?.references {
         if !reachable.contains(&reference.owner) {
             continue;
         }
@@ -607,7 +607,7 @@ fn reachable_residual_requirements(
             CallableReferenceAnalysis::Unavailable { .. } => return None,
         }
     }
-    for (source, analysis) in &checked.effects.metadata_callables {
+    for (source, analysis) in checked.compiler_callable_proofs().ok()?.metadata {
         if let Some(environment) = source.environment {
             let owner = checked
                 .compiler_callable_proofs()

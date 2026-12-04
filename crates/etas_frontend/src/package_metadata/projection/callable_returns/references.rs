@@ -35,8 +35,9 @@ impl Builder<'_, '_> {
     ) -> Result<Option<CallableValueNode>, PackageMetadataError> {
         let checked = self.projection.checked;
         let analysis = checked
-            .effects
-            .callable_references
+            .compiler_callable_proofs()
+            .map_err(invalid)?
+            .references
             .get(&reference)
             .ok_or_else(|| {
                 invalid("returned function reference has no materialized checked analysis")

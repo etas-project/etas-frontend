@@ -94,8 +94,9 @@ impl Builder<'_, '_> {
             .get(instance.source.value as usize)
             .ok_or_else(|| invalid("exported metadata callable has no checked signature"))?;
         let analysis = checked
-            .effects
-            .metadata_callables
+            .compiler_callable_proofs()
+            .map_err(invalid)?
+            .metadata
             .get(&instance.source)
             .ok_or_else(|| invalid("exported metadata callable has no materialized analysis"))?;
         let MetadataCallableAnalysis::Solved {

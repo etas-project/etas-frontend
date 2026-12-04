@@ -179,8 +179,9 @@ fn preserves_references(
         if !matches!(
             preservation
                 .candidate()
-                .effects
-                .callable_references
+                .compiler_callable_proofs()
+                .map_err(invalid)?
+                .references
                 .get(*reference),
             Some(CallableReferenceAnalysis::Solved { .. })
         ) {

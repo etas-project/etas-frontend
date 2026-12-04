@@ -648,20 +648,27 @@ impl<'view, 'hir> HirVisitor<'view, 'hir> for References<'_> {
                     .expr_effects
                     .get(&expression.id())
                     .is_some_and(|summary| trace_defers_method(expression.id(), summary));
-            let metadata = self
+            let metadata = match self
                 .checked
                 .effects
                 .metadata_call_targets
                 .get(&expression.id())
-                .is_some_and(|targets| {
-                    !targets.is_empty()
-                        && targets.iter().all(|target| {
-                            matches!(
-                                self.checked.effects.metadata_callables.get(target),
-                                Some(etas_effects::facts::MetadataCallableAnalysis::Solved { .. })
-                            )
-                        })
-                });
+            {
+                Some(targets) if !targets.is_empty() => {
+                    let Ok(proofs) = self.checked.compiler_callable_proofs() else {
+                        self.error =
+                            Some(CheckedReachabilityError::MissingSpecMethod(expression.id()));
+                        return;
+                    };
+                    targets.iter().all(|target| {
+                        matches!(
+                            proofs.metadata.get(target),
+                            Some(etas_effects::facts::MetadataCallableAnalysis::Solved { .. })
+                        )
+                    })
+                }
+                _ => false,
+            };
             let Some(targets) = self
                 .checked
                 .effects

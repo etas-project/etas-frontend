@@ -6,17 +6,36 @@ use etas_effects::facts::{
 use std::{collections::BTreeMap, sync::OnceLock};
 
 type Environments = BTreeMap<CallableEnvironmentId, CallableEnvironment>;
+type References =
+    BTreeMap<etas_effects::CallableReturnReference, etas_effects::facts::CallableReferenceAnalysis>;
+type Metadata =
+    BTreeMap<etas_effects::MetadataCallableSource, etas_effects::facts::MetadataCallableAnalysis>;
+const WITH_REFERENCES: &[u8] = b"ETASCP02";
 type Captures = BTreeMap<CapturedCallableId, CapturedCallableAnalysis>;
 
 #[derive(Debug, serde::Serialize, serde::Deserialize, etas_core::RetainedSize)]
-struct Proofs {
+struct ClosureProofs {
     environments: Environments,
     captures: Captures,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize, etas_core::RetainedSize)]
+struct ReferenceProofs {
+    references: References,
+    metadata: Metadata,
+}
+
+#[derive(Debug, etas_core::RetainedSize)]
+struct Proofs {
+    closures: ClosureProofs,
+    references: Option<ReferenceProofs>,
 }
 
 pub(crate) struct CallableProofs<'a> {
     pub environments: &'a Environments,
     pub captures: &'a Captures,
+    pub references: &'a References,
+    pub metadata: &'a Metadata,
 }
 
 #[derive(Debug)]
@@ -43,15 +62,29 @@ impl ArchivedCallableProofs {
         if let Some(archive) = &program.archived_callable_proofs {
             return Some(archive.packed.to_vec());
         }
-        let proofs = Proofs {
+        let closures = ClosureProofs {
             environments: std::mem::take(&mut effects.callable_environments),
             captures: std::mem::take(&mut effects.captured_callables),
         };
-        if proofs.environments.is_empty() && proofs.captures.is_empty() {
+        let references = ReferenceProofs {
+            references: std::mem::take(&mut effects.callable_references),
+            metadata: std::mem::take(&mut effects.metadata_callables),
+        };
+        if closures.environments.is_empty()
+            && closures.captures.is_empty()
+            && references.references.is_empty()
+            && references.metadata.is_empty()
+        {
             return Some(Vec::new());
         }
-        let bytes = crate::library_hir::encode_prepared_value(&proofs).ok()?;
-        super::entry::pack(&bytes, "compiler_callable_proofs", profile)
+        let bytes = crate::library_hir::encode_prepared_value(&(closures, references)).ok()?;
+        let mut section = WITH_REFERENCES.to_vec();
+        section.extend(super::entry::pack(
+            &bytes,
+            "compiler_callable_proofs",
+            profile,
+        )?);
+        Some(section)
     }
 }
 
@@ -61,21 +94,48 @@ impl crate::CheckedProgramData {
             let proofs = archive
                 .decoded
                 .get_or_init(|| {
-                    let raw = super::entry::unpack(&archive.packed)
-                        .ok_or("invalid archived callable proof section")?;
-                    crate::library_hir::decode_prepared_value(&raw)
-                        .map_err(|_| "invalid archived callable proofs")
+                    let read = |packed| {
+                        super::entry::unpack(packed)
+                            .ok_or("invalid archived callable proof section")
+                    };
+                    if let Some(packed) = archive.packed.strip_prefix(WITH_REFERENCES) {
+                        let (closures, references) =
+                            crate::library_hir::decode_prepared_value(&read(packed)?)
+                                .map_err(|_| "invalid archived callable proofs")?;
+                        Ok(Proofs {
+                            closures,
+                            references: Some(references),
+                        })
+                    } else {
+                        let closures =
+                            crate::library_hir::decode_prepared_value(&read(&archive.packed)?)
+                                .map_err(|_| "invalid archived closure proofs")?;
+                        Ok(Proofs {
+                            closures,
+                            references: None,
+                        })
+                    }
                 })
                 .as_ref()
                 .map_err(|e| *e)?;
             return Ok(CallableProofs {
-                environments: &proofs.environments,
-                captures: &proofs.captures,
+                environments: &proofs.closures.environments,
+                captures: &proofs.closures.captures,
+                references: proofs
+                    .references
+                    .as_ref()
+                    .map_or(&self.effects.callable_references, |r| &r.references),
+                metadata: proofs
+                    .references
+                    .as_ref()
+                    .map_or(&self.effects.metadata_callables, |r| &r.metadata),
             });
         }
         Ok(CallableProofs {
             environments: &self.effects.callable_environments,
             captures: &self.effects.captured_callables,
+            references: &self.effects.callable_references,
+            metadata: &self.effects.metadata_callables,
         })
     }
 }
@@ -119,9 +179,15 @@ mod tests {
             program.effects.callable_environments.is_empty()
                 && program.effects.captured_callables.is_empty()
         );
+        assert!(
+            program.effects.callable_references.is_empty()
+                && program.effects.metadata_callables.is_empty()
+        );
         assert!(archive.decoded.get().is_none());
         let proofs = program.compiler_callable_proofs().unwrap();
         assert_eq!(proofs.environments, &expected.callable_environments);
         assert_eq!(proofs.captures, &expected.captured_callables);
+        assert_eq!(proofs.references, &expected.callable_references);
+        assert_eq!(proofs.metadata, &expected.metadata_callables);
     }
 }
