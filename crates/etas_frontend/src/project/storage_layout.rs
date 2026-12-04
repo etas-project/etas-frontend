@@ -4,7 +4,9 @@ use std::{collections::HashMap, sync::Arc};
 
 use etas_code::{
     CodeFingerprint,
-    descriptor::{DescriptorFingerprintBudget, DescriptorLimits, GenericOwner},
+    descriptor::{
+        DescriptorFingerprintBudget, DescriptorGraph, DescriptorLimits, GenericOwner, TypeInfoRef,
+    },
 };
 use etas_types::{
     TypeId, TypeInterner, TypeStore,
@@ -47,18 +49,21 @@ impl CheckedProgramData {
         ty: TypeId,
         limits: DescriptorLimits,
     ) -> Result<StorageLayoutDescription, StorageLayoutDescriptionError> {
-        let origins = (|| -> Result<_, ProjectionError> {
+        let (index, origins) = (|| -> Result<_, ProjectionError> {
             let origins = DefinitionOrigins {
                 source_modules: DefinitionOrigins::checked_source_modules(self)?,
                 standard_package: standard_package_key(&self.std_registry)?,
                 external_definitions: DefinitionOrigins::checked_external_definitions(self)?,
-            };
-            DefinitionIdentityIndex::build_with_limits(self, &origins, limits)
+            }
+            .canonicalized_for_checked(self)?;
+            let index = DefinitionIdentityIndex::declarations(self.into(), &origins)?;
+            Ok((index, origins))
         })()
         .map_err(StorageLayoutDescriptionError::Projection)?;
         let mut identities = CheckedIdentities {
             program: self,
-            index: origins,
+            index,
+            callable_origins: Some(origins),
             limits,
             arguments: HashMap::new(),
             identities: HashMap::new(),
@@ -83,10 +88,28 @@ impl CheckedProgramData {
 struct CheckedIdentities<'a> {
     program: &'a CheckedProgramData,
     index: DefinitionIdentityIndex,
+    callable_origins: Option<DefinitionOrigins>,
     limits: DescriptorLimits,
     arguments: HashMap<TypeId, CodeFingerprint>,
     identities: HashMap<TypeId, StorageIdentity>,
     budget: DescriptorFingerprintBudget,
+}
+
+impl CheckedIdentities<'_> {
+    fn project_arguments(
+        &self,
+        store: &TypeStore,
+        owner: &etas_code::DefinitionKey,
+        types: &[TypeId],
+    ) -> Result<(DescriptorGraph, Vec<TypeInfoRef>), ProjectionError> {
+        let mut input = DescriptorInput::from(self.program);
+        input.type_store = store;
+        let mut projection =
+            DefinitionDescriptorProjector::from_input(input, &self.index, self.limits);
+        let roots =
+            projection.project_closed_types(GenericOwner::Declaration(owner.clone()), types)?;
+        Ok((projection.finish()?, roots))
+    }
 }
 
 impl StorageIdentities for CheckedIdentities<'_> {
@@ -105,14 +128,19 @@ impl StorageIdentities for CheckedIdentities<'_> {
             .filter(|argument| !self.arguments.contains_key(argument))
             .collect::<Vec<_>>();
         if !missing.is_empty() {
-            let mut input = DescriptorInput::from(self.program);
-            input.type_store = store;
-            let mut projection =
-                DefinitionDescriptorProjector::from_input(input, &self.index, self.limits);
-            let roots = projection
-                .project_closed_types(GenericOwner::Declaration(declaration.clone()), &missing)
-                .map_err(|error| error.to_string())?;
-            let graph = projection.finish().map_err(|error| error.to_string())?;
+            let projected = self.project_arguments(store, &declaration, &missing);
+            let (graph, roots) = match projected {
+                // A closed type can still name an agent method via AgentContext.
+                Err(ProjectionError::MissingCallable(_)) if self.callable_origins.is_some() => {
+                    let origins = self.callable_origins.take().unwrap();
+                    self.index
+                        .bind_callable_identities(self.program.into(), &origins, self.limits)
+                        .map_err(|error| error.to_string())?;
+                    self.project_arguments(store, &declaration, &missing)
+                }
+                result => result,
+            }
+            .map_err(|error| error.to_string())?;
             for (argument, root) in missing.into_iter().zip(roots) {
                 let fingerprint = graph
                     .reference_type_fingerprint(root, &mut self.budget)

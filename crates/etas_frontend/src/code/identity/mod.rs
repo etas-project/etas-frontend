@@ -657,6 +657,15 @@ impl DefinitionIdentityIndex {
         origins: &DefinitionOrigins,
         limits: etas_code::descriptor::DescriptorLimits,
     ) -> Result<Self, ProjectionError> {
+        let mut index = Self::declarations(checked, origins)?;
+        index.bind_callable_identities(checked, origins, limits)?;
+        Ok(index)
+    }
+
+    pub(crate) fn declarations(
+        checked: super::descriptor::DescriptorInput<'_>,
+        origins: &DefinitionOrigins,
+    ) -> Result<Self, ProjectionError> {
         let mut canonical_modules = std::collections::HashSet::new();
         for module in &checked.modules {
             let origin = origins
@@ -1294,24 +1303,32 @@ impl DefinitionIdentityIndex {
                 index.bind_effect(target, identity.clone())?;
             }
         }
+        Ok(index)
+    }
+
+    pub(crate) fn bind_callable_identities(
+        &mut self,
+        checked: super::descriptor::DescriptorInput<'_>,
+        origins: &DefinitionOrigins,
+        limits: etas_code::descriptor::DescriptorLimits,
+    ) -> Result<(), ProjectionError> {
         // Inherent identities do not depend on projected spec arguments. Make
         // them available before projecting implementation headers that use them.
-        for (symbol, id) in super::definition::inherent_method_identities(checked, &index, origins)?
-        {
-            index.bind_method(checked, symbol, id)?;
+        for (symbol, id) in super::definition::inherent_method_identities(checked, self, origins)? {
+            self.bind_method(checked, symbol, id)?;
         }
         for (symbol, id) in
-            super::definition::method_identities_from_input(checked, &index, origins, limits)?
+            super::definition::method_identities_from_input(checked, self, origins, limits)?
         {
-            index.bind_method(checked, symbol, id)?;
+            self.bind_method(checked, symbol, id)?;
         }
         for (symbol, id) in
-            super::definition::type_method_identities(checked, &index, origins, limits)?
+            super::definition::type_method_identities(checked, self, origins, limits)?
         {
-            index.bind_method(checked, symbol, id)?;
+            self.bind_method(checked, symbol, id)?;
         }
         for method in &checked.types.external_methods {
-            index.method_owner_parameters.insert(
+            self.method_owner_parameters.insert(
                 method.identity.clone(),
                 method
                     .owner_params
@@ -1327,7 +1344,7 @@ impl DefinitionIdentityIndex {
             let owner = implementation
                 .methods
                 .first()
-                .and_then(|method| index.method(method.symbol))
+                .and_then(|method| self.method(method.symbol))
                 .map(|method| method.implementation().clone());
             let owner = match owner {
                 Some(owner) => owner,
@@ -1336,7 +1353,7 @@ impl DefinitionIdentityIndex {
                 {
                     super::definition::implementation_identity(
                         checked,
-                        &index,
+                        self,
                         origins,
                         limits,
                         item,
@@ -1351,7 +1368,7 @@ impl DefinitionIdentityIndex {
                     owner: etas_code::descriptor::GenericOwner::Implementation(owner.clone()),
                     position: position as u32,
                 };
-                if index
+                if self
                     .implementation_parameters
                     .insert(parameter.subject, identity.clone())
                     .is_some_and(|previous| previous != identity)
@@ -1361,11 +1378,11 @@ impl DefinitionIdentityIndex {
                     ));
                 }
             }
-            index.implementations.insert(item, owner);
+            self.implementations.insert(item, owner);
         }
         let mut overloads = Vec::new();
         for group in checked.flow_overloads.values() {
-            let owner = index.symbols[&group[0]].clone();
+            let owner = self.symbols[&group[0]].clone();
             let mut identities = std::collections::BTreeSet::new();
             for symbol in group {
                 let Some(SymbolTypeFact::Flow { signature }) = checked.compiler_symbol_type(symbol)
@@ -1373,7 +1390,7 @@ impl DefinitionIdentityIndex {
                     return Err(ProjectionError::MissingCallable(*symbol));
                 };
                 let mut projector = super::descriptor::DefinitionDescriptorProjector::from_input(
-                    checked, &index, limits,
+                    checked, self, limits,
                 );
                 let input = projector.project_overload_inputs(&owner, signature)?;
                 let fingerprint = projector.finish()?.type_fingerprint(input)?;
@@ -1398,20 +1415,20 @@ impl DefinitionIdentityIndex {
             // The public spelling denotes the group; it is not a single body.
             let mut path = owner.module().to_vec();
             path.extend_from_slice(owner.declaration());
-            index.paths.remove(&path);
+            self.paths.remove(&path);
         }
         for (symbol, identity) in overloads {
             let mut path = identity.module().to_vec();
             path.extend_from_slice(identity.declaration());
-            index.insert_path(path, identity.clone())?;
-            index.symbols.insert(symbol, identity);
+            self.insert_path(path, identity.clone())?;
+            self.symbols.insert(symbol, identity);
         }
         for (alias, target) in &checked.source_import_targets {
-            if let Some(identity) = index.symbols.get(target).cloned() {
-                index.symbols.insert(*alias, identity);
+            if let Some(identity) = self.symbols.get(target).cloned() {
+                self.symbols.insert(*alias, identity);
             }
         }
-        Ok(index)
+        Ok(())
     }
 
     fn bind_method(
