@@ -62,14 +62,14 @@ pub enum HirExpr {
     Call {
         callee: HirExprId,
         generic_args: Vec<HirGenericArg>,
-        args: Vec<HirArg>,
+        args: HirArguments,
         span: Span,
     },
     MethodCall {
         receiver: HirExprId,
         method: String,
         generic_args: Vec<HirGenericArg>,
-        args: Vec<HirArg>,
+        args: HirArguments,
         span: Span,
     },
     SpecMethodCall {
@@ -78,19 +78,19 @@ pub enum HirExpr {
         spec_args: Vec<HirTypeId>,
         method: String,
         generic_args: Vec<HirGenericArg>,
-        args: Vec<HirArg>,
+        args: HirArguments,
         span: Span,
     },
     Perform {
         action: Box<ResolvedActionRef>,
         generic_args: Vec<HirGenericArg>,
-        args: Vec<HirArg>,
+        args: HirArguments,
         span: Span,
     },
     Infer {
         action: Box<ResolvedActionRef>,
         generic_args: Vec<HirGenericArg>,
-        args: Vec<HirArg>,
+        args: HirArguments,
         span: Span,
     },
     Handler {
@@ -283,6 +283,62 @@ pub enum HirFieldInit {
         value: HirExprId,
         span: Span,
     },
+}
+
+impl HirExpr {
+    pub fn call_arguments(&self) -> Option<&HirArguments> {
+        match self {
+            Self::Call { args, .. }
+            | Self::Perform { args, .. }
+            | Self::MethodCall { args, .. }
+            | Self::SpecMethodCall { args, .. }
+            | Self::Infer { args, .. } => Some(args),
+            _ => None,
+        }
+    }
+}
+
+/// Argument expressions in source evaluation order. Suspended calls can retain
+/// the same immutable operands as the HIR without retaining the whole program.
+#[derive(Clone, Debug, Default, etas_core::RetainedSize, serde::Serialize, serde::Deserialize)]
+#[serde(transparent)]
+pub struct HirArguments(std::sync::Arc<[HirArg]>);
+
+impl HirArguments {
+    pub fn shared(&self) -> std::sync::Arc<[HirArg]> {
+        self.0.clone()
+    }
+
+    pub fn as_slice(&self) -> &[HirArg] {
+        &self.0
+    }
+}
+
+impl From<Vec<HirArg>> for HirArguments {
+    fn from(values: Vec<HirArg>) -> Self {
+        Self(values.into())
+    }
+}
+
+impl FromIterator<HirArg> for HirArguments {
+    fn from_iter<I: IntoIterator<Item = HirArg>>(values: I) -> Self {
+        Self(values.into_iter().collect())
+    }
+}
+
+impl std::ops::Deref for HirArguments {
+    type Target = [HirArg];
+    fn deref(&self) -> &[HirArg] {
+        &self.0
+    }
+}
+
+impl<'a> IntoIterator for &'a HirArguments {
+    type Item = &'a HirArg;
+    type IntoIter = std::slice::Iter<'a, HirArg>;
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
 }
 
 #[derive(Clone, Debug, etas_core::RetainedSize, serde::Serialize, serde::Deserialize)]

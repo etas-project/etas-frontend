@@ -200,7 +200,7 @@ pub(super) fn elaborate(context: &ProjectContext, hir: &mut HirProgram) -> Resul
                     span: builder.span,
                 }),
                 generic_args,
-                args: payload,
+                args: payload.into(),
                 span: builder.span,
             });
             let origin = builder

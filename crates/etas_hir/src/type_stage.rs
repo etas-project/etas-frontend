@@ -104,7 +104,7 @@ impl HirProgram {
                 receiver: instance,
                 method: "run".into(),
                 generic_args: Vec::new(),
-                args: vec![HirArg::Positional(argument)],
+                args: vec![HirArg::Positional(argument)].into(),
                 span,
             });
             for expression in [stage, argument, instance, invocation] {

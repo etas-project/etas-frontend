@@ -345,7 +345,7 @@ impl LowerCtx {
                             .iter()
                             .map(|arg| self.lower_generic_arg(arg, scope, item_id))
                             .collect(),
-                        args: self.lower_infer_arguments(infer, scope, item_id),
+                        args: self.lower_infer_arguments(infer, scope, item_id).into(),
                         span: infer.span,
                     }
                 } else {
@@ -576,7 +576,7 @@ impl LowerCtx {
                 receiver,
                 method: method.to_owned(),
                 generic_args: Vec::new(),
-                args: vec![HirArg::Positional(items)],
+                args: vec![HirArg::Positional(items)].into(),
                 span,
             },
             span,

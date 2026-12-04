@@ -74,7 +74,8 @@ impl HirProgram {
                     })
                     .collect();
                 let args = args
-                    .into_iter()
+                    .iter()
+                    .cloned()
                     .map(|argument| match argument {
                         HirArg::Positional(expr) => {
                             let value = self.exprs.alloc(self.exprs[expr].clone());

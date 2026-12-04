@@ -372,7 +372,7 @@ impl HirBuilder {
         self.expr(HirExpr::Call {
             callee,
             generic_args: Vec::new(),
-            args: Vec::new(),
+            args: Default::default(),
             span: span(),
         })
     }

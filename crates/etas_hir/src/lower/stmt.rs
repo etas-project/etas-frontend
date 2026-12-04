@@ -148,7 +148,7 @@ impl LowerCtx {
                         receiver: iter,
                         method: "iter".to_owned(),
                         generic_args: Vec::new(),
-                        args: Vec::new(),
+                        args: Default::default(),
                         span: stmt.iter.span(),
                     },
                     stmt.iter.span(),

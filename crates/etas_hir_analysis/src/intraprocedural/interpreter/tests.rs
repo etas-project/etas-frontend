@@ -545,7 +545,7 @@ fn interruption_aborts_iterative_structural_and_method_chains() {
                     receiver: current,
                     method: "step".into(),
                     generic_args: Vec::new(),
-                    args: Vec::new(),
+                    args: Default::default(),
                     span: span(),
                 })
             } else {
@@ -1182,7 +1182,7 @@ fn delegates_direct_call_without_inlining_source_bodies() {
     let call = builder.expr(HirExpr::Call {
         callee,
         generic_args: Vec::new(),
-        args: Vec::new(),
+        args: Default::default(),
         span: span(),
     });
     let root = builder.block(Vec::new(), Some(call));
@@ -1205,7 +1205,7 @@ fn marks_missing_call_facts_as_incomplete() {
     let call = builder.expr(HirExpr::Call {
         callee,
         generic_args: Vec::new(),
-        args: Vec::new(),
+        args: Default::default(),
         span: span(),
     });
     let root = builder.block(Vec::new(), Some(call));
@@ -1243,7 +1243,7 @@ fn unhandled_critical_hook_marks_state_incomplete() {
     let call = builder.expr(HirExpr::Call {
         callee,
         generic_args: Vec::new(),
-        args: Vec::new(),
+        args: Default::default(),
         span: span(),
     });
     let root = builder.block(Vec::new(), Some(call));
@@ -1305,14 +1305,14 @@ fn iterative_method_chain_preserves_each_expression_hook_in_nested_order() {
         receiver: base,
         method: "first".into(),
         generic_args: Vec::new(),
-        args: vec![etas_hir::HirArg::Positional(first_arg)],
+        args: vec![etas_hir::HirArg::Positional(first_arg)].into(),
         span: span(),
     });
     let second = builder.expr(HirExpr::MethodCall {
         receiver: first,
         method: "second".into(),
         generic_args: Vec::new(),
-        args: vec![etas_hir::HirArg::Positional(second_arg)],
+        args: vec![etas_hir::HirArg::Positional(second_arg)].into(),
         span: span(),
     });
     let root = builder.block(Vec::new(), Some(second));

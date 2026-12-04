@@ -143,7 +143,7 @@ pub(super) fn reify(output: &mut HirOutput, types: &mut TypeOutput) -> Result<bo
             receiver,
             method: "new".into(),
             generic_args: Vec::new(),
-            args: Vec::new(),
+            args: Default::default(),
             span,
         };
     }
