@@ -5,6 +5,7 @@ use crate::{
     CheckedProgram, CheckedProgramData, StandardLibrary,
     code::definition::{ForeignIdentities, ForeignOrigins, ForeignOwner},
 };
+use etas_utils::ProfileHandle;
 use serde::{Deserialize, Serialize};
 use std::{collections::HashMap, sync::Arc};
 
@@ -36,22 +37,29 @@ enum MethodTable {
     Inherit,
     Append(Vec<etas_types::method::MethodSignatureFact>),
     Replace(Arc<etas_types::method::MethodIndex>),
+    Packed(Vec<u8>),
 }
 
 impl MethodTable {
     fn capture(
         base: &Arc<etas_types::method::MethodIndex>,
         linked: &Arc<etas_types::method::MethodIndex>,
-    ) -> Self {
+        archive: Option<&ProfileHandle>,
+    ) -> Option<Self> {
         if Arc::ptr_eq(base, linked) {
-            return Self::Inherit;
+            return Some(Self::Inherit);
+        }
+        if let Some(profile) = archive {
+            return Some(Self::Packed(crate::run_cache::pack_method_index(
+                linked, profile,
+            )?));
         }
         let mut entries = linked.entries();
         if base.entries().all(|method| entries.next() == Some(method)) {
-            Self::Append(entries.cloned().collect())
+            Some(Self::Append(entries.cloned().collect()))
         } else {
             // Foreign catalogs may refer to a revision older than the entry.
-            Self::Replace(linked.clone())
+            Some(Self::Replace(linked.clone()))
         }
     }
 }
@@ -84,11 +92,18 @@ impl LinkImage {
         sdk: &CheckedProgram,
         linked_caller: &CheckedProgramData,
         linked_sdk: &CheckedProgram,
+        archive: Option<&ProfileHandle>,
     ) -> Option<Self> {
         let mut image = Self::default();
         let mut known = Owners::default();
-        image.caller = image.record(&Arc::new(linked_caller.clone()), caller, sdk, &mut known)?;
-        image.library = image.record(linked_sdk, caller, sdk, &mut known)?;
+        image.caller = image.record(
+            &Arc::new(linked_caller.clone()),
+            caller,
+            sdk,
+            &mut known,
+            archive,
+        )?;
+        image.library = image.record(linked_sdk, caller, sdk, &mut known, archive)?;
         Some(image)
     }
     fn record(
@@ -97,6 +112,7 @@ impl LinkImage {
         caller: &CheckedProgramData,
         sdk: &CheckedProgram,
         known: &mut Owners,
+        archive: Option<&ProfileHandle>,
     ) -> Option<usize> {
         let ptr = Arc::as_ptr(program);
         if let Some(&index) = known.revisions.get(&ptr) {
@@ -108,27 +124,35 @@ impl LinkImage {
         }
         let base = if is_sdk { sdk.as_ref() } else { caller };
         let origins = program.foreign_type_bindings.origins(|owner, slot| {
-            let id = self.record(&owner.program, caller, sdk, known)?;
+            let id = self.record(&owner.program, caller, sdk, known, archive)?;
             owner.record(slot, &mut self.nodes[id].identities)?;
             Some(id)
         })?;
         let facts = &program.types;
-        let types = (!Arc::ptr_eq(facts, &base.types)).then(|| {
-            *known
-                .declarations
-                .entry(Arc::as_ptr(facts))
-                .or_insert_with(|| {
+        let types = if Arc::ptr_eq(facts, &base.types) {
+            None
+        } else {
+            let index = match known.declarations.entry(Arc::as_ptr(facts)) {
+                std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    let index = self.declarations.len();
                     self.declarations.push(Declarations {
                         generics: facts.type_generics.clone(),
                         enums: facts.enum_layouts.clone(),
                         canonical: facts.canonical_specs.clone(),
                         standard: facts.std_spec_impls.clone(),
                         checked: facts.checked_spec_impls.clone(),
-                        methods: MethodTable::capture(&base.types.methods, &facts.methods),
+                        methods: MethodTable::capture(
+                            &base.types.methods,
+                            &facts.methods,
+                            archive,
+                        )?,
                     });
-                    self.declarations.len() - 1
-                })
-        });
+                    *entry.insert(index)
+                }
+            };
+            Some(index)
+        };
         let store = (!Arc::ptr_eq(&program.type_store, &base.type_store)).then(|| {
             *known
                 .stores
@@ -166,6 +190,8 @@ impl LinkImage {
         self,
         caller: &CheckedProgramData,
         sdk: &CheckedProgram,
+        omit_method_indexes: bool,
+        profile: &ProfileHandle,
     ) -> Option<(CheckedProgramData, CheckedProgram)> {
         let mut revisions: Vec<Arc<ForeignOwner>> = Vec::with_capacity(self.nodes.len());
         // HIR clones used in foreign method proofs share the exact TypeFacts
@@ -223,6 +249,15 @@ impl LinkImage {
                                     .with_additional_declarations(&program.type_store, methods),
                             )
                         }
+                        MethodTable::Packed(packed) if omit_method_indexes => {
+                            profile.counter(
+                                "run.skipped_linked_method_index_bytes",
+                                packed.len() as u64,
+                            );
+                        }
+                        MethodTable::Packed(packed) => {
+                            facts.methods = crate::run_cache::unpack_method_index(&packed)?;
+                        }
                     }
                     program.types = Arc::new(facts);
                     restored.insert(id, program.types.clone());
@@ -258,7 +293,7 @@ impl StandardLibrary {
         if used != bytes.len() {
             return None;
         }
-        let (owner, program) = image.restore(consumer, &self.program)?;
+        let (owner, program) = image.restore(consumer, &self.program, false, &self.profile)?;
         *consumer = owner;
         Some(Arc::new(Self {
             program,
@@ -290,7 +325,7 @@ impl StandardLibrary {
         if cache.can_write() {
             let _span = self.profile.span("std.consumer.store_link", "std");
             if let Some(image) =
-                LinkImage::capture(&before, &self.program, consumer, &linked.program)
+                LinkImage::capture(&before, &self.program, consumer, &linked.program, None)
                 && let Ok(bytes) = bincode::serde::encode_to_vec(image, bincode::config::standard())
             {
                 cache.bind_link(&bytes);

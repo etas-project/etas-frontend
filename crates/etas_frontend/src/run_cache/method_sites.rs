@@ -8,6 +8,7 @@ use etas_types::{
         CheckedBoundMethodValueFact, CheckedMethodCallFact,
         existentials::CheckedExistentialPackFact,
     },
+    method::MethodIndex,
 };
 use etas_utils::ProfileHandle;
 use serde::{Deserialize, Serialize};
@@ -37,6 +38,7 @@ pub(super) enum LayoutCoverage {
 }
 
 const WITH_DECLARATIONS: &[u8; 8] = b"ETASDEC1";
+const WITH_METHOD_INDEX: &[u8; 8] = b"ETASDEC2";
 const WITH_ACCESSES: &[u8; 8] = b"ETASACC1";
 const WITH_BINDINGS: &[u8; 8] = b"ETASBND1";
 
@@ -102,6 +104,7 @@ pub(super) fn separate(
                 | SymbolTypeFact::EffectAction { .. }
         )
     }) && lexicals.is_empty()
+        && original.methods.entries().next().is_none()
         && original.checked_method_calls.is_empty()
         && original.bound_method_values.is_empty()
         && original.existential_packs.is_empty()
@@ -136,14 +139,24 @@ pub(super) fn separate(
     let raw = crate::library_hir::encode_prepared_value(&accesses).ok()?;
     let accesses = super::entry::pack(&raw, "access_proofs", profile)?;
     let declarations = ArchivedCallableSymbols::separate(&mut types, profile)?;
-    let mut section = WITH_DECLARATIONS.to_vec();
+    let method_index = pack_method_index(&std::mem::take(&mut types.methods), profile)?;
+    let mut section = WITH_METHOD_INDEX.to_vec();
     bincode::serde::encode_into_std_write(
-        (methods, lexicals, accesses, declarations),
+        (methods, lexicals, accesses, declarations, method_index),
         &mut section,
         bincode::config::standard(),
     )
     .ok()?;
     Some((Arc::new(types), section))
+}
+
+pub(crate) fn pack_method_index(index: &MethodIndex, profile: &ProfileHandle) -> Option<Vec<u8>> {
+    let raw = crate::library_hir::encode_prepared_value(index).ok()?;
+    super::entry::pack(&raw, "compiler_method_index", profile)
+}
+
+pub(crate) fn unpack_method_index(packed: &[u8]) -> Option<Arc<MethodIndex>> {
+    crate::library_hir::decode_prepared_value(&super::entry::unpack(packed)?).ok()
 }
 
 #[derive(Serialize, Deserialize)]
@@ -154,6 +167,11 @@ pub(super) struct Section<'a> {
 }
 
 impl Section<'_> {
+    pub(super) fn omits_method_index(&self, accepted: Option<([u8; 8], LayoutCoverage)>) -> bool {
+        matches!(accepted, Some((format, LayoutCoverage::Declarations)) if self.layout_format == Some(format))
+            && (self.data.is_empty() || self.data.starts_with(WITH_METHOD_INDEX))
+    }
+
     pub fn load(
         &self,
         program: &mut CheckedProgramData,
@@ -167,8 +185,24 @@ impl Section<'_> {
             .filter(|(format, _)| Some(*format) == self.layout_format)
             .map(|(_, coverage)| coverage);
         let (methods, lexicals, accesses, declarations) = if let Some(data) =
-            self.data.strip_prefix(WITH_DECLARATIONS)
+            self.data.strip_prefix(WITH_METHOD_INDEX)
         {
+            type Sections<'a> = (&'a [u8], &'a [u8], &'a [u8], &'a [u8], &'a [u8]);
+            let ((methods, lexicals, accesses, declarations, index), used): (Sections<'_>, _) =
+                bincode::serde::borrow_decode_from_slice(data, bincode::config::standard()).ok()?;
+            if used != data.len() {
+                return None;
+            }
+            if self.omits_method_index(accepted) {
+                profile.counter(
+                    "run.skipped_compiler_method_index_bytes",
+                    index.len() as u64,
+                );
+            } else {
+                Arc::make_mut(&mut program.types).methods = unpack_method_index(index)?;
+            }
+            (methods, Some(lexicals), Some(accesses), Some(declarations))
+        } else if let Some(data) = self.data.strip_prefix(WITH_DECLARATIONS) {
             type Sections<'a> = (&'a [u8], &'a [u8], &'a [u8], &'a [u8]);
             let ((methods, lexicals, accesses, declarations), used): (Sections<'_>, _) =
                 bincode::serde::borrow_decode_from_slice(data, bincode::config::standard()).ok()?;
@@ -265,7 +299,17 @@ mod tests {
 
     #[test]
     fn prepared_slots_release_lexical_facts_while_compiler_inspection_restores_them() {
-        let source = "module app; flow plus(value: i32, bias: i32 = 2) -> i32 { var n = value; let nums = [n, bias]; return nums[0] + bias; } flow main() -> i32 { return plus(40); }";
+        let source = "
+            module app;
+            type Counter = { value: i32 };
+            impl Counter { public flow get(self) -> i32 { return self.value; } }
+            flow plus(value: i32, bias: i32 = 2) -> i32 {
+                var n = value;
+                let nums = [n, bias];
+                return nums[0] + bias;
+            }
+            flow main() -> i32 { return (Counter { value = plus(40) }).get(); }
+        ";
         let output =
             Frontend.check_project(ProjectInput::single_source(SourceInput::anonymous(source)));
         assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
@@ -275,6 +319,7 @@ mod tests {
         let lookup = |name| checked.symbols.iter().find(|s| s.name == name).unwrap().id;
         let (local, param, default) = (lookup("n"), lookup("value"), lookup("bias"));
         let declaration = lookup("plus");
+        assert!(original.methods.entries().next().is_some());
         assert!(!original.index_facts.is_empty() && !original.stmt_types.is_empty());
         assert!(types.index_facts.is_empty() && types.stmt_types.is_empty());
         assert!(!types.symbol_types.contains_key(&local));
@@ -302,10 +347,15 @@ mod tests {
             original.symbol_types.get(&declaration)
         );
         assert!(prepared.types.index_facts.is_empty() && prepared.types.stmt_types.is_empty());
+        assert!(prepared.types.methods.entries().next().is_none());
         section
             .load(prepared, None, &ProfileHandle::disabled())
             .unwrap();
         assert_eq!(prepared.types.symbol_types, original.symbol_types);
+        assert_eq!(
+            prepared.types.methods.entries().collect::<Vec<_>>(),
+            original.methods.entries().collect::<Vec<_>>(),
+        );
         assert_eq!(prepared.types.index_facts, original.index_facts);
         assert_eq!(prepared.types.stmt_types, original.stmt_types);
         assert_eq!(

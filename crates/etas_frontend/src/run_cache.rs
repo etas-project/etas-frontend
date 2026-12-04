@@ -9,6 +9,7 @@ mod item_summaries;
 mod method_sites;
 pub(crate) use callable_proofs::ArchivedCallableProofs;
 pub(crate) use item_summaries::ArchivedItemSummaries;
+pub(crate) use method_sites::{pack_method_index, unpack_method_index};
 mod entry;
 mod revision;
 pub use entry::{CachedRunEntry, RunEntryCache};

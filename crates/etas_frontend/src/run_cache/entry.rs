@@ -450,7 +450,13 @@ impl RunEntryCache {
                 interface,
             });
             caller.standard_library = Some(base.clone());
-            let (owner, program) = owners.restore(caller, &base.program)?;
+            let omit_method_indexes = methods.as_ref().is_some_and(|sections| {
+                sections
+                    .iter()
+                    .all(|section| section.omits_method_index(accepted))
+            });
+            let (owner, program) =
+                owners.restore(caller, &base.program, omit_method_indexes, profile)?;
             *caller = owner;
             caller.standard_library = Some(Arc::new(StandardLibrary {
                 program,
@@ -524,6 +530,7 @@ impl PendingEntry {
                             &library.program,
                             checked,
                             &library.program,
+                            Some(profile),
                         )?,
                         registry: etas_std::StdRegistryImage::capture(
                             &library.program.std_registry,
