@@ -611,6 +611,39 @@ pub fn resolve_checked_type_row(
     registry: &EffectRegistry,
     row: &etas_types::EffectRowRef,
 ) -> Result<crate::EffectRow, String> {
+    resolve_abi_type_row(types, registry, row)
+}
+
+/// Operand properties needed by checked Effect row decoding. An execution
+/// image supplies these from its compiled ABI, without owning a TypeStore.
+pub trait EffectOperandTypes {
+    fn contains_type(&self, ty: etas_types::TypeId) -> bool;
+    fn is_memory_place(&self, ty: etas_types::TypeId) -> bool;
+}
+
+impl EffectOperandTypes for etas_types::TypeStore {
+    fn contains_type(&self, ty: etas_types::TypeId) -> bool {
+        self.get(ty).is_some()
+    }
+    fn is_memory_place(&self, ty: etas_types::TypeId) -> bool {
+        matches!(self.get(ty), Some(etas_types::Type::MemoryPlace(_)))
+    }
+}
+
+impl<T: EffectOperandTypes + ?Sized> EffectOperandTypes for std::sync::Arc<T> {
+    fn contains_type(&self, ty: etas_types::TypeId) -> bool {
+        self.as_ref().contains_type(ty)
+    }
+    fn is_memory_place(&self, ty: etas_types::TypeId) -> bool {
+        self.as_ref().is_memory_place(ty)
+    }
+}
+
+pub fn resolve_abi_type_row(
+    types: &impl EffectOperandTypes,
+    registry: &EffectRegistry,
+    row: &etas_types::EffectRowRef,
+) -> Result<crate::EffectRow, String> {
     lower_type_row(types, registry, row, |name| {
         resolved_effect_name(registry, name)
     })
@@ -618,7 +651,7 @@ pub fn resolve_checked_type_row(
 }
 
 fn lower_type_row(
-    types: &etas_types::TypeStore,
+    types: &impl EffectOperandTypes,
     registry: &EffectRegistry,
     row: &etas_types::EffectRowRef,
     mut name: impl FnMut(&str) -> Result<crate::Effect, DeclaredRowError>,
@@ -670,7 +703,7 @@ fn binding_effect_row(registry: &EffectRegistry, effects: &[String]) -> Option<c
 
 fn declared_action_effect(
     registry: &EffectRegistry,
-    types: &etas_types::TypeStore,
+    types: &impl EffectOperandTypes,
     action: ActionRef,
     args: &[etas_types::EffectArgRef],
 ) -> Result<crate::Effect, DeclaredRowError> {
@@ -704,22 +737,20 @@ pub(crate) fn checked_external_action_effect(
 
 fn validate_declared_action_arg(
     registry: &EffectRegistry,
-    types: &etas_types::TypeStore,
+    types: &impl EffectOperandTypes,
     kind: &EffectActionArgKind,
     arg: &etas_types::EffectArgRef,
 ) -> Result<(), DeclaredRowError> {
     match kind {
         EffectActionArgKind::Type => match arg {
-            etas_types::EffectArgRef::Type(ty) if types.get(*ty).is_some() => Ok(()),
+            etas_types::EffectArgRef::Type(ty) if types.contains_type(*ty) => Ok(()),
             etas_types::EffectArgRef::Wildcard => Ok(()),
             _ => Err(DeclaredRowError::invalid_action_arg(kind)),
         },
         EffectActionArgKind::MemoryPlace => match arg {
             etas_types::EffectArgRef::Type(ty) if registry.memory_place(*ty).is_some() => Ok(()),
-            etas_types::EffectArgRef::Type(ty) => match types.get(*ty) {
-                Some(etas_types::Type::MemoryPlace(_)) => Ok(()),
-                _ => Err(DeclaredRowError::invalid_action_arg(kind)),
-            },
+            etas_types::EffectArgRef::Type(ty) if types.is_memory_place(*ty) => Ok(()),
+            etas_types::EffectArgRef::Type(_) => Err(DeclaredRowError::invalid_action_arg(kind)),
             etas_types::EffectArgRef::Path(path) if valid_static_selector_path(path) => Ok(()),
             etas_types::EffectArgRef::Wildcard => Ok(()),
             etas_types::EffectArgRef::Path(_) => Err(DeclaredRowError::invalid_action_arg(kind)),
