@@ -11,6 +11,13 @@ pub fn rows_equal(lhs: &EffectRowRef, rhs: &EffectRowRef) -> bool {
     lhs == rhs
 }
 
+/// Compare references after their generic arguments have been substituted.
+/// Executable lowering uses this to freeze equivalence classes; no bindings
+/// are inferred by this query.
+pub fn effect_refs_equal(store: &TypeStore, lhs: &EffectRef, rhs: &EffectRef) -> bool {
+    effect_refs_equivalent(store, lhs, rhs, &HashMap::new(), &Substitution::default())
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct EffectRowInference {
     pub matches: bool,
