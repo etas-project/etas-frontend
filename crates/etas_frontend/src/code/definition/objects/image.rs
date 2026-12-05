@@ -283,7 +283,7 @@ impl RevisionReflectionImage {
             })
             .transpose()?;
         let image = ReflectionImage {
-            graph: writer.finish(),
+            graph: writer.finish()?,
             candidate,
             candidate_catalog,
             bindings,
@@ -291,6 +291,7 @@ impl RevisionReflectionImage {
         };
         let mut bytes = Vec::new();
         etas_hir::with_hir_image_mode(etas_hir::HirImageMode::Compiler, || {
+            let _trace = etas_effects::infer::domain::trace_codec::TraceCodecScope::enter();
             ciborium::ser::into_writer(&image, &mut bytes)
         })
         .map_err(|error| error.to_string())?;
@@ -299,7 +300,12 @@ impl RevisionReflectionImage {
             "revision_reflection",
             &etas_utils::ProfileHandle::disabled(),
         )
-        .ok_or_else(|| "cannot compress revision reflection context".into())
+        .ok_or_else(|| {
+            format!(
+                "cannot compress revision reflection context ({} decoded bytes)",
+                bytes.len()
+            )
+        })
     }
     pub fn decode(
         bytes: &[u8],
@@ -308,6 +314,7 @@ impl RevisionReflectionImage {
         let bytes = crate::run_cache::entry::unpack(bytes)
             .ok_or("cannot decode revision reflection context")?;
         let image: ReflectionImage = etas_code::DefinitionKey::with_shared_decoding(|| {
+            let _trace = etas_effects::infer::domain::trace_codec::TraceCodecScope::enter();
             ciborium::de::from_reader(bytes.as_slice())
         })
         .map_err(|error| error.to_string())?;

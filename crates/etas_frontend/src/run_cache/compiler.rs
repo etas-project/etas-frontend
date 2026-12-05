@@ -31,9 +31,31 @@ struct ProgramImage {
     sources: SourceRevisionsImage,
 }
 
+impl ProgramImage {
+    fn encode(&self) -> Result<Vec<u8>, String> {
+        let bytes = etas_hir::with_hir_image_mode(etas_hir::HirImageMode::Compiler, || {
+            crate::library_hir::encode_prepared_value(self)
+        })
+        .map_err(|error| error.to_string())?;
+        super::entry::pack(&bytes, "compiler_program", &ProfileHandle::disabled()).ok_or_else(
+            || {
+                format!(
+                    "cannot pack compiler program ({} decoded bytes)",
+                    bytes.len()
+                )
+            },
+        )
+    }
+
+    fn decode(packed: &[u8]) -> Result<Self, String> {
+        let bytes = super::entry::unpack(packed).ok_or("cannot unpack compiler program")?;
+        crate::library_hir::decode_prepared_value(&bytes).map_err(|error| error.to_string())
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 pub(crate) struct CompilerGraphImage {
-    programs: Vec<ProgramImage>,
+    programs: Vec<Vec<u8>>,
     environments: Vec<FrozenEnvironmentImage>,
     bases: Vec<DefinitionBaseImage>,
     bodies: Vec<SourceRevisionImage>,
@@ -175,8 +197,8 @@ impl CompilerContextWriter {
             self.bodies.len() - 1
         })
     }
-    pub(crate) fn finish(self) -> CompilerGraphImage {
-        CompilerGraphImage {
+    pub(crate) fn finish(self) -> Result<CompilerGraphImage, String> {
+        Ok(CompilerGraphImage {
             bodies: self.bodies,
             bases: self
                 .bases
@@ -191,14 +213,14 @@ impl CompilerContextWriter {
             programs: self
                 .programs
                 .into_iter()
-                .map(|program| program.expect("compiler graph node was emitted"))
-                .collect(),
-        }
+                .map(|program| program.expect("compiler graph node was emitted").encode())
+                .collect::<Result<_, _>>()?,
+        })
     }
 }
 
 pub(crate) struct CompilerContextReader {
-    programs: Vec<Option<ProgramImage>>,
+    programs: Vec<Option<Vec<u8>>>,
     restored: HashMap<usize, CheckedProgram>,
     environments: Vec<Option<FrozenEnvironmentImage>>,
     restored_environments: HashMap<usize, Arc<FrozenDefinitionEnvironment>>,
@@ -282,11 +304,13 @@ impl CompilerContextReader {
         if let Some(program) = self.restored.get(&index) {
             return Ok(program.clone());
         }
-        let image = self
+        let packed = self
             .programs
             .get_mut(index)
             .and_then(Option::take)
             .ok_or("compiler program graph has an invalid ownership edge")?;
+        let image = ProgramImage::decode(&packed)?;
+        drop(packed);
         let profile = ProfileHandle::disabled();
         let registry: etas_std::StdRegistryImage =
             serde_json::from_slice(&image.registry).map_err(|error| error.to_string())?;
@@ -386,16 +410,23 @@ impl CompilerContextImage {
         let mut writer = CompilerContextWriter::default();
         let catalog = writer.catalog(catalog)?;
         let image = ContextImage {
-            graph: writer.finish(),
+            graph: writer.finish()?,
             catalog,
         };
         let mut bytes = Vec::new();
         etas_hir::with_hir_image_mode(etas_hir::HirImageMode::Compiler, || {
+            let _trace = etas_effects::infer::domain::trace_codec::TraceCodecScope::enter();
             ciborium::ser::into_writer(&image, &mut bytes)
         })
         .map_err(|error| error.to_string())?;
-        super::entry::pack(&bytes, "compiler_context", &ProfileHandle::disabled())
-            .ok_or_else(|| "cannot compress compiler context".into())
+        super::entry::pack(&bytes, "compiler_context", &ProfileHandle::disabled()).ok_or_else(
+            || {
+                format!(
+                    "cannot compress compiler context ({} decoded bytes)",
+                    bytes.len()
+                )
+            },
+        )
     }
     pub fn decode(
         bytes: &[u8],
@@ -403,6 +434,7 @@ impl CompilerContextImage {
     ) -> Result<Arc<DefinitionCatalog>, String> {
         let bytes = super::entry::unpack(bytes).ok_or("cannot decode compiler context")?;
         let image: ContextImage = etas_code::DefinitionKey::with_shared_decoding(|| {
+            let _trace = etas_effects::infer::domain::trace_codec::TraceCodecScope::enter();
             ciborium::de::from_reader(bytes.as_slice())
         })
         .map_err(|error| error.to_string())?;
