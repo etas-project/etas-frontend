@@ -4,7 +4,7 @@ use crate::{
     HirBlockId, HirExprId, HirHandlerArmId, HirItemId, HirModuleId, HirPatId, HirStmtId, ScopeId,
 };
 
-#[derive(Clone, Debug, Default, etas_core::RetainedSize)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, etas_core::RetainedSize)]
 pub struct HirTreeIndex {
     pub item_children: HashMap<HirItemId, Vec<HirItemId>>,
     pub module_items: HashMap<HirModuleId, Vec<HirItemId>>,
@@ -138,7 +138,17 @@ pub enum HirBodyKind {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, etas_core::RetainedSize)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    PartialEq,
+    Eq,
+    Hash,
+    serde::Serialize,
+    serde::Deserialize,
+    etas_core::RetainedSize,
+)]
 pub enum HirOwner {
     Module(HirModuleId),
     Item(HirItemId),

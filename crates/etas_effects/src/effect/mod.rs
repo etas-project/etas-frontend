@@ -7,7 +7,7 @@ pub mod row;
 pub mod tag;
 
 pub use action::{ActionInstanceRef, ActionRef, EffectActionArgKind, EffectActionSig};
-pub use coverage::EffectCoverage;
+pub use coverage::{EffectCoverage, EffectTypeRelation};
 pub use extension::ExtensionGraph;
 pub use id::{EffectActionId, EffectTagId, EffectVarId};
 pub use registry::{

@@ -12,8 +12,10 @@ use std::sync::Arc;
 
 mod application;
 mod image;
+pub use application::ApplicationImage as ResidualApplicationImage;
 pub use application::CheckedResidualApplication;
 pub(crate) use image::ResidualImage;
+pub use image::ResidualPlanImage;
 
 use etas_code::{
     CallableId, CodeFingerprint, RevisionInfo, RevisionInputs,
@@ -100,6 +102,9 @@ impl etas_core::memory::RetainedSize for CheckedResidualBinding {
 }
 
 impl CheckedResidualBinding {
+    pub(crate) fn compiler_revisions(&self) -> &BTreeMap<HirItemId, RevisionInfo> {
+        &self.revisions
+    }
     pub fn revision(&self, item: HirItemId) -> Option<&RevisionInfo> {
         self.revisions.get(&item)
     }
@@ -414,7 +419,7 @@ impl CheckedResidualPlans {
         self
     }
 
-    fn bind_revisions(
+    pub(crate) fn bind_revisions(
         &self,
         revisions: BTreeMap<HirItemId, RevisionInfo>,
     ) -> Result<CheckedResidualBinding, ResidualBindingError> {

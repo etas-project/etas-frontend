@@ -4,12 +4,30 @@ use super::{
 };
 use etas_types::{Assignable, EffectArgRef};
 
-pub struct EffectCoverage<'a> {
-    pub registry: &'a EffectRegistry,
-    pub types: &'a etas_types::TypeStore,
+pub trait EffectTypeRelation {
+    fn effect_type_assignable(&self, from: etas_types::TypeId, to: etas_types::TypeId) -> bool;
 }
 
-impl EffectCoverage<'_> {
+impl EffectTypeRelation for etas_types::TypeStore {
+    fn effect_type_assignable(&self, from: etas_types::TypeId, to: etas_types::TypeId) -> bool {
+        etas_types::TypeRelation::new(self)
+            .assignable(from, to)
+            .is_ok()
+    }
+}
+
+impl<T: EffectTypeRelation + ?Sized> EffectTypeRelation for std::sync::Arc<T> {
+    fn effect_type_assignable(&self, from: etas_types::TypeId, to: etas_types::TypeId) -> bool {
+        self.as_ref().effect_type_assignable(from, to)
+    }
+}
+
+pub struct EffectCoverage<'a, T: ?Sized = etas_types::TypeStore> {
+    pub registry: &'a EffectRegistry,
+    pub types: &'a T,
+}
+
+impl<T: EffectTypeRelation + ?Sized> EffectCoverage<'_, T> {
     /// Proves disjointness conservatively, without relying on selector values.
     pub fn rows_disjoint(&self, left: &EffectRow, right: &EffectRow) -> bool {
         if left.open.is_some() || right.open.is_some() {
@@ -218,9 +236,7 @@ impl EffectCoverage<'_> {
     }
 
     fn same_type(&self, lhs: etas_types::TypeId, rhs: etas_types::TypeId) -> bool {
-        etas_types::TypeRelation::new(self.types)
-            .assignable(lhs, rhs)
-            .is_ok()
+        self.types.effect_type_assignable(lhs, rhs)
     }
 
     fn memory_place_contains(&self, parent: etas_types::TypeId, child: etas_types::TypeId) -> bool {

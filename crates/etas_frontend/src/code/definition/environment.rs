@@ -29,6 +29,76 @@ pub struct FrozenDefinitionEnvironment {
         std::collections::BTreeMap<Vec<String>, crate::code::identity::SourceModuleOrigin>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct FrozenEnvironmentImage {
+    checked: usize,
+    origins: Arc<crate::code::identity::DefinitionOrigins>,
+    proof_catalog: Option<crate::run_cache::compiler::CatalogImage>,
+    contract: super::contract::FrozenContractImage,
+    declaration: HirItemId,
+    default_body: Option<HirItemId>,
+    module: HirModuleId,
+    declaration_scope: Option<ScopeId>,
+    callable_slots: std::collections::BTreeMap<etas_code::CallableId, crate::AstBodyRef>,
+    callable_owners: std::collections::BTreeMap<etas_code::CallableId, HirItemId>,
+    fingerprint: CodeFingerprint,
+    generic_environment_context: Option<CodeFingerprint>,
+    dependency_modules:
+        std::collections::BTreeMap<Vec<String>, crate::code::identity::SourceModuleOrigin>,
+}
+impl FrozenDefinitionEnvironment {
+    pub(crate) fn compiler_image(
+        &self,
+        writer: &mut crate::run_cache::compiler::CompilerContextWriter,
+    ) -> Result<FrozenEnvironmentImage, String> {
+        writer.register_origins(&self.checked, &self.origins);
+        Ok(FrozenEnvironmentImage {
+            checked: writer.program(&self.checked)?,
+            origins: self.origins.clone(),
+            proof_catalog: self
+                .proof_catalog
+                .as_ref()
+                .map(|catalog| writer.catalog(catalog))
+                .transpose()?,
+            contract: self.contract.compiler_image(writer)?,
+            declaration: self.declaration,
+            default_body: self.default_body,
+            module: self.module,
+            declaration_scope: self.declaration_scope,
+            callable_slots: self.callable_slots.clone(),
+            callable_owners: self.callable_owners.clone(),
+            fingerprint: self.fingerprint,
+            generic_environment_context: self.generic_environment_context,
+            dependency_modules: self.dependency_modules.clone(),
+        })
+    }
+}
+impl FrozenEnvironmentImage {
+    pub(crate) fn restore(
+        self,
+        reader: &mut crate::run_cache::compiler::CompilerContextReader,
+    ) -> Result<Arc<FrozenDefinitionEnvironment>, String> {
+        Ok(Arc::new(FrozenDefinitionEnvironment {
+            checked: reader.program(self.checked)?,
+            origins: self.origins,
+            proof_catalog: self
+                .proof_catalog
+                .map(|catalog| reader.catalog(catalog))
+                .transpose()?,
+            contract: self.contract.restore(reader)?,
+            declaration: self.declaration,
+            default_body: self.default_body,
+            module: self.module,
+            declaration_scope: self.declaration_scope,
+            callable_slots: self.callable_slots,
+            callable_owners: self.callable_owners,
+            fingerprint: self.fingerprint,
+            generic_environment_context: self.generic_environment_context,
+            dependency_modules: self.dependency_modules,
+        }))
+    }
+}
+
 impl FrozenDefinitionEnvironment {
     pub(super) fn new(
         checked: CheckedProgram,

@@ -28,9 +28,9 @@ pub struct SourceMap {
     pub block_sources: HashMap<HirBlockId, HirOrigin>,
     #[serde(serialize_with = "crate::serde_ordered::map")]
     pub symbol_sources: HashMap<SymbolId, HirOrigin>,
-    #[serde(serialize_with = "crate::serde_ordered::map")]
+    #[serde(serialize_with = "crate::serde_ordered::compiler_map")]
     pub syntax_nodes: HashMap<SyntaxNodeId, SyntaxNodeRef>,
-    #[serde(serialize_with = "crate::serde_ordered::map")]
+    #[serde(serialize_with = "crate::serde_ordered::compiler_map")]
     pub syntax_to_hir: HashMap<SyntaxNodeId, Vec<HirNodeRef>>,
 }
 

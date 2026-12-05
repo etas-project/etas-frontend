@@ -71,12 +71,27 @@ pub(super) enum SourceReflectionKey {
     },
 }
 
+/// A live publication witness with no compiler ownership. Only the checked
+/// candidate boundary can issue it; hashes cannot manufacture this lease.
+#[derive(Clone, Debug)]
+pub struct CheckedExternalDefinitionProof {
+    input: Weak<super::NativeDefinition>,
+}
+impl CheckedExternalDefinitionProof {
+    pub fn matches(&self, store: &NativeDefinitionStore, reference: &DefinitionRef) -> bool {
+        self.input.upgrade().is_some_and(|input| {
+            store
+                .resolve(reference)
+                .is_ok_and(|view| Arc::ptr_eq(&input, &view.0))
+        })
+    }
+}
 /// Weak indexing never pins an unreferenced revision. Shared leases retain the
 /// exact immutable native object; descriptor hashes are not lookup authority.
 pub struct NativeDefinitionStore {
     pub(super) catalog: Arc<DefinitionCatalog>,
     pub(super) syntax: Arc<NativeCodeSyntaxOperations>,
-    limits: NativeDefinitionLimits,
+    pub(super) limits: NativeDefinitionLimits,
     objects: Mutex<Objects>,
     retained: Arc<RetainedDefinitions>,
 }
@@ -92,6 +107,19 @@ impl NativeDefinitionStore {
             view.0.external_application.is_some()
                 && Arc::ptr_eq(&view.0.data.shared_base(), &receipt.metadata_base)
                 && Arc::ptr_eq(environment, &receipt.native_environment)
+        })
+    }
+    pub fn checked_external_definition_proof(
+        &self,
+        candidate: &crate::code::service::CheckedCandidate,
+        reference: &DefinitionRef,
+    ) -> Result<CheckedExternalDefinitionProof, super::NativeDefinitionError> {
+        if !candidate.matches_external_definition(self, reference) {
+            return Err(super::NativeDefinitionError::CandidateInputMismatch);
+        }
+        let view = self.resolve(reference)?;
+        Ok(CheckedExternalDefinitionProof {
+            input: Arc::downgrade(&view.0),
         })
     }
     pub fn catalog(&self) -> &Arc<DefinitionCatalog> {

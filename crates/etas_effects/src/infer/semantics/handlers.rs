@@ -122,7 +122,7 @@ impl EffectSemantics<'_> {
                 };
                 let coverage = EffectCoverage {
                     registry: self.registry,
-                    types: &self.types.store,
+                    types: self.types.store.as_ref(),
                 };
                 let (definitely_handled, named_dependencies) = match self
                     .definitely_handled_actions(handler, &body_state.summary.handler_requests)
@@ -499,7 +499,7 @@ impl EffectSemantics<'_> {
             let expected_effect = EffectRow::closed(EffectSet::one(effect));
             let coverage = EffectCoverage {
                 registry: self.registry,
-                types: &self.types.store,
+                types: self.types.store.as_ref(),
             };
             if !coverage.row_covers(&rows.handled, &expected_effect) {
                 self.diagnostics.push(Diagnostic::effect_check(
@@ -515,7 +515,7 @@ impl EffectSemantics<'_> {
             Some(explicit) => {
                 let coverage = EffectCoverage {
                     registry: self.registry,
-                    types: &self.types.store,
+                    types: self.types.store.as_ref(),
                 };
                 if !coverage.row_covers(&explicit, &inferred_produced) {
                     self.diagnostics.push(Diagnostic::effect_check(
@@ -570,7 +570,7 @@ impl EffectSemantics<'_> {
         };
         let coverage = EffectCoverage {
             registry: self.registry,
-            types: &self.types.store,
+            types: self.types.store.as_ref(),
         };
         if !coverage.row_covers(&rows.handled, &fact.handled)
             || !coverage.row_covers(&fact.handled, &rows.handled)
@@ -678,7 +678,7 @@ impl EffectSemantics<'_> {
         {
             let coverage = EffectCoverage {
                 registry: self.registry,
-                types: &self.types.store,
+                types: self.types.store.as_ref(),
             };
             for (effect, _) in &named {
                 let matching = actions

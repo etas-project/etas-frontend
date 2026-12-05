@@ -173,7 +173,7 @@ impl DefaultBodyOverlay {
             }
         };
         let revision_info = RevisionInfo::new(RevisionInputs {
-            definition: callable,
+            definition: callable.clone(),
             content: syntax_identity.content(),
             environment: frozen.fingerprint(),
             contract: frozen.contract().fingerprint(),
@@ -201,6 +201,8 @@ impl DefaultBodyOverlay {
             revision: Arc::new(super::NativeBodyRevision {
                 slot,
                 declaration,
+                callable,
+                syntax_image: syntax.archive_body(&body).map_err(OverlayError::Syntax)?,
                 syntax: body,
                 relocated,
                 stable_source_key,

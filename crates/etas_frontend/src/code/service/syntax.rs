@@ -21,7 +21,9 @@ use etas_syntax::{
     SourceBodyView,
 };
 
+mod image;
 mod retained;
+pub(crate) use image::NativeSyntaxImage;
 pub(crate) use retained::validate_retained_source;
 
 #[derive(Clone, Copy, Debug)]

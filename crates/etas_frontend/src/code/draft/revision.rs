@@ -13,6 +13,8 @@ pub(crate) struct NativeBodyRevision {
     pub slot: AstBodyRef,
     pub declaration: Span,
     pub syntax: SyntaxBlockRef,
+    pub callable: etas_code::CallableId,
+    pub syntax_image: crate::code::service::NativeSyntaxImage,
     pub relocated: Arc<RelocatedBodySyntax>,
     pub stable_source_key: Option<etas_code::StableSourceKey>,
     pub unchanged: bool,

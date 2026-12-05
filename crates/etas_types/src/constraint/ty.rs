@@ -1,6 +1,8 @@
 use crate::{CallableGenericParam, ConstraintOrigin, EffectRowRef, TypeId};
 
-#[derive(Clone, Debug, PartialEq, Eq, etas_core::RetainedSize)]
+#[derive(
+    Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, etas_core::RetainedSize,
+)]
 pub enum CallableGenericArg {
     Type(TypeId),
     EffectRow(EffectRowRef),

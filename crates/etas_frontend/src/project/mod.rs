@@ -1,4 +1,4 @@
-mod callable_application;
+pub(crate) mod callable_application;
 mod callable_graph;
 mod method_requirements;
 mod storage_layout;
@@ -77,3 +77,5 @@ pub use unit_tree::{UnitKind, UnitNode, UnitTarget, UnitTree};
 
 mod semantic_dependencies;
 pub use semantic_dependencies::{CheckedSemanticDependencies, SemanticDependency};
+mod execution_lowering;
+pub use execution_lowering::{CheckedExecutionBindings, ExecutionLoweringInputs};

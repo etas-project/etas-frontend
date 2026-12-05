@@ -25,13 +25,64 @@ pub struct FrozenDefinitionContract {
     fingerprint: CodeFingerprint,
 }
 
-#[derive(etas_core::RetainedSize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize, etas_core::RetainedSize)]
 enum FrozenContractOwner {
     Agent(AgentHeaderInfo),
     CallableDeclaration {
         identity: etas_code::DefinitionKey,
         entry: CallableId,
     },
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct FrozenContractImage {
+    owner: FrozenContractOwner,
+    graph: etas_code::descriptor::DescriptorGraphInput,
+    callables: BTreeMap<CallableId, CallableHeaderInfo>,
+    latent_graphs: BTreeMap<CallableId, Arc<crate::package_metadata::CheckedCallableGraph>>,
+    request_instances: BTreeMap<CallableId, std::collections::BTreeSet<CodeFingerprint>>,
+    applied: Option<crate::project::callable_application::AppliedBehaviorImage>,
+    fingerprint: CodeFingerprint,
+}
+impl FrozenDefinitionContract {
+    pub(crate) fn compiler_image(
+        &self,
+        writer: &mut crate::run_cache::compiler::CompilerContextWriter,
+    ) -> Result<FrozenContractImage, String> {
+        Ok(FrozenContractImage {
+            owner: self.owner.clone(),
+            graph: self.graph.data().clone(),
+            callables: self.callables.clone(),
+            latent_graphs: self.latent_graphs.clone(),
+            request_instances: self.request_instances.clone(),
+            applied: self
+                .applied
+                .as_ref()
+                .map(|applied| applied.compiler_image(writer))
+                .transpose()?,
+            fingerprint: self.fingerprint,
+        })
+    }
+}
+impl FrozenContractImage {
+    pub(crate) fn restore(
+        self,
+        reader: &mut crate::run_cache::compiler::CompilerContextReader,
+    ) -> Result<Arc<FrozenDefinitionContract>, String> {
+        Ok(Arc::new(FrozenDefinitionContract {
+            owner: self.owner,
+            graph: DescriptorGraph::new(self.graph, Default::default())
+                .map_err(|error| error.to_string())?,
+            callables: self.callables,
+            latent_graphs: self.latent_graphs,
+            request_instances: self.request_instances,
+            applied: self
+                .applied
+                .map(|applied| applied.restore(reader))
+                .transpose()?,
+            fingerprint: self.fingerprint,
+        }))
+    }
 }
 
 impl FrozenContractOwner {

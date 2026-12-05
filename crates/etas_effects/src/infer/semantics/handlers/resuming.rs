@@ -190,7 +190,7 @@ impl EffectSemantics<'_> {
         }
         let coverage = EffectCoverage {
             registry: self.registry,
-            types: &self.types.store,
+            types: self.types.store.as_ref(),
         };
         let mut requests = Vec::new();
         for gap in &body.exits.gaps {

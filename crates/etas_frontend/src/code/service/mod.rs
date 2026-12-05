@@ -1,4 +1,4 @@
-mod candidate;
+pub(crate) mod candidate;
 mod compiler;
 mod definitions;
 pub use definitions::NativeCompilerError;
@@ -14,7 +14,7 @@ pub use candidate::{
 };
 pub use compiler::CandidateCompileError;
 pub use report::CheckReportError;
-pub(crate) use syntax::validate_retained_source;
 pub use syntax::{
     NativeBodyLease, NativeCodeSyntaxOperations, NativeSyntaxLimits, NativeSyntaxTokenObservation,
 };
+pub(crate) use syntax::{NativeSyntaxImage, validate_retained_source};

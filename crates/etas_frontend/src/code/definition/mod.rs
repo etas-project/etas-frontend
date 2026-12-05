@@ -9,8 +9,9 @@ mod frozen_calls;
 pub(crate) use frozen_calls::FrozenCalls;
 pub(crate) use frozen_calls::{ReferenceBindings, relocate_reference_bindings};
 mod annotations;
-mod contract;
+pub(crate) mod contract;
 mod environment;
+pub(crate) use environment::FrozenEnvironmentImage;
 mod external;
 mod foreign_types;
 pub(crate) use foreign_types::{
@@ -22,7 +23,10 @@ pub(crate) use headers::{inherent_method_identities, method_identities_from_inpu
 mod method_snapshots;
 pub(crate) use type_methods::{implementation_identity, type_method_identities};
 mod objects;
-pub(crate) use objects::ExternalRestorationReceipt;
+pub(crate) use objects::{
+    DefinitionBaseImage, ExternalRestorationReceipt, NativeDefinitionImage, RestorationReceiptImage,
+};
+pub use objects::{RestoredRevisionReflection, RevisionReflectionImage};
 mod implementation_subjects;
 mod relocation;
 mod retention;
@@ -41,14 +45,14 @@ pub use contract::FrozenDefinitionContract;
 pub(crate) use contract::callable_request_instances;
 pub use environment::FrozenDefinitionEnvironment;
 pub use objects::{
-    CheckedExternalCallableApplication, FrozenReflectionBindings, NativeAgentMethodView,
-    NativeCallableReflection, NativeDefinitionError, NativeDefinitionLimits, NativeDefinitionStore,
-    NativeDefinitionView, NativeMethodSnapshot, NativeSourceReflection,
+    CheckedExternalCallableApplication, CheckedExternalDefinitionProof, FrozenReflectionBindings,
+    NativeAgentMethodView, NativeCallableReflection, NativeDefinitionError, NativeDefinitionLimits,
+    NativeDefinitionStore, NativeDefinitionView, NativeMethodSnapshot, NativeSourceReflection,
 };
 pub use relocation::NativeTypeCorrespondence;
 pub use retention::ReflectionOptions;
-pub(crate) use sources::DefinitionSourceCaptureInput;
 pub use sources::{BodyExposure, DefinitionSourceUnit, DefinitionSources};
+pub(crate) use sources::{DefinitionSourceCaptureInput, SourceRevisionImage, SourceRevisionsImage};
 
 pub use store::{DefinitionCatalog, StaticReflectionView};
 pub(crate) use tools::declared_tools;

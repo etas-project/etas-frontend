@@ -388,7 +388,7 @@ fn validate_item_policies(
         let requested_actions = &trace_spec_summary.requested_actions;
         let coverage = EffectCoverage {
             registry,
-            types: &types.store,
+            types: types.store.as_ref(),
         };
         if action_trace_agrees(&coverage, action_trace, &requested_actions.effects) != Some(true) {
             effects.diagnostics.push(materialize_effect_diagnostic(
@@ -412,7 +412,7 @@ fn validate_item_policies(
         };
         let allow_requested_actions = EffectCoverage {
             registry,
-            types: &types.store,
+            types: types.store.as_ref(),
         }
         .subtract_handled(requested_actions, &item_effect_summary.default_actions);
         let fallback_span = resolve_anchor(hir, &DiagnosticAnchor::Unit(EffectUnit::Item(*item)))
@@ -614,7 +614,7 @@ fn validate_external_method_contract(
     };
     let allowed = EffectCoverage {
         registry,
-        types: &types.store,
+        types: types.store.as_ref(),
     }
     .subtract_handled(&summary.requested_actions, &summary.default_actions);
     let diagnostics = validate_conformances(
@@ -753,7 +753,7 @@ pub(super) fn trace_summary_from_external_metadata(
     let requested_actions = EffectRow::closed(EffectSet::from_iter(requested_actions));
     let coverage = EffectCoverage {
         registry,
-        types: &types.store,
+        types: types.store.as_ref(),
     };
     let agreement = action_trace_agrees(&coverage, &action_trace, &requested_actions.effects);
     if agreement != Some(true) {
@@ -775,7 +775,7 @@ pub(super) fn trace_summary_from_external_metadata(
     let handled_actions = EffectRow::closed(EffectSet::from_iter(handled_actions));
     let allow_requested_actions = EffectCoverage {
         registry,
-        types: &types.store,
+        types: types.store.as_ref(),
     }
     .subtract_handled(&requested_actions, &handled_actions);
     Some(ExternalTraceSummary {
@@ -1443,7 +1443,7 @@ mod tests {
             .unwrap();
         let allow = crate::EffectCoverage {
             registry: &output.artifacts.registry,
-            types: &types.store,
+            types: types.store.as_ref(),
         }
         .subtract_handled(
             &summary.requested_actions,

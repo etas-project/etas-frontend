@@ -17,7 +17,7 @@ impl EffectSemantics<'_> {
         if !intercepted.is_empty() {
             let coverage = EffectCoverage {
                 registry: self.registry,
-                types: &self.types.store,
+                types: self.types.store.as_ref(),
             };
             callback
                 .subtract_handled_effects(&coverage, &intercepted)
@@ -51,7 +51,7 @@ impl EffectSemantics<'_> {
         }
         let coverage = EffectCoverage {
             registry: self.registry,
-            types: &self.types.store,
+            types: self.types.store.as_ref(),
         };
         let mut handled = EffectSet::new();
         for action in callback

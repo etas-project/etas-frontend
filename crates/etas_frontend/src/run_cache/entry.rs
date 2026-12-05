@@ -34,7 +34,7 @@ struct Entry {
 // Checking-only imported signatures and behavior tables live in the SDK. Keep
 // the declaration coordinates needed for linked method proofs in the entry.
 #[derive(Serialize, Deserialize)]
-struct RuntimeInterface {
+pub(super) struct RuntimeInterface {
     descriptors: Arc<etas_code::descriptor::DefinitionDescriptorSet>,
     origins: etas_code::identity::PackageDefinitionOrigins,
     package: crate::ProjectExternalPackageInput,
@@ -44,7 +44,10 @@ struct RuntimeInterface {
 }
 
 impl RuntimeInterface {
-    fn capture(interface: &StandardLibraryInterface, checked: &CheckedProgramData) -> Option<Self> {
+    pub(super) fn capture(
+        interface: &StandardLibraryInterface,
+        checked: &CheckedProgramData,
+    ) -> Option<Self> {
         let mut descriptors = interface.descriptors.clone();
         if !checked.requires_definition_catalog()
             && checked.standard_library.as_ref().is_none_or(|sdk| {
@@ -72,7 +75,16 @@ impl RuntimeInterface {
         })
     }
 
-    fn restore(self) -> Option<Arc<StandardLibraryInterface>> {
+    pub(super) fn capture_compiler(interface: &StandardLibraryInterface) -> Option<Self> {
+        Some(Self {
+            descriptors: interface.descriptors.clone(),
+            origins: interface.origins.clone(),
+            package: interface.package.clone(),
+            modules: interface.modules.clone(),
+            metadata: serde_json::to_vec(&interface.metadata).ok()?,
+        })
+    }
+    pub(super) fn restore(self) -> Option<Arc<StandardLibraryInterface>> {
         Some(Arc::new(StandardLibraryInterface {
             descriptors: self.descriptors,
             origins: self.origins,
@@ -181,7 +193,23 @@ impl LinkedSdk {
     }
 }
 
+/// Backend-owned execution payload plus the dependency revisions needed to
+/// validate the cache before opening any SDK or compiler tables.
+#[derive(Serialize, Deserialize)]
+pub struct RuntimeEntryPayload {
+    pub dependencies: BTreeSet<crate::ExternalPackageId>,
+    pub payload: Vec<u8>,
+}
+
 impl RunEntryCache {
+    pub fn load_execution_image(&self, profile: &ProfileHandle) -> Option<RuntimeEntryPayload> {
+        let _span = profile.span("run.load_execution_image", "driver");
+        let bytes = self.0.read("execution", self.0.inputs)?;
+        let (image, used) =
+            bincode::serde::decode_from_slice(&bytes, bincode::config::standard()).ok()?;
+        (used == bytes.len()).then_some(image)
+    }
+
     pub fn new(
         directory: PathBuf,
         build: &str,
@@ -236,15 +264,19 @@ impl RunEntryCache {
         diagnostics: &[etas_core::Diagnostic],
         profile: &ProfileHandle,
     ) -> Option<()> {
-        if !self.0.can_write() || !eligible(checked) {
+        if !self.0.can_write() {
             return None;
         }
         let _span = profile.span("run.store_entry", "driver");
-        let pending = PendingEntry::capture(checked, interface, diagnostics, profile)?;
-        self.attach(
-            checked,
-            EntryPlans::Building(std::sync::Mutex::new(Some(pending))),
-        );
+        let _ = interface;
+        let cache = RunPreparationCache {
+            entry: None,
+            diagnostics: Arc::new(diagnostics.to_vec()),
+            owner: Default::default(),
+            ..self.0.clone()
+        };
+        Arc::make_mut(checked).entry_run_cache = Some(cache.clone());
+        cache.set_owner(checked);
         Some(())
     }
 
@@ -648,7 +680,7 @@ struct CompilerProofSections<'a> {
 
 const MAX_SECTION_BYTES: usize = 512 * 1024 * 1024;
 
-pub(super) fn pack(bytes: &[u8], section: &str, profile: &ProfileHandle) -> Option<Vec<u8>> {
+pub(crate) fn pack(bytes: &[u8], section: &str, profile: &ProfileHandle) -> Option<Vec<u8>> {
     if bytes.len() > MAX_SECTION_BYTES {
         return None;
     }
@@ -667,7 +699,7 @@ pub(super) fn pack(bytes: &[u8], section: &str, profile: &ProfileHandle) -> Opti
     Some(packed)
 }
 
-pub(super) fn unpack(bytes: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn unpack(bytes: &[u8]) -> Option<Vec<u8>> {
     let size = usize::try_from(zstd::zstd_safe::get_frame_content_size(bytes).ok()??).ok()?;
     if size > MAX_SECTION_BYTES {
         return None;
@@ -823,6 +855,23 @@ impl etas_core::memory::RetainedSize for EntryPlans {
         if let Self::Ready { sdk, caller } = self {
             sdk.visit_retained(visitor);
             caller.visit_retained(visitor);
+        }
+    }
+}
+
+impl RunPreparationCache {
+    pub fn write_execution_image(
+        &self,
+        dependencies: &BTreeSet<crate::ExternalPackageId>,
+        payload: &[u8],
+    ) {
+        if !self.can_write() {
+            return;
+        }
+        if let Ok(bytes) =
+            bincode::serde::encode_to_vec((dependencies, payload), bincode::config::standard())
+        {
+            self.write("execution", self.inputs, &bytes);
         }
     }
 }

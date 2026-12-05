@@ -98,6 +98,77 @@ pub(crate) struct DefinitionSourceCaptureInput<'a> {
     pub original: Option<&'a DefinitionSources>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct SourceRevisionImage {
+    pub slot: AstBodyRef,
+    pub declaration: Span,
+    pub callable: etas_code::CallableId,
+    pub syntax: crate::code::service::NativeSyntaxImage,
+    pub relocated_source: SourceId,
+    pub stable_source_key: Option<etas_code::StableSourceKey>,
+    pub unchanged: bool,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct SourceRevisionsImage {
+    revisions: HashMap<Span, usize>,
+    overlays: HashMap<HirItemId, usize>,
+}
+
+impl SourceRevisionImage {
+    pub(crate) fn capture(body: &crate::code::draft::NativeBodyRevision) -> Self {
+        Self {
+            slot: body.slot.clone(),
+            declaration: body.declaration,
+            callable: body.callable.clone(),
+            syntax: body.syntax_image.clone(),
+            relocated_source: body.relocated.source().id,
+            stable_source_key: body.stable_source_key.clone(),
+            unchanged: body.unchanged,
+        }
+    }
+    pub(crate) fn restore(
+        self,
+        syntax: &crate::code::service::NativeCodeSyntaxOperations,
+    ) -> Result<Arc<crate::code::draft::NativeBodyRevision>, String> {
+        let body = syntax
+            .restore_body_image(self.syntax.clone())
+            .map_err(|error| error.to_string())?;
+        let relocated = syntax
+            .relocate_body(&body, self.relocated_source)
+            .map_err(|error| error.to_string())?;
+        Ok(Arc::new(crate::code::draft::NativeBodyRevision {
+            slot: self.slot,
+            declaration: self.declaration,
+            syntax: body,
+            callable: self.callable,
+            syntax_image: self.syntax,
+            relocated,
+            stable_source_key: self.stable_source_key,
+            unchanged: self.unchanged,
+        }))
+    }
+}
+impl SourceRevisionsImage {
+    pub(crate) fn restore(
+        self,
+        target: &mut DefinitionSources,
+        reader: &mut crate::run_cache::compiler::CompilerContextReader,
+    ) -> Result<(), String> {
+        target.revisions = self
+            .revisions
+            .into_iter()
+            .map(|(span, index)| reader.body_revision(index).map(|body| (span, body)))
+            .collect::<Result<_, _>>()?;
+        target.overlaid_bodies = self
+            .overlays
+            .into_iter()
+            .map(|(item, index)| reader.body_revision(index).map(|body| (item, body)))
+            .collect::<Result<_, _>>()?;
+        Ok(())
+    }
+}
+
 impl DefinitionSources {
     pub(crate) fn installed(
         sources: Arc<SourceSet>,
@@ -137,6 +208,31 @@ impl DefinitionSources {
         self.exposure.clone()
     }
 
+    pub(crate) fn compiler_body_slots(&self) -> std::collections::BTreeMap<HirItemId, AstBodyRef> {
+        self.bodies
+            .iter()
+            .map(|(item, body)| (*item, body.clone()))
+            .collect()
+    }
+    pub(crate) fn compiler_revisions(
+        &self,
+        writer: &mut crate::run_cache::compiler::CompilerContextWriter,
+    ) -> SourceRevisionsImage {
+        let revisions = self
+            .revisions
+            .iter()
+            .map(|(span, body)| (*span, writer.body_revision(body)))
+            .collect();
+        let overlays = self
+            .overlaid_bodies
+            .iter()
+            .map(|(item, body)| (*item, writer.body_revision(body)))
+            .collect();
+        SourceRevisionsImage {
+            revisions,
+            overlays,
+        }
+    }
     pub(crate) fn library_body_slots(
         &self,
     ) -> Result<std::collections::BTreeMap<HirItemId, AstBodyRef>, &'static str> {

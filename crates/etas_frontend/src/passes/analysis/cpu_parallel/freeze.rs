@@ -90,3 +90,45 @@ fn freezable_type(
         _ => false,
     }
 }
+
+/// Compile the concrete value-freezing property once for the type universe.
+/// A recursive component is freezable exactly when none of its reachable
+/// payloads requires an execution capability or an unresolved type.
+pub fn compiled_freezable_types(store: &TypeStore) -> Vec<bool> {
+    use std::collections::VecDeque;
+    let lookup = etas_types::ty::TypeLookupIndex::new(store);
+    let mut allowed = vec![true; store.len()];
+    let mut parents = vec![Vec::new(); store.len()];
+    let mut rejected = VecDeque::new();
+    for (id, ty) in store.iter() {
+        let children: Option<Vec<TypeId>> = match ty {
+            Type::Primitive(_) | Type::IntegerLiteral { .. } => Some(Vec::new()),
+            Type::Array(inner) | Type::Option(inner) => Some(vec![*inner]),
+            Type::Tuple(fields) => Some(fields.clone()),
+            Type::Record(record) => Some(record.fields.iter().map(|field| field.ty).collect()),
+            Type::Nominal(_) | Type::Applied { .. } => {
+                etas_types::ty::applied_representation_in_store_indexed(store, &lookup, id)
+                    .ok()
+                    .flatten()
+                    .map(|ty| vec![ty])
+            }
+            _ => None,
+        };
+        if let Some(children) = children {
+            for child in children {
+                parents[child.0 as usize].push(id.0 as usize);
+            }
+        } else {
+            allowed[id.0 as usize] = false;
+            rejected.push_back(id.0 as usize);
+        }
+    }
+    while let Some(child) = rejected.pop_front() {
+        for &parent in &parents[child] {
+            if std::mem::replace(&mut allowed[parent], false) {
+                rejected.push_back(parent);
+            }
+        }
+    }
+    allowed
+}

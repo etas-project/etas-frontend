@@ -5,7 +5,10 @@ mod diff;
 mod edit;
 mod external;
 mod external_application;
+mod image;
 mod methods;
+pub(crate) use image::{DefinitionBaseImage, NativeDefinitionImage, RestorationReceiptImage};
+pub use image::{RestoredRevisionReflection, RevisionReflectionImage};
 mod reflect;
 mod restore_external;
 mod source;
@@ -27,11 +30,11 @@ use super::{FrozenDefinitionContract, FrozenDefinitionEnvironment};
 
 pub use bindings::{FrozenReflectionBindings, NativeCallableReflection, NativeSourceReflection};
 pub use external_application::CheckedExternalCallableApplication;
-pub use store::NativeDefinitionStore;
 use store::SourceReflectionKey;
+pub use store::{CheckedExternalDefinitionProof, NativeDefinitionStore};
 pub use view::{NativeAgentMethodView, NativeDefinitionView, NativeMethodSnapshot};
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, serde::Serialize, serde::Deserialize)]
 pub struct NativeDefinitionLimits {
     pub max_retained_objects: usize,
     pub max_retained_bytes: u64,
@@ -110,7 +113,9 @@ enum DefinitionEnvironment {
     Metadata(Arc<etas_code::report::DependencyInfo>),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, etas_core::RetainedSize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, etas_core::RetainedSize,
+)]
 enum DefinitionProvenance {
     Source,
     Metadata,

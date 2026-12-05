@@ -51,7 +51,7 @@ enum Operand {
 }
 
 #[derive(Serialize, Deserialize)]
-pub(super) struct ApplicationImage {
+pub struct ApplicationImage {
     graph: etas_code::descriptor::DescriptorGraphInput,
     operands: Vec<Operand>,
     actions: Vec<CanonicalEffect>,
@@ -60,7 +60,7 @@ pub(super) struct ApplicationImage {
 }
 
 impl ApplicationImage {
-    pub(super) fn capture(app: &CheckedResidualApplication) -> Self {
+    pub fn capture(app: &CheckedResidualApplication) -> Self {
         Self {
             graph: app.type_descriptors.graph().data().clone(),
             operands: app.operands.clone(),
@@ -69,7 +69,7 @@ impl ApplicationImage {
         }
     }
 
-    pub(super) fn bind(
+    pub fn bind(
         self,
         owner: etas_code::residual::identity::ResidualOwnerId,
         limits: etas_code::descriptor::DescriptorLimits,

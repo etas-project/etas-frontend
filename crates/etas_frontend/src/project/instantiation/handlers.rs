@@ -12,7 +12,7 @@ use etas_types::{CallableGenericParamKind, EffectRowRef, TypeId, TypeOutput};
 use super::InstantiationError;
 
 #[derive(Clone, Default, PartialEq, Eq)]
-pub(super) struct Arguments {
+pub(crate) struct Arguments {
     pub types: BTreeMap<TypeId, TypeId>,
     pub rows: HashMap<String, EffectRowRef>,
 }
@@ -72,6 +72,14 @@ fn action(effect: &Effect) -> Option<&ActionRef> {
 
 impl HandlerContexts {
     pub fn new(types: &TypeOutput, effects: &EffectFacts) -> Self {
+        Self::for_checked(&types.facts, &types.store, effects)
+    }
+
+    pub(crate) fn for_checked(
+        types: &etas_types::TypeFacts,
+        store: &etas_types::TypeStore,
+        effects: &EffectFacts,
+    ) -> Self {
         let requests = effects
             .handled_body_requests
             .values()
@@ -82,11 +90,11 @@ impl HandlerContexts {
             .flatten()
             .collect::<BTreeSet<_>>();
         let mut arms = BTreeMap::new();
-        for (arm, handler) in &types.facts.handler_actions {
+        for (arm, handler) in &types.handler_actions {
             let Some(target) = effects.handler_action_effects.get(arm).and_then(action) else {
                 continue;
             };
-            let Some(signature) = types.facts.action_signatures.get(&handler.action_symbol) else {
+            let Some(signature) = types.action_signatures.get(&handler.action_symbol) else {
                 continue;
             };
             if signature.generic_params.is_empty() {
@@ -127,7 +135,7 @@ impl HandlerContexts {
                         .chain(std::iter::once((&signature.output, &actual.output)))
                     {
                         let inferred = etas_types::solver::effect_row::infer_bindings_from_types(
-                            &types.store,
+                            store,
                             *expected,
                             *actual,
                             &names,
@@ -154,7 +162,7 @@ impl HandlerContexts {
         Self { arms }
     }
 
-    pub(super) fn at(
+    pub(crate) fn at(
         &self,
         hir: &HirRevision,
         site: HirExprId,

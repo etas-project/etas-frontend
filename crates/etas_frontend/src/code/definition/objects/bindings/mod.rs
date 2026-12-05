@@ -16,6 +16,8 @@ use etas_code::{
 use etas_hir::{HirExprId, HirItemId, HirModuleId};
 
 mod build;
+mod image;
+pub(super) use image::ReflectionBindingsImage;
 
 pub enum NativeSourceReflection {
     Agent(DefinitionRef),
@@ -30,6 +32,7 @@ pub struct NativeCallableReflection {
     pub method_snapshot: Option<super::NativeMethodSnapshot>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 enum SourceTarget {
     CallableValue,
     Agent {
@@ -44,6 +47,7 @@ enum SourceTarget {
     ExternalAgent(Box<super::super::external::ExternalAgent>),
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Binding {
     candidate_agent: Option<HirItemId>,
     access: Option<HirModuleId>,

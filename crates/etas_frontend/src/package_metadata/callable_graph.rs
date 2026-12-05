@@ -1,13 +1,13 @@
 use super::{PackageMetadataError, ProjectMetadataProjection};
 use crate::CheckedProject;
 
-#[derive(Clone, etas_core::RetainedSize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize, etas_core::RetainedSize)]
 pub(crate) struct CheckedCallableGraph {
     pub graph: std::sync::Arc<etas_package_metadata::CallableValueGraph>,
     pub origins: Vec<CallableGraphOrigin>,
 }
 
-#[derive(Clone, etas_core::RetainedSize)]
+#[derive(Clone, serde::Serialize, serde::Deserialize, etas_core::RetainedSize)]
 pub(crate) enum CallableGraphOrigin {
     Native {
         unit: etas_effects::EffectUnit,

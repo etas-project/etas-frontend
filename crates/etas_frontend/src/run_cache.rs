@@ -10,9 +10,11 @@ mod method_sites;
 pub(crate) use callable_proofs::ArchivedCallableProofs;
 pub(crate) use item_summaries::ArchivedItemSummaries;
 pub(crate) use method_sites::{pack_method_index, unpack_method_index};
-mod entry;
+pub(crate) mod compiler;
+pub(crate) mod entry;
 mod revision;
-pub use entry::{CachedRunEntry, RunEntryCache};
+pub use compiler::CompilerContextImage;
+pub use entry::{CachedRunEntry, RunEntryCache, RuntimeEntryPayload};
 
 use crate::{CheckedProgramData, DiskCacheAccess, StandardLibrary};
 use std::{
@@ -28,6 +30,7 @@ use std::{
 #[derive(Clone, Debug)]
 pub struct RunPreparationCache {
     inputs: blake3::Hash,
+    diagnostics: Arc<Vec<etas_core::Diagnostic>>,
     entry: Option<Arc<entry::EntryPlans>>,
     slot: PathBuf,
     owner: Arc<OnceLock<std::sync::Weak<CheckedProgramData>>>,
@@ -43,10 +46,15 @@ impl etas_core::memory::RetainedSize for RunPreparationCache {
 }
 
 impl RunPreparationCache {
+    pub fn entry_diagnostics(&self) -> &[etas_core::Diagnostic] {
+        &self.diagnostics
+    }
+
     fn from_slot(slot: PathBuf, inputs: blake3::Hash, access: DiskCacheAccess) -> Self {
         Self {
             slot,
             inputs,
+            diagnostics: Arc::default(),
             access,
             entry: None,
             owner: Default::default(),

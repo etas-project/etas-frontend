@@ -93,6 +93,9 @@ impl DefinitionCatalog {
     ) -> Result<etas_code::descriptor::DefinitionDescriptorSet, ProjectionError> {
         super::collect::build_exported(checked, origins, identities, limits, selection)
     }
+    pub(crate) fn checked_origins(&self) -> &DefinitionOrigins {
+        &self.origins
+    }
     pub fn checked_program(&self) -> &crate::CheckedProgram {
         &self.checked
     }

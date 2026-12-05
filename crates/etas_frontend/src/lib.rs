@@ -6,7 +6,7 @@ pub mod library_hir;
 mod optimization;
 mod output;
 mod run_cache;
-pub use run_cache::{CachedRunEntry, RunEntryCache, RunPreparationCache};
+pub use run_cache::{CachedRunEntry, CompilerContextImage, RunEntryCache, RunPreparationCache};
 mod package_metadata;
 mod passes;
 mod pipeline;
@@ -81,17 +81,18 @@ pub use project::{
     AffectedModuleSet, AppliedCallableBehavior, AstBodyRef, AstImportRef, AstItemKind, AstItemRef,
     CallableApplicationError, CallableBehaviorError, CatalogModuleOrigin, CatalogModuleOriginKind,
     CheckedCallableApplication, CheckedCallableInstance, CheckedCallableRoot,
-    CheckedExecutionReachability, CheckedReachabilityError, ExportTable, ExportedItem,
-    FsSourceLoader, HirBodyBindings, HirExprPathResolution, HirItemBindings, HirOutput,
-    HirPathResolution, ImportEdge, ImportGraph, ImportTarget, LoadedProjectInput, ModuleCatalog,
-    ModuleExport, ModuleExportTable, ModuleExportTarget, ModuleIndex, ModuleInfo, ModuleKey,
-    ModuleNamespaceNode, ModuleNamespaceTree, ModuleOrigin, ModulePart, ModuleRecord,
-    ModuleTopoOrder, ParseOutput, ParsedSource, ProjectSourceLoadOptions, ProjectSourceLoadScope,
-    ProjectSourceLoader, ReExport, ReachabilityFacts, ResolvedImport, ResolvedImports,
-    ResolvedModulePath, ResolvedModuleTarget, ResolvedPaths, ResolvedWildcardImport,
-    RuntimeSourceReason, RuntimeSourceReasonKind, RuntimeSourceRequirement,
-    RuntimeSourceRequirements, SemanticDependency, SourceBundle, SourceFile, SourceInput,
-    SourceKind, SourceLoader, SourceSet, UnitKind, UnitNode, UnitTarget, UnitTree,
+    CheckedExecutionBindings, CheckedExecutionReachability, CheckedReachabilityError,
+    ExecutionLoweringInputs, ExportTable, ExportedItem, FsSourceLoader, HirBodyBindings,
+    HirExprPathResolution, HirItemBindings, HirOutput, HirPathResolution, ImportEdge, ImportGraph,
+    ImportTarget, LoadedProjectInput, ModuleCatalog, ModuleExport, ModuleExportTable,
+    ModuleExportTarget, ModuleIndex, ModuleInfo, ModuleKey, ModuleNamespaceNode,
+    ModuleNamespaceTree, ModuleOrigin, ModulePart, ModuleRecord, ModuleTopoOrder, ParseOutput,
+    ParsedSource, ProjectSourceLoadOptions, ProjectSourceLoadScope, ProjectSourceLoader, ReExport,
+    ReachabilityFacts, ResolvedImport, ResolvedImports, ResolvedModulePath, ResolvedModuleTarget,
+    ResolvedPaths, ResolvedWildcardImport, RuntimeSourceReason, RuntimeSourceReasonKind,
+    RuntimeSourceRequirement, RuntimeSourceRequirements, SemanticDependency, SourceBundle,
+    SourceFile, SourceInput, SourceKind, SourceLoader, SourceSet, UnitKind, UnitNode, UnitTarget,
+    UnitTree,
 };
 pub use residual::{
     CheckedResidualApplication, CheckedResidualBinding, CheckedResidualPlan, CheckedResidualPlans,
@@ -117,7 +118,7 @@ pub use passes::{
     ContinuationTransferFact, ContinuationTransferId, ResourceConflict, ResourceGuardCall,
     ResourceGuardCallablePlan, ResourceGuardPlan, ResourceValueSelector, RuntimeResourceSelector,
     SchedulingDecision, TaskAwaitFact, TaskBranchFact, TaskBranchShape, TaskScopeFact, TaskSiteId,
-    TaskStartFact,
+    TaskStartFact, compiled_freezable_types,
 };
 pub use passes::{
     CpuCallableOrigin, CpuCaptureContract, CpuFreezeContract, CpuParallelEligibilityFact,
@@ -282,3 +283,7 @@ fn diagnostic_record(diagnostic: &Diagnostic, options: DiagnosticDumpOptions) ->
         },
     }
 }
+
+pub use residual::{ResidualApplicationImage, ResidualPlanImage};
+
+pub use run_cache::RuntimeEntryPayload;

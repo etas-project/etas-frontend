@@ -1,10 +1,10 @@
 use super::*;
 use etas_code::syntax::{RETAINED_BODY_SOURCE_SCHEMA, RetainedBodyForm as F, RetainedBodySource};
 
-#[derive(Clone, Debug, etas_core::RetainedSize)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, etas_core::RetainedSize)]
 pub(super) struct RetainedBodyOrigin {
     schema: u32,
-    form: F,
+    pub(super) form: F,
     source_unit: CodeFingerprint,
     source_length: u64,
     source_start: u64,

@@ -169,6 +169,9 @@ impl SourceBodySyntax {
     pub fn program(&self) -> &Arc<Parse<ast::Program>> {
         &self.program
     }
+    pub fn selection(&self) -> ProgramBodySelection {
+        self.selection
+    }
     pub fn content_span(&self) -> Span {
         self.content
     }

@@ -21,6 +21,7 @@ pub use concurrency::AnalyzeConcurrencyPass;
 pub use cpu_parallel::{
     AnalyzeCpuParallelEligibilityPass, CpuCallableOrigin, CpuCaptureContract, CpuFreezeContract,
     CpuParallelEligibilityFact, CpuParallelEligibilityFacts, CpuParallelRejection,
+    compiled_freezable_types,
 };
 mod method_origins;
 mod session_lease;

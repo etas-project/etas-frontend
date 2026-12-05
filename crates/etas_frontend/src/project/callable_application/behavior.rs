@@ -15,6 +15,34 @@ pub struct AppliedCallableBehavior {
     summary: Arc<EffectSummary>,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct AppliedBehaviorImage {
+    application: super::CallableApplicationImage,
+    summary: Arc<EffectSummary>,
+}
+impl AppliedCallableBehavior {
+    pub(crate) fn compiler_image(
+        &self,
+        writer: &mut crate::run_cache::compiler::CompilerContextWriter,
+    ) -> Result<AppliedBehaviorImage, String> {
+        Ok(AppliedBehaviorImage {
+            application: self.application.compiler_image(writer)?,
+            summary: self.summary.clone(),
+        })
+    }
+}
+impl AppliedBehaviorImage {
+    pub(crate) fn restore(
+        self,
+        reader: &mut crate::run_cache::compiler::CompilerContextReader,
+    ) -> Result<AppliedCallableBehavior, String> {
+        Ok(AppliedCallableBehavior {
+            application: self.application.restore(reader)?,
+            summary: self.summary,
+        })
+    }
+}
+
 #[derive(Debug)]
 pub enum CallableBehaviorError {
     MissingSummary(etas_hir::HirItemId),

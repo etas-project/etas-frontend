@@ -47,6 +47,46 @@ pub struct CheckedExternalCallableApplication {
     signature: CallableSignature,
 }
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(super) struct ExternalApplicationImage {
+    program: usize,
+    expression: HirExprId,
+    callable: CallableId,
+    package: Option<crate::ExternalPackageId>,
+    arguments: Vec<CallableGenericArg>,
+    signature: CallableSignature,
+}
+impl CheckedExternalCallableApplication {
+    pub(super) fn compiler_image(
+        &self,
+        writer: &mut crate::run_cache::compiler::CompilerContextWriter,
+    ) -> Result<ExternalApplicationImage, String> {
+        Ok(ExternalApplicationImage {
+            program: writer.program(&self.program)?,
+            expression: self.expression,
+            callable: self.callable.clone(),
+            package: self.package,
+            arguments: self.arguments.clone(),
+            signature: self.signature.clone(),
+        })
+    }
+}
+impl ExternalApplicationImage {
+    pub(super) fn restore(
+        self,
+        reader: &mut crate::run_cache::compiler::CompilerContextReader,
+    ) -> Result<CheckedExternalCallableApplication, String> {
+        Ok(CheckedExternalCallableApplication {
+            program: reader.program(self.program)?,
+            expression: self.expression,
+            callable: self.callable,
+            package: self.package,
+            arguments: self.arguments,
+            signature: self.signature,
+        })
+    }
+}
+
 impl CheckedExternalCallableApplication {
     pub fn program(&self) -> &CheckedProgram {
         &self.program

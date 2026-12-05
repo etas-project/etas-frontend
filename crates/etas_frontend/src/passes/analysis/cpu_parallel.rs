@@ -21,7 +21,7 @@ mod closures;
 mod freeze;
 mod origin;
 mod work;
-pub use freeze::{CpuCaptureContract, CpuFreezeContract};
+pub use freeze::{CpuCaptureContract, CpuFreezeContract, compiled_freezable_types};
 pub use origin::CpuCallableOrigin;
 
 #[derive(

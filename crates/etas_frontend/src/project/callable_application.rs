@@ -10,6 +10,7 @@ use super::instantiation::{NativeGenericArgument, normalized_row, signature};
 use crate::{CheckedProgram, CheckedProgramData};
 
 mod behavior;
+pub(crate) use behavior::AppliedBehaviorImage;
 pub use behavior::{AppliedCallableBehavior, CallableBehaviorError};
 
 /// Native instantiation evidence, pinned to its checked type universe. This is
@@ -22,6 +23,46 @@ pub struct CheckedCallableApplication {
     owner_bindings: Vec<(TypeId, TypeId)>,
     signature: CallableSignature,
     presented_type: Option<TypeId>,
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct CallableApplicationImage {
+    program: usize,
+    owner: HirItemId,
+    arguments: Vec<CallableGenericArg>,
+    owner_bindings: Vec<(TypeId, TypeId)>,
+    signature: CallableSignature,
+    presented_type: Option<TypeId>,
+}
+impl CheckedCallableApplication {
+    pub(crate) fn compiler_image(
+        &self,
+        writer: &mut crate::run_cache::compiler::CompilerContextWriter,
+    ) -> Result<CallableApplicationImage, String> {
+        Ok(CallableApplicationImage {
+            program: writer.program(&self.program)?,
+            owner: self.owner,
+            arguments: self.arguments.clone(),
+            owner_bindings: self.owner_bindings.clone(),
+            signature: self.signature.clone(),
+            presented_type: self.presented_type,
+        })
+    }
+}
+impl CallableApplicationImage {
+    pub(crate) fn restore(
+        self,
+        reader: &mut crate::run_cache::compiler::CompilerContextReader,
+    ) -> Result<CheckedCallableApplication, String> {
+        Ok(CheckedCallableApplication {
+            program: reader.program(self.program)?,
+            owner: self.owner,
+            arguments: self.arguments,
+            owner_bindings: self.owner_bindings,
+            signature: self.signature,
+            presented_type: self.presented_type,
+        })
+    }
 }
 
 /// Instance keys already solved by the compiler, borrowed while lowering an

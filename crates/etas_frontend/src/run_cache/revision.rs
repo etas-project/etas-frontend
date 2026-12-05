@@ -55,21 +55,89 @@ impl Revision {
         p: &crate::CheckedProgram,
         profile: &ProfileHandle,
     ) -> Option<(Self, Vec<u8>, Vec<u8>)> {
+        Self::capture_mode(p, profile, false, None).ok()
+    }
+
+    pub(super) fn capture_compiler(
+        p: &crate::CheckedProgram,
+        profile: &ProfileHandle,
+        origins: Option<
+            &std::collections::HashMap<
+                etas_hir::HirModuleId,
+                crate::code::identity::SourceModuleOrigin,
+            >,
+        >,
+    ) -> Result<Self, String> {
+        Self::capture_mode(p, profile, true, origins).map(|(revision, _, _)| revision)
+    }
+
+    fn capture_mode(
+        p: &crate::CheckedProgram,
+        profile: &ProfileHandle,
+        compiler: bool,
+        origins: Option<
+            &std::collections::HashMap<
+                etas_hir::HirModuleId,
+                crate::code::identity::SourceModuleOrigin,
+            >,
+        >,
+    ) -> Result<(Self, Vec<u8>, Vec<u8>), String> {
         let sources = p.definition_sources.source_set();
         let mut hir = p.hir.program().clone();
         // Execution and diagnostics use forward origins. The inverse syntax
         // indexes belong to frontend/editor queries.
-        hir.source_map.syntax_nodes = Default::default();
-        hir.source_map.syntax_to_hir = Default::default();
-        let proofs = super::ArchivedEffects::capture(p, profile)?;
-        let (types, method_sites) = super::method_sites::separate(p, profile)?;
-        Some((
+        if !compiler {
+            hir.source_map.syntax_nodes = Default::default();
+            hir.source_map.syntax_to_hir = Default::default();
+        }
+        let proofs = if compiler {
+            Vec::new()
+        } else {
+            super::ArchivedEffects::capture(p, profile)
+                .ok_or("cannot archive executable Effect proofs")?
+        };
+        let (types, method_sites) = if compiler {
+            (
+                p.compiler_types_with_callable_symbols()
+                    .map_err(|e| format!("compiler type archive: {e:?}"))?,
+                Vec::new(),
+            )
+        } else {
+            super::method_sites::separate(p, profile).ok_or("cannot archive method sites")?
+        };
+        let effects = if compiler {
+            let mut facts = p
+                .compiler_effects()
+                .map_err(|e| format!("compiler Effect archive: {e:?}"))?
+                .as_ref()
+                .clone();
+            let proof = p
+                .compiler_callable_proofs()
+                .map_err(|e| format!("compiler callable proofs: {e:?}"))?;
+            facts.callable_environments = proof.environments.clone();
+            facts.captured_callables = proof.captures.clone();
+            facts.callable_references = proof.references.clone();
+            facts.metadata_callables = proof.metadata.clone();
+            facts.item_effects = p
+                .compiler_item_summaries()
+                .map_err(|e| format!("compiler summaries: {e:?}"))?
+                .clone();
+            Arc::new(facts)
+        } else {
+            Arc::default()
+        };
+        Ok((
             Self {
                 hir: Arc::new(hir),
                 types,
                 type_store: p.type_store.clone(),
-                effects: Arc::default(),
-                residual: crate::residual::ResidualImage::capture(p)?,
+                effects,
+                residual: if compiler {
+                    crate::residual::ResidualImage::capture_compiler(p)
+                } else {
+                    crate::residual::ResidualImage::capture(p)
+                }
+                .ok_or("cannot archive compiler monitor plans")?,
                 effect_registry: p.effect_registry.clone(),
                 instances: p.native_instantiations.clone(),
                 concurrency: p.concurrency.clone(),
@@ -78,7 +146,10 @@ impl Revision {
                 modules: p.module_index.clone(),
                 items: p.hir_item_bindings.clone(),
                 imports: p.resolved_imports.clone(),
-                reflection: p.reflection_targets.library_paths(&p.hir).ok()?,
+                reflection: p
+                    .reflection_targets
+                    .library_paths(&p.hir)
+                    .map_err(|e| format!("compiler reflection paths: {e:?}"))?,
                 top_level_lets: p.top_level_lets.clone(),
                 entry: p.entry_fact.clone(),
                 reachability: p.reachability.clone(),
@@ -86,7 +157,7 @@ impl Revision {
                 options: p.compile_options.clone(),
                 kernels: p.kernels.clone(),
                 optimization: p.optimization_report.clone(),
-                env: Environment::capture(p)?,
+                env: Environment::capture(p).ok_or("cannot archive compiler environment")?,
                 environment_fingerprint: p.project_environment_fingerprint.clone(),
                 external_modules_fingerprint: sources.external_modules_fingerprint.clone(),
                 stable_source_keys: sources.stable_source_keys.clone(),
@@ -103,9 +174,19 @@ impl Revision {
                         kind: s.kind.clone(),
                     })
                     .collect(),
-                bodies: p.definition_sources.library_body_slots().ok()?,
+                bodies: if compiler {
+                    p.definition_sources.compiler_body_slots()
+                } else {
+                    p.definition_sources
+                        .library_body_slots()
+                        .map_err(|e| format!("compiler body slots: {e:?}"))?
+                },
                 exposure: p.definition_sources.installed_exposure(),
-                origins: DefinitionOrigins::checked_source_modules(p).ok()?,
+                origins: match origins {
+                    Some(origins) => origins.clone(),
+                    None => DefinitionOrigins::checked_source_modules(p)
+                        .map_err(|e| format!("compiler source origins: {e:?}"))?,
+                },
             },
             proofs,
             method_sites,

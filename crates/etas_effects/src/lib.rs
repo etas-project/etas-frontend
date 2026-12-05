@@ -22,10 +22,10 @@ pub use effect::{
     CONSOLE_TAG, CoreEffect, DependencyEffectAction, DependencyEffectExtension,
     DependencyEffectMetadata, DependencyEffectTag, DependencySourceEffectBinding, ERROR_TAG,
     Effect, EffectActionArgKind, EffectActionId, EffectActionSig, EffectCoverage, EffectRegistry,
-    EffectRow, EffectSet, EffectTag, EffectTagId, EffectVarId, ExtensionGraph, FILE_IO_TAG,
-    HUMAN_TAG, MEMORY_READ_ACTION, MEMORY_TAG, MEMORY_WRITE_ACTION, MemoryPlaceDecl, NETWORK_TAG,
-    SECRET_TAG, TIME_TAG, ToolProviderBindingMetadata, UnresolvedDependencyEffectExtension,
-    effect_var_id_from_name,
+    EffectRow, EffectSet, EffectTag, EffectTagId, EffectTypeRelation, EffectVarId, ExtensionGraph,
+    FILE_IO_TAG, HUMAN_TAG, MEMORY_READ_ACTION, MEMORY_TAG, MEMORY_WRITE_ACTION, MemoryPlaceDecl,
+    NETWORK_TAG, SECRET_TAG, TIME_TAG, ToolProviderBindingMetadata,
+    UnresolvedDependencyEffectExtension, effect_var_id_from_name,
 };
 pub use facts::{
     BodyEffectOutput, ContinuationTransferFact, EffectAcknowledgement, EffectAnalysisOutput,

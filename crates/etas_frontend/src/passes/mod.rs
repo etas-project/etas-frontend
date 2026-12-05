@@ -29,7 +29,7 @@ pub use analysis::{
     PrepareDirectInvocationTypesPass, PrepareEffectRegistryPass, PrepareInvocationTypesPass,
     RetainDefinitionSourcesPass, ReuseTypeBodyFactsPass, RunEffectPipelinePass, TypeCheckBodyPass,
     ValidateExternalEnvironmentPass, ValidateHandlerInstantiationsPass,
-    ValidateItemAnnotationsPass, ValidateTopLevelLetPass,
+    ValidateItemAnnotationsPass, ValidateTopLevelLetPass, compiled_freezable_types,
 };
 pub use dependency::{
     CompleteEffectRuntimeReachabilityPass, CompleteTypedAnalysisReachabilityPass,
