@@ -181,7 +181,7 @@ impl EffectSemantics<'_> {
         self.trace_argument_origins_at(&binding, state, call)
     }
 
-    fn bound_input_paths(
+    pub(super) fn bound_input_paths(
         &self,
         sources: &BTreeSet<LatentSource>,
         bindings: &TraceArgumentBindings,
@@ -191,6 +191,18 @@ impl EffectSemantics<'_> {
             let Some(target) = target(*source) else {
                 continue;
             };
+            let (root, prefix) = self
+                .parameter_projection_target(target)
+                .unwrap_or((target, Vec::new()));
+            for candidate in bindings.keys() {
+                if let Some((base, path)) = self.parameter_projection_target(*candidate)
+                    && base == root
+                    && let Some(suffix) = path.strip_prefix(prefix.as_slice())
+                    && !suffix.is_empty()
+                {
+                    paths.insert(suffix.to_vec());
+                }
+            }
             match bindings.get(&target) {
                 Some(Binding::Expression(expr)) => {
                     if let Some(ty) = self.types.facts.expr_types.get(expr) {
@@ -242,6 +254,15 @@ impl EffectSemantics<'_> {
                 _ => {}
             }
         }
+        let prefixes = paths
+            .iter()
+            .flat_map(|path| {
+                (1..path.len())
+                    .filter(|length| matches!(path[length - 1], Step::Field(_)))
+                    .map(|length| path[..length].to_vec())
+            })
+            .collect::<Vec<_>>();
+        paths.extend(prefixes);
         Ok(paths)
     }
 

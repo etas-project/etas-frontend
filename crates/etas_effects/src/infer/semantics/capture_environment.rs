@@ -585,6 +585,41 @@ impl EffectSemantics<'_> {
         for (id, original) in originals {
             let mut parameters = BTreeMap::new();
             for (parameter, sources) in original.parameters {
+                // Preserve the actual argument's payload positions before its
+                // root origins are joined, including fields hidden by a generic.
+                for source in &sources {
+                    let source_target = match source {
+                        LatentSource::Parameter { symbol, .. } => {
+                            ParameterCallTarget::Native(*symbol)
+                        }
+                        LatentSource::Projection(id) => ParameterCallTarget::Projection(*id),
+                        _ => continue,
+                    };
+                    for path in self.bound_input_paths(&[*source].into(), bindings)? {
+                        let selected = self
+                            .intern_external_parameter_projection(source_target, path.clone())
+                            .ok_or_else(|| {
+                                invalid("captured input projection has no checked identity")
+                            })?;
+                        if let Some(binding) = self.trace_argument(
+                            selected,
+                            "captured input payload",
+                            bindings,
+                            state,
+                        )? {
+                            let origins = self.trace_argument_origins(&binding, state)?;
+                            let selected = self
+                                .intern_external_parameter_projection(parameter, path)
+                                .ok_or_else(|| {
+                                    invalid("captured payload projection has no checked identity")
+                                })?;
+                            parameters
+                                .entry(selected)
+                                .or_insert_with(BTreeSet::new)
+                                .extend(origins);
+                        }
+                    }
+                }
                 let mut resolved = BTreeSet::new();
                 for source in sources {
                     match source {

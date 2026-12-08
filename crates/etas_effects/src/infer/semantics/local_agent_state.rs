@@ -308,7 +308,17 @@ impl EffectSemantics<'_> {
             .filter_map(|(owner, path)| (*owner == allocation).then_some(path.clone()))
             .collect::<Vec<_>>();
         let updates = self.agent_state_at_return(site, callee, summary, state, paths)?;
-        for (path, origins) in updates {
+        for (path, mut origins) in updates {
+            // Only a successful request commits its pending state. A caught
+            // failure can preserve the preceding committed value instead.
+            if !summary
+                .exits
+                .as_ref()
+                .is_some_and(crate::CallableExitSummary::returns_only)
+                && let Some(previous) = state.agent_state.get(&(allocation, path.clone()))
+            {
+                origins.extend(previous);
+            }
             state.agent_state.insert((allocation, path), origins);
         }
         Ok(())

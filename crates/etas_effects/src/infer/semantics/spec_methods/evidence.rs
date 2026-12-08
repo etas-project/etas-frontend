@@ -771,13 +771,23 @@ impl EffectSemantics<'_> {
             .unit_params(EffectUnit::Item(item))
             .ok_or_else(|| invalid("method implementation parameters are missing"))?;
         let mut parameters = BTreeMap::new();
-        for (position, symbol) in params.iter().enumerate() {
-            if let Some(origins) = snapshot
-                .parameters
-                .get(&ParameterCallTarget::Interface(position as u32))
-            {
-                parameters.insert(ParameterCallTarget::Native(*symbol), origins.clone());
-            }
+        for (target, origins) in &snapshot.parameters {
+            let (root, path) = self
+                .parameter_projection_target(*target)
+                .unwrap_or((*target, Vec::new()));
+            let ParameterCallTarget::Interface(position) = root else {
+                continue;
+            };
+            let symbol = *params
+                .get(position as usize)
+                .ok_or_else(|| invalid("method argument has no implementation parameter"))?;
+            let target = if path.is_empty() {
+                ParameterCallTarget::Native(symbol)
+            } else {
+                self.intern_external_parameter_projection(ParameterCallTarget::Native(symbol), path)
+                    .ok_or_else(|| invalid("method argument projection has no checked identity"))?
+            };
+            parameters.insert(target, origins.clone());
         }
         let environment = CallableEnvironmentId {
             generic_context: CallableEnvironment::generic_identity(&generics),

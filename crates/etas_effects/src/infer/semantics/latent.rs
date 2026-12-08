@@ -112,6 +112,21 @@ impl EffectSemantics<'_> {
                 if let Some(sources) = self.known_projection_sources(state, expr, &[]) {
                     return Some(sources.into_iter().collect());
                 }
+                if let Some(paths) = self
+                    .types
+                    .facts
+                    .expr_types
+                    .get(&expr)
+                    .and_then(|ty| self.value_payload_paths(*ty))
+                    .filter(|paths| !paths.is_empty())
+                    && let Some(sources) =
+                        paths.iter().try_fold(BTreeSet::new(), |mut sources, path| {
+                            sources.extend(self.known_projection_sources(state, expr, path)?);
+                            Some(sources)
+                        })
+                {
+                    return Some(sources.into_iter().collect());
+                }
                 if self.checked_empty_constructor_value(expr, symbol) {
                     return Some(Vec::new());
                 }

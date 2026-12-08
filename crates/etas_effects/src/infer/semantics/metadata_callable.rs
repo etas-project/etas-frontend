@@ -710,7 +710,7 @@ impl EffectSemantics<'_> {
         let mut result = BTreeSet::new();
         for (sources, suffix) in selected {
             let found = self
-                .metadata_value_sources(
+                .metadata_projected_sources(
                     MetadataCallBindings {
                         key: Some(source.graph),
                         scope: CallableValueScope::Value(source.value),
@@ -721,11 +721,12 @@ impl EffectSemantics<'_> {
                         effect_row_bindings: &[],
                     },
                     sources.as_ref()?,
+                    &suffix,
                     state,
                     application,
                 )
-                .ok()?;
-            result.extend(self.project_value_origins(&found, &suffix, state, application)?);
+                .ok()??;
+            result.extend(found);
         }
         Some(result)
     }
@@ -758,6 +759,37 @@ impl EffectSemantics<'_> {
             state,
             call,
         )?;
+        // A generic result can acquire nested callable payloads only after
+        // instantiation. Select those positions from the checked return recipe
+        // before its aggregate origins are joined.
+        let paths = self
+            .value_payload_paths(self.types.facts.expr_types[&call])
+            .ok_or(EffectSpecializationError::InvalidCallableReturnSources)?;
+        for path in paths {
+            if self.position_payload_carrier(call, &path) {
+                continue;
+            }
+            if let Some(found) = self.metadata_return_projection(source, &path, state, call) {
+                let key = (call, path);
+                let position = state
+                    .local_latent_values
+                    .value_projections
+                    .entry(key.clone())
+                    .or_default();
+                let complete = !found
+                    .iter()
+                    .any(|source| matches!(source, LatentSource::Unavailable { .. }));
+                if complete {
+                    position.retain(|source| !matches!(source, LatentSource::Unavailable { expr } if *expr == call));
+                }
+                position.extend(found.iter().copied());
+                if complete {
+                    self.discovered_call_results
+                        .borrow_mut()
+                        .extend_projection(key, found);
+                }
+            }
+        }
         if let Some(returned) = &node.returned_sources {
             // Receiver, callback and generic arguments are already captured by
             // the checked method application, not a second invocation here.

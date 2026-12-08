@@ -113,6 +113,37 @@ impl EffectSemantics<'_> {
         }
     }
 
+    pub(super) fn metadata_projected_sources(
+        &self,
+        context: super::metadata_callable::MetadataCallBindings<'_>,
+        sources: &[CallableValueSource],
+        suffix: &[Step],
+        state: &EffectState,
+        call: HirExprId,
+    ) -> Result<Option<BTreeSet<LatentSource>>, Error> {
+        let (key, environment, environment_id) =
+            self.bind_metadata_environment(context, state, call)?;
+        let mut solution = InputSolution::default();
+        loop {
+            solution.changed = false;
+            solution.expanded.clear();
+            let result = self.metadata_input_origins(
+                key,
+                Some(sources),
+                suffix,
+                &environment,
+                environment_id,
+                state,
+                call,
+                &mut solution,
+            )?;
+            if !solution.changed {
+                return Ok(result);
+            }
+            self.callable_summaries.borrow_mut().invalidate();
+        }
+    }
+
     pub(super) fn metadata_parameter_origins(
         &self,
         key: CodeFingerprint,

@@ -148,7 +148,20 @@ impl EffectSemantics<'_> {
             .map(ParameterCallTarget::Native)
             .collect::<Vec<_>>();
         let bindings = self.call_trace_bindings(site, &targets, state)?;
-        let proven = summary.exits.as_ref().filter(|exits| exits.returns_only());
+        // Receiver projections describe normal exits. A request rolls failures
+        // back, while a helper can expose partial writes to the pending turn.
+        let request = self
+            .types
+            .facts
+            .checked_method_calls
+            .get(&site.call)
+            .is_some_and(|method| {
+                method.kind == etas_types::facts::methods::MethodCallKind::AgentRequest
+            });
+        let proven = summary
+            .exits
+            .as_ref()
+            .filter(|exits| request || exits.returns_only());
         let mut updates = Vec::new();
         for path in paths {
             let sources = match proven.and_then(|exits| exits.receiver_projections.get(&path)) {

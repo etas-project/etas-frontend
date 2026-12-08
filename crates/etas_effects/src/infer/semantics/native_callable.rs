@@ -196,12 +196,27 @@ impl EffectSemantics<'_> {
                     let ty = self
                         .symbol_value_type(symbol)
                         .ok_or_else(|| invalid("captured parameter has no checked type"))?;
-                    let paths = self.value_payload_paths(ty).ok_or_else(|| {
+                    let declared = self.value_payload_paths(ty).ok_or_else(|| {
                         invalid("captured parameter payload exceeds the analysis budget")
                     })?;
+                    let mut paths = declared.clone();
+                    paths.extend(self.bound_input_paths(&[source].into(), bindings)?);
                     for path in paths {
-                        let projection = self.intern_parameter_projection(owner, symbol, path)?;
-                        let target = ParameterCallTarget::Projection(projection);
+                        let target = if declared.contains(&path) {
+                            ParameterCallTarget::Projection(self.intern_parameter_projection(
+                                owner,
+                                symbol,
+                                path.clone(),
+                            )?)
+                        } else {
+                            self.intern_external_parameter_projection(
+                                ParameterCallTarget::Native(symbol),
+                                path.clone(),
+                            )
+                            .ok_or_else(|| {
+                                invalid("captured argument projection has no checked identity")
+                            })?
+                        };
                         let origins = match self.trace_argument(
                             target,
                             "captured parameter payload",
@@ -211,7 +226,10 @@ impl EffectSemantics<'_> {
                             Some(binding) => {
                                 self.trace_argument_origins_at(&binding, state, application)?
                             }
-                            None => [LatentSource::Projection(projection)].into(),
+                            None => [LatentSource::Projection(
+                                self.intern_parameter_projection(owner, symbol, path)?,
+                            )]
+                            .into(),
                         };
                         parameters.insert(target, origins);
                     }

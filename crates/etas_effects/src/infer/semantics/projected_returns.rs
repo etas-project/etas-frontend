@@ -34,7 +34,7 @@ pub(super) fn element_origin_path(
 }
 
 impl EffectSemantics<'_> {
-    fn position_payload_carrier(&self, expr: HirExprId, path: &[Step]) -> bool {
+    pub(super) fn position_payload_carrier(&self, expr: HirExprId, path: &[Step]) -> bool {
         let [step] = path else {
             return false;
         };
@@ -444,7 +444,15 @@ impl EffectSemantics<'_> {
             return Some(found);
         }
         if let Some(ty) = self.types.facts.expr_types.get(&expr)
-            && let Ok(Some(selected)) = self.project_value(*ty, path)
+            && let Ok(Some(selected)) = self.project_value(
+                self.types
+                    .facts
+                    .agent_state_type(&self.types.store, *ty)
+                    .ok()
+                    .flatten()
+                    .unwrap_or(*ty),
+                path,
+            )
         {
             if !self.type_contains_flow(selected) && !self.type_has_parameters(selected) {
                 return Some(BTreeSet::new());
@@ -719,6 +727,17 @@ impl EffectSemantics<'_> {
                     if matches!(step, Step::VariantPayload { .. })
                         && matches!(callee.resolution, ResolveResult::Resolved(symbol)
                             if self.checked_empty_constructor_value(expr, symbol)) => {}
+                HirExpr::MethodCall { .. } | HirExpr::SpecMethodCall { .. }
+                    if !self.position_payload_carrier(expr, &path) =>
+                {
+                    let sources = self.latent_sources_for_expr(state, expr)?;
+                    result.extend(self.project_value_origins(
+                        &sources.into_iter().collect(),
+                        &path,
+                        state,
+                        expr,
+                    )?);
+                }
                 HirExpr::Path(_) => {
                     let sources = self.latent_sources_for_expr(state, expr)?;
                     if let Some(selected) =
