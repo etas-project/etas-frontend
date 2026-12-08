@@ -542,6 +542,15 @@ impl HirAnalysisSemantics for EffectSemantics<'_> {
                         state,
                     ));
                 };
+                if let Err(error) =
+                    self.record_deferred_method_returns(expr, *target, output, &mut state)
+                {
+                    return AnalysisStep::handled(self.incomplete_at(
+                        span,
+                        error.to_string(),
+                        state,
+                    ));
+                }
                 state
                     .exits
                     .gaps

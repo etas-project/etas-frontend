@@ -184,6 +184,9 @@ impl EffectSemantics<'_> {
         let mut returned = std::collections::BTreeSet::new();
         for source in sources {
             let source = match source {
+                super::state::LatentSource::MethodResultProjection(id) => {
+                    crate::CallableReturnSource::MethodResultProjection(*id)
+                }
                 super::state::LatentSource::Projection(id) => {
                     crate::CallableReturnSource::Projection(*id)
                 }

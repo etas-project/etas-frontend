@@ -980,6 +980,14 @@ impl<'a> Relocation<'a> {
             CallableReturnSource::Projection(id) => {
                 CallableReturnSource::Projection(self.parameter_projection(*id)?)
             }
+            CallableReturnSource::MethodResultProjection(id) => {
+                let ParameterCallTarget::ExternalProjection(id) =
+                    self.parameter_target(ParameterCallTarget::ExternalProjection(*id), None)?
+                else {
+                    return Err(invalid("relocated method result has no checked projection"));
+                };
+                CallableReturnSource::MethodResultProjection(id)
+            }
             CallableReturnSource::Existential { pack, environment } => {
                 CallableReturnSource::Existential {
                     pack: self.captured_expr(*pack)?,

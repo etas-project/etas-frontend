@@ -116,6 +116,8 @@ pub enum CallableValueOrigin {
         expr: HirExprId,
     },
     DerivedResponseDecoder(HirHandlerArmId),
+    /// A selected result of a checked, already-applied spec invocation.
+    MethodResultProjection(CodeFingerprint),
 }
 
 #[derive(

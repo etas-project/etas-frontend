@@ -56,6 +56,30 @@ impl EffectSemantics<'_> {
             if !visited.insert(origin) {
                 continue;
             }
+            if let LatentSource::MethodResultProjection(id) = origin {
+                let (target, path) = self
+                    .parameter_projection_target(ParameterCallTarget::ExternalProjection(id))
+                    .ok_or_else(|| invalid("method result receiver has no checked projection"))?;
+                let [
+                    etas_code::descriptor::ValueProjectionStep::CallResult,
+                    suffix @ ..,
+                ] = path.as_slice()
+                else {
+                    return Err(invalid("method result receiver has no checked result path"));
+                };
+                let state =
+                    super::super::state::EffectState::for_unit(EffectUnit::Item(snapshot.owner));
+                let sources = self
+                    .method_result_origins(target, suffix, &state, call)
+                    .ok_or_else(|| {
+                        invalid("method result receiver has no checked returned origins")
+                    })?;
+                if sources.contains(&origin) {
+                    return Ok(None);
+                }
+                pending.extend(sources);
+                continue;
+            }
             if let LatentSource::MetadataObject(source) = origin {
                 match self.metadata_object_method(source, input)? {
                     super::object_metadata::ObjectResolution::Implementation(source) => {
@@ -75,9 +99,9 @@ impl EffectSemantics<'_> {
                 ) {
                     return Ok(None);
                 }
-                return Err(invalid(
-                    "existential method receiver is missing checked packing evidence",
-                ));
+                return Err(invalid(&format!(
+                    "existential method receiver is missing checked packing evidence: {origin:?} at {call:?}",
+                )));
             };
             let pack_fact = self
                 .types

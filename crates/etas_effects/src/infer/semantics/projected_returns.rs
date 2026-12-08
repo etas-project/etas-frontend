@@ -625,7 +625,11 @@ impl EffectSemantics<'_> {
                         | HirFieldInit::Shorthand {
                             name: candidate, ..
                         } => candidate == name,
-                    })?;
+                    });
+                    let Some(field) = field else {
+                        pending.push((record.base?, path));
+                        continue;
+                    };
                     match field {
                         HirFieldInit::Named { value, .. } => pending.push((*value, rest.to_vec())),
                         HirFieldInit::Shorthand {

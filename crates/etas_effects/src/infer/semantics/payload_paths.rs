@@ -10,6 +10,29 @@ type Paths = BTreeSet<Vec<Step>>;
 type Edges = BTreeMap<(usize, usize), Paths>;
 
 impl EffectSemantics<'_> {
+    /// A generic receiver can later select a concrete data-only field. Keep
+    /// its empty payload position alongside the callable leaves before joining
+    /// a supplied record's root origins.
+    pub(super) fn value_input_paths(&self, ty: TypeId) -> Option<Paths> {
+        let ty = self
+            .types
+            .facts
+            .agent_state_type(&self.types.store, ty)
+            .ok()?
+            .unwrap_or(ty);
+        let mut paths = self.value_payload_paths(ty)?;
+        let ty = self.applied_representation(ty).ok()?.unwrap_or(ty);
+        if let Some(Type::Record(record)) = self.types.store.get(ty) {
+            paths.extend(
+                record
+                    .fields
+                    .iter()
+                    .map(|field| vec![Step::Field(field.name.clone())]),
+            );
+        }
+        Some(paths)
+    }
+
     pub(super) fn value_payload_paths(&self, root: TypeId) -> Option<Paths> {
         if let Some(paths) = self.type_queries.payload_paths.borrow().get(&root) {
             return Some(paths.clone());

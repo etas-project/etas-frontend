@@ -373,6 +373,17 @@ impl EffectSemantics<'_> {
         state: &EffectState,
         application: HirExprId,
     ) -> Option<BTreeSet<LatentSource>> {
+        if origins.len() == 1
+            && let Some(LatentSource::MethodResultProjection(id)) = origins.first()
+        {
+            let (target, mut selected) = self
+                .parameter_projection_target(crate::ParameterCallTarget::ExternalProjection(*id))?;
+            selected.extend_from_slice(path);
+            let [Step::CallResult, suffix @ ..] = selected.as_slice() else {
+                return None;
+            };
+            return self.method_result_origins(target, suffix, state, application);
+        }
         if let Some(sources) = self.project_parameter_origins(origins.iter().copied(), path) {
             return Some(sources);
         }

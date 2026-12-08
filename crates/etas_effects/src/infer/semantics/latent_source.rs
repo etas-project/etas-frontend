@@ -311,6 +311,7 @@ impl EffectSemantics<'_> {
             | LatentSource::SpecMethod { .. }
             | LatentSource::MetadataSpecMethod { .. } => None,
             LatentSource::Unavailable { .. }
+            | LatentSource::MethodResultProjection(_)
             | LatentSource::Existential { .. }
             | LatentSource::MetadataObject(_) => None,
             LatentSource::EnumConstructor(symbol) => self

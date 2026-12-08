@@ -254,6 +254,17 @@ impl EffectSemantics<'_> {
                         pending.extend(origins);
                     }
                 }
+                LatentSource::MethodResultProjection(id) => {
+                    let environment = self.method_result_environment(id).ok_or_else(|| {
+                        invalid("captured method result has no checked environment")
+                    })?;
+                    pending.extend(
+                        self.callable_environment(environment)?
+                            .parameters
+                            .into_values()
+                            .flatten(),
+                    );
+                }
                 LatentSource::Existential { environment, .. }
                 | LatentSource::MetadataObject(crate::MetadataObjectSource {
                     environment: Some(environment),

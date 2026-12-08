@@ -17,6 +17,30 @@ impl Relocation<'_> {
             CallableValueOrigin::Projection(id) => {
                 CallableValueOrigin::Projection(self.parameter_projection(id)?)
             }
+            CallableValueOrigin::MethodResultProjection(id) => {
+                let target = ParameterCallTarget::ExternalProjection(id);
+                let Some(projection) = self
+                    .original
+                    .compiler_effects()
+                    .map_err(|error| invalid(&error.to_string()))?
+                    .external_parameter_projections
+                    .get(&id)
+                else {
+                    return Err(invalid("method result has no captured projection"));
+                };
+                if let ParameterCallTarget::SpecMethod { environment, .. } = projection.root {
+                    method_environments.insert(environment);
+                    pending.push(environment);
+                }
+                let ParameterCallTarget::ExternalProjection(id) =
+                    self.parameter_target(target, None)?
+                else {
+                    return Err(invalid(
+                        "relocated method result has no captured projection",
+                    ));
+                };
+                CallableValueOrigin::MethodResultProjection(id)
+            }
             CallableValueOrigin::Existential { pack, environment } => {
                 pending.push(environment);
                 CallableValueOrigin::Existential {

@@ -500,6 +500,9 @@ impl EffectSemantics<'_> {
                                     .copied(),
                             );
                         }
+                        R::MethodResultProjection(id) => {
+                            origins.insert(LatentSource::MethodResultProjection(id));
+                        }
                         R::Projection(id) => {
                             if let Some(bound) = snapshot.as_ref().and_then(|snapshot| {
                                 snapshot
@@ -557,6 +560,7 @@ impl EffectSemantics<'_> {
             for origin in original.parameters.values().flatten() {
                 let child = match origin {
                     LatentSource::Metadata(source) => source.environment,
+                    LatentSource::MethodResultProjection(id) => self.method_result_environment(*id),
                     LatentSource::MetadataObject(source) => source.environment,
                     LatentSource::Existential { environment, .. }
                     | LatentSource::Captured { environment, .. }
@@ -623,6 +627,13 @@ impl EffectSemantics<'_> {
                 let mut resolved = BTreeSet::new();
                 for source in sources {
                     match source {
+                        LatentSource::MethodResultProjection(id) => {
+                            resolved.insert(
+                                self.remap_method_result_projection(id, mapped).ok_or_else(
+                                    || invalid("method result capture has no checked environment"),
+                                )?,
+                            );
+                        }
                         LatentSource::Projection(id) => {
                             let target = ParameterCallTarget::Projection(id);
                             let root = self

@@ -26,6 +26,15 @@ impl EffectSemantics<'_> {
         let mut sources = BTreeSet::new();
         for source in returned {
             let parameter = match source {
+                crate::CallableReturnSource::MethodResultProjection(id) => {
+                    sources.extend(self.bind_method_result_projection(
+                        *id,
+                        bindings,
+                        state,
+                        application,
+                    )?);
+                    continue;
+                }
                 crate::CallableReturnSource::Projection(id) => {
                     let binding = self.trace_argument(
                         crate::ParameterCallTarget::Projection(*id),

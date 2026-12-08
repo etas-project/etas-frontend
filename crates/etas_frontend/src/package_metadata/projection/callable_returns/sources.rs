@@ -49,6 +49,9 @@ impl Builder<'_, '_> {
                 ));
             }
             let instance = match source {
+                // An unresolved native invocation is not a portable returned
+                // source. Instantiated callers resolve it through its witness.
+                CallableReturnSource::MethodResultProjection(_) => return Ok(None),
                 CallableReturnSource::Projection(id) => {
                     if let Some(environment) = environment {
                         let snapshot = self
@@ -431,6 +434,9 @@ impl Builder<'_, '_> {
                 environment,
             ),
             CallableValueOrigin::Projection(id) => (CallableReturnSource::Projection(id), None),
+            CallableValueOrigin::MethodResultProjection(id) => {
+                (CallableReturnSource::MethodResultProjection(id), None)
+            }
             CallableValueOrigin::Parameter { symbol, .. } => {
                 (CallableReturnSource::Parameter(symbol), None)
             }

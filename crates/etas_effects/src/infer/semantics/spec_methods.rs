@@ -4,6 +4,7 @@ mod metadata;
 mod metadata_graphs;
 mod object_metadata;
 mod objects;
+mod returned;
 mod rows;
 pub(super) use evidence::MethodEvidence;
 pub(crate) use metadata_graphs::MethodCallbackGraph;

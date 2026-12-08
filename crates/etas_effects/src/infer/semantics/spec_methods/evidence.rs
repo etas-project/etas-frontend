@@ -336,16 +336,18 @@ impl EffectSemantics<'_> {
                 }
                 continue;
             };
-            let sources =
-                if self.expr_type_contains_flow(expr) || self.symbolic_contract_expr(state, expr) {
-                    self.latent_sources_for_expr(state, expr).ok_or_else(|| {
-                        invalid("spec invocation callback has no checked value sources")
-                    })?
-                } else {
-                    // A checked scalar supplies an empty callable payload. It is
-                    // still an argument when the method captures a generic input.
-                    Vec::new()
-                };
+            let sources = if self.expr_type_contains_flow(expr)
+                || self.symbolic_contract_expr(state, expr)
+                || self.has_confined_agent_state(state, expr)
+            {
+                self.latent_sources_for_expr(state, expr).ok_or_else(|| {
+                    invalid("spec invocation callback has no checked value sources")
+                })?
+            } else {
+                // A checked scalar supplies an empty callable payload. It is
+                // still an argument when the method captures a generic input.
+                Vec::new()
+            };
             captures.insert(
                 ParameterCallTarget::Interface(position),
                 sources.into_iter().collect(),
@@ -356,7 +358,7 @@ impl EffectSemantics<'_> {
                 .facts
                 .expr_types
                 .get(&expr)
-                .and_then(|ty| self.value_payload_paths(*ty))
+                .and_then(|ty| self.value_input_paths(*ty))
             {
                 paths.extend(payload_paths);
             }

@@ -13,6 +13,119 @@ use super::{
 use crate::{EffectSummary, EffectUnit};
 
 impl EffectSemantics<'_> {
+    pub(super) fn has_confined_agent_state(&self, state: &EffectState, expr: HirExprId) -> bool {
+        self.resolved_value_symbol(expr)
+            .and_then(|symbol| self.agent_allocation(symbol))
+            .is_some_and(|allocation| {
+                state
+                    .agent_state
+                    .keys()
+                    .any(|(value, _)| *value == allocation)
+            })
+    }
+
+    fn forwarded_agent_parameter(
+        &self,
+        expr: HirExprId,
+        owner: HirOwner,
+    ) -> Option<(HirItemId, SymbolId)> {
+        let HirOwner::Expr(call) = owner else {
+            return None;
+        };
+        let HirExpr::Call { args, .. } = self.hir.exprs.get(call)? else {
+            return None;
+        };
+        let symbol = self
+            .types
+            .facts
+            .source_flow_calls
+            .get(&call)
+            .copied()
+            .or_else(|| {
+                let HirExpr::Call { callee, .. } = self.hir.exprs.get(call)? else {
+                    return None;
+                };
+                self.resolved_value_symbol(*callee)
+            })?;
+        let SymbolDef::Item { item } = self.hir.symbols.get(symbol)?.def else {
+            return None;
+        };
+        let parameters = self.unit_params(EffectUnit::Item(item))?;
+        let mut position = 0;
+        for argument in args {
+            let (value, parameter) = match argument {
+                etas_hir::HirArg::Positional(value) => {
+                    let parameter = *parameters.get(position)?;
+                    position += 1;
+                    (*value, parameter)
+                }
+                etas_hir::HirArg::Named { name, value, .. } => (
+                    *value,
+                    *parameters.iter().find(|symbol| {
+                        self.hir
+                            .symbols
+                            .get(**symbol)
+                            .is_some_and(|data| data.name == *name)
+                    })?,
+                ),
+            };
+            if value == expr {
+                return Some((item, parameter));
+            }
+        }
+        None
+    }
+
+    /// Follow synchronous source helpers whose parameter is used only as a
+    /// read-only method receiver. No helper can store or capture the Agent.
+    fn readonly_agent_forwarding(&self, expr: HirExprId, owner: HirOwner) -> bool {
+        let Some(root) = self.forwarded_agent_parameter(expr, owner) else {
+            return false;
+        };
+        let pending = std::cell::RefCell::new(vec![root]);
+        let mut visited = std::collections::BTreeSet::new();
+        loop {
+            let Some((item, parameter)) = pending.borrow_mut().pop() else {
+                return true;
+            };
+            if !visited.insert((item, parameter)) {
+                continue;
+            }
+            if !self.confined_uses(
+                item,
+                |symbol| symbol == parameter,
+                |expr, field, owner| {
+                    if field.is_some() {
+                        return false;
+                    }
+                    if let HirOwner::Expr(call) = owner
+                        && let Some(method) = self.types.facts.checked_method_calls.get(&call)
+                        && !method.receiver.is_updating()
+                        && self
+                            .checked_method_argument_slots(call)
+                            .ok()
+                            .is_some_and(|slots| {
+                                method
+                                    .receiver
+                                    .value_slot()
+                                    .and_then(|slot| slots.get(slot as usize).copied().flatten())
+                                    == Some(expr)
+                            })
+                    {
+                        return true;
+                    }
+                    if let Some(next) = self.forwarded_agent_parameter(expr, owner) {
+                        pending.borrow_mut().push(next);
+                        return true;
+                    }
+                    false
+                },
+            ) {
+                return false;
+            }
+        }
+    }
+
     fn alias_binding(&self, owner: HirOwner, initializer: HirExprId) -> Option<SymbolId> {
         let HirOwner::Stmt(stmt) = owner else {
             return None;
@@ -141,6 +254,9 @@ impl EffectSemantics<'_> {
                             .alias_binding(owner, expr)
                             .is_some_and(|alias| self.agent_allocation(alias) == Some(allocation))
                     {
+                        return true;
+                    }
+                    if field.is_none() && self.readonly_agent_forwarding(expr, owner) {
                         return true;
                     }
                     let HirOwner::Expr(call) = owner else {

@@ -394,6 +394,7 @@ impl EffectSemantics<'_> {
                 if !self.expr_type_contains_flow(*expr)
                     && !self.expr_type_has_parameters(*expr)
                     && !self.symbolic_contract_expr(state, *expr)
+                    && !self.has_confined_agent_state(state, *expr)
                 {
                     return Ok(Default::default());
                 }

@@ -96,6 +96,7 @@ pub enum CallableReturnSource {
         unit: EffectUnit,
         environment: crate::facts::CallableEnvironmentId,
     },
+    MethodResultProjection(etas_code::CodeFingerprint),
 }
 
 #[derive(

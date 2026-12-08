@@ -206,7 +206,7 @@ impl EffectSemantics<'_> {
             match bindings.get(&target) {
                 Some(Binding::Expression(expr)) => {
                     if let Some(ty) = self.types.facts.expr_types.get(expr) {
-                        paths.extend(self.value_payload_paths(*ty).ok_or_else(|| {
+                        paths.extend(self.value_input_paths(*ty).ok_or_else(|| {
                             invalid("callback input positions exceed analysis budget")
                         })?);
                     }
@@ -219,7 +219,7 @@ impl EffectSemantics<'_> {
                         .get(expr)
                         .and_then(|ty| self.project_value(*ty, path).ok().flatten())
                     {
-                        paths.extend(self.value_payload_paths(ty).ok_or_else(|| {
+                        paths.extend(self.value_input_paths(ty).ok_or_else(|| {
                             invalid("callback input positions exceed analysis budget")
                         })?);
                     }
@@ -245,7 +245,7 @@ impl EffectSemantics<'_> {
                             _ => None,
                         };
                         if let Some(ty) = ty {
-                            paths.extend(self.value_payload_paths(ty).ok_or_else(|| {
+                            paths.extend(self.value_input_paths(ty).ok_or_else(|| {
                                 invalid("callback input positions exceed analysis budget")
                             })?);
                         }

@@ -117,7 +117,16 @@ impl EffectSemantics<'_> {
                     .facts
                     .expr_types
                     .get(&expr)
-                    .and_then(|ty| self.value_payload_paths(*ty))
+                    .and_then(|ty| {
+                        let layout = self
+                            .types
+                            .facts
+                            .agent_state_type(&self.types.store, *ty)
+                            .ok()
+                            .flatten()
+                            .unwrap_or(*ty);
+                        self.value_payload_paths(layout)
+                    })
                     .filter(|paths| !paths.is_empty())
                     && let Some(sources) =
                         paths.iter().try_fold(BTreeSet::new(), |mut sources, path| {
@@ -221,6 +230,17 @@ impl EffectSemantics<'_> {
                     .filter_map(|value| self.latent_payload_sources(state, value)),
             ),
             HirExpr::Record(record) => {
+                if record.base.is_some() {
+                    let ty = *self.types.facts.expr_types.get(&expr)?;
+                    return self
+                        .value_payload_paths(ty)?
+                        .iter()
+                        .try_fold(BTreeSet::new(), |mut sources, path| {
+                            sources.extend(self.projected_sources(expr, path, state)?);
+                            Some(sources)
+                        })
+                        .map(|sources| sources.into_iter().collect());
+                }
                 self.union_latent_sources(record.fields.iter().filter_map(|field| match field {
                     etas_hir::HirFieldInit::Named { value, .. } => {
                         self.latent_payload_sources(state, *value)
