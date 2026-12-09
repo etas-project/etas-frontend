@@ -17,6 +17,8 @@ pub(crate) enum InputFact {
     GlobalProjections(SymbolId),
     Value(HirExprId),
     ValueProjections(HirExprId),
+    HeapArgument(SymbolId),
+    HeapState(etas_types::TypeId),
     Projection(etas_code::CodeFingerprint),
     ExternalProjection(etas_code::CodeFingerprint),
     CallInput(u32),
@@ -124,6 +126,26 @@ impl RoundDependencies {
         changed_entries!(old.call_results.values, new.call_results.values, |id| {
             InputFact::Value(*id)
         });
+        changed_entries!(
+            old.call_results.heap_arguments,
+            new.call_results.heap_arguments,
+            |s| InputFact::HeapArgument(*s)
+        );
+        changed_entries!(
+            old.call_results.heap_argument_edges,
+            new.call_results.heap_argument_edges,
+            |(s, _)| InputFact::HeapArgument(*s)
+        );
+        changed_entries!(
+            old.call_results.heap_argument_projections,
+            new.call_results.heap_argument_projections,
+            |(s, _)| InputFact::HeapArgument(*s)
+        );
+        changed_entries!(
+            old.call_results.heap_states,
+            new.call_results.heap_states,
+            |(component, _)| InputFact::HeapState(*component)
+        );
         changed_entries!(
             old.call_results.value_projections,
             new.call_results.value_projections,

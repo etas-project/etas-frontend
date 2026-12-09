@@ -22,6 +22,7 @@ pub(crate) struct EffectTypeQueries {
     pub(super) parameter_projection_ids: RefCell<ParameterProjectionIds>,
     pub(super) confined_agent_constructions: RefCell<HashMap<etas_hir::HirExprId, bool>>,
     pub(super) confined_agent_methods: RefCell<HashMap<TypeId, bool>>,
+    pub(super) shared_agent_roots: RefCell<HashMap<TypeId, Option<(HirItemId, SymbolId)>>>,
 }
 
 type ValueProjections = HashMap<Vec<ValueProjectionStep>, Option<TypeId>>;

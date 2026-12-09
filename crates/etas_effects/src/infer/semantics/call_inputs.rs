@@ -48,11 +48,19 @@ impl EffectSemantics<'_> {
                 // This call invokes the lambda, not its enclosing factory.
                 // Its owner's generics remain lexical; the SDK call's own
                 // type arguments belong to a different parameter interface.
+                // A foreign invocation must retain the creation frame's
+                // symbolic captures until that frame is instantiated.
+                let lexical_state = EffectState::for_unit(*unit);
+                let creation = if state.owner == unit.owner() {
+                    state
+                } else {
+                    &lexical_state
+                };
                 lexical = self.capture_native_callable_with_generics(
                     *unit,
                     recipe.call,
                     &Default::default(),
-                    state,
+                    creation,
                     None,
                 )?;
                 &lexical

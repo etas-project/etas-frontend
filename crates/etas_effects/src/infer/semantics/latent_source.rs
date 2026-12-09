@@ -59,10 +59,18 @@ impl EffectSemantics<'_> {
             .latent_sources_for_expr(state, value)
             .unwrap_or_else(|| vec![LatentSource::Unavailable { expr: value }]);
         if written.is_empty() {
+            // Read the entire replacement against the preceding value. A
+            // record update can retain fields of this very binding.
+            let projections = self.collect_symbol_projections(state, symbol, value, &[]);
             state
                 .local_latent_values
                 .set_symbol_sources(symbol, sources);
-            self.record_symbol_projections(state, symbol, value, &[]);
+            for (path, sources) in projections {
+                state
+                    .local_latent_values
+                    .symbol_projections
+                    .insert((symbol, path), sources);
+            }
         } else {
             written.reverse();
             // A field assignment can replace a previously checked callable
@@ -101,6 +109,7 @@ impl EffectSemantics<'_> {
                 .local_latent_values
                 .record_symbol_sources(symbol, sources);
         }
+        self.observe_shared_agent_write(state, symbol);
         Ok(())
     }
 
@@ -113,6 +122,22 @@ impl EffectSemantics<'_> {
         loop {
             if !visited.insert(symbol) {
                 return None;
+            }
+            if let Some(paths) = self
+                .symbol_value_type(symbol)
+                .and_then(|ty| self.value_payload_paths(ty))
+                .filter(|paths| !paths.is_empty())
+                && let Some(sources) =
+                    paths
+                        .iter()
+                        .try_fold(std::collections::BTreeSet::new(), |mut sources, path| {
+                            sources.extend(
+                                self.known_symbol_projection_sources(state, symbol, path, None)?,
+                            );
+                            Some(sources)
+                        })
+            {
+                return Some(sources.into_iter().collect());
             }
             if let Some(sources) = state.local_latent_values.symbol_sources(symbol) {
                 return Some(sources.iter().copied().collect());

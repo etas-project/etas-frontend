@@ -165,6 +165,33 @@ impl EffectSemantics<'_> {
             match source {
                 LatentSource::Projection(id) => {
                     let target = ParameterCallTarget::Projection(id);
+                    let projection = self
+                        .parameter_projection(id)
+                        .ok_or_else(|| invalid("captured projection has no checked type"))?;
+                    let mut ty = projection.ty;
+                    if let Some(generics) = &generics
+                        && self.native_generic_interface(projection.owner).is_some_and(
+                            |parameters| {
+                                parameters.iter().all(|(key, _)| generics.contains_key(key))
+                            },
+                        )
+                    {
+                        let (types, rows) =
+                            self.native_environment_generics(projection.owner, generics)?;
+                        let parameters =
+                            self.native_environment_type_parameters(projection.owner, generics)?;
+                        let names = types.into_iter().collect();
+                        let rows = self.type_row_arguments(&rows, state.owner)?;
+                        ty = self
+                            .type_substitution(&names)
+                            .with_type_parameters(&parameters)
+                            .with_effect_arguments(&rows)
+                            .substitute(ty)?;
+                    }
+                    if !self.type_contains_flow(ty) && !self.type_has_parameters(ty) {
+                        parameters.insert(target, BTreeSet::new());
+                        continue;
+                    }
                     let origins = match self.trace_argument(
                         target,
                         "captured projected parameter",
@@ -352,6 +379,7 @@ impl EffectSemantics<'_> {
         let mut invocation_state = EffectState::for_unit(unit);
         invocation_state.owner = Some(snapshot.owner);
         invocation_state.application = Some(Self::callable_invocation_context(environment));
+        self.observe_heap_arguments(unit, &bindings, &invocation_state);
         let mut symbolic_parameters = self
             .unit_params(unit)
             .ok_or_else(|| invalid("captured callable has no checked parameter interface"))?

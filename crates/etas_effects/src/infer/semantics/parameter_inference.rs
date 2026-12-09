@@ -12,6 +12,13 @@ impl EffectSemantics<'_> {
         let Some(params) = self.unit_params(callee) else {
             return state;
         };
+        let targets = params
+            .iter()
+            .map(|symbol| crate::ParameterCallTarget::Native(*symbol))
+            .collect::<Vec<_>>();
+        if let Ok(bindings) = self.call_trace_bindings(site, &targets, &state) {
+            self.observe_heap_arguments(callee, &bindings, &state);
+        }
         if !matches!(
             self.hir.exprs.get(site.call),
             Some(

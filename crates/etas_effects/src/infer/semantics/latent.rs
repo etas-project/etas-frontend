@@ -296,7 +296,16 @@ impl EffectSemantics<'_> {
                     args.iter()
                         .filter_map(arg_expr)
                         .filter_map(|arg| self.latent_payload_sources(state, arg)),
-                ),
+                )
+                .or_else(|| {
+                    args.iter()
+                        .filter_map(arg_expr)
+                        .all(|value| {
+                            !self.expr_type_contains_flow(value)
+                                && !self.expr_type_has_parameters(value)
+                        })
+                        .then(Vec::new)
+                }),
             HirExpr::StageCompose { .. } => state
                 .local_latent_values
                 .value_sources(expr)

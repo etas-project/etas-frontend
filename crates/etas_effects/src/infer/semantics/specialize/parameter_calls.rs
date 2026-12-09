@@ -373,6 +373,13 @@ impl EffectSemantics<'_> {
         if let Some(method) = method {
             return Ok(Some(TraceArgumentBinding::Origins([method].into())));
         }
+        if let ParameterCallTarget::Projection(id) = target
+            && self.shared_projection_position(id).is_some()
+        {
+            if let Some(origins) = self.shared_projection_sources(id, state, None) {
+                return Ok(Some(TraceArgumentBinding::Origins(origins)));
+            }
+        }
         Err(EffectSpecializationError::MissingLatentEffectBinding {
             param: label.into(),
         })

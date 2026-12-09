@@ -20,6 +20,25 @@ impl LatentSource {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct LatentEnv {
+    pub(crate) heap_argument_edges: BTreeMap<
+        (SymbolId, Vec<etas_code::descriptor::ValueProjectionStep>),
+        BTreeSet<(
+            LatentSource,
+            Vec<etas_code::descriptor::ValueProjectionStep>,
+        )>,
+    >,
+    pub(crate) heap_arguments: BTreeMap<SymbolId, BTreeSet<LatentSource>>,
+    pub(crate) heap_argument_projections: BTreeMap<
+        (SymbolId, Vec<etas_code::descriptor::ValueProjectionStep>),
+        BTreeSet<LatentSource>,
+    >,
+    pub(crate) heap_states: BTreeMap<
+        (
+            etas_types::TypeId,
+            Vec<etas_code::descriptor::ValueProjectionStep>,
+        ),
+        BTreeSet<LatentSource>,
+    >,
     pub(crate) values: BTreeMap<HirExprId, BTreeSet<LatentSource>>,
     pub(crate) symbols: BTreeMap<SymbolId, BTreeSet<LatentSource>>,
     pub(crate) value_projections: BTreeMap<
@@ -140,6 +159,21 @@ impl LatentEnv {
 
     pub(crate) fn join_assign(&mut self, other: &Self) -> bool {
         let mut changed = false;
+        macro_rules! join_heap {
+            ($field:ident) => {
+                for (key, sources) in &other.$field {
+                    changed |= !self.$field.contains_key(key);
+                    let values = self.$field.entry(key.clone()).or_default();
+                    let before = values.len();
+                    values.extend(sources.iter().cloned());
+                    changed |= before != values.len();
+                }
+            };
+        }
+        join_heap!(heap_arguments);
+        join_heap!(heap_argument_edges);
+        join_heap!(heap_argument_projections);
+        join_heap!(heap_states);
         for (value, sources) in &other.values {
             changed |= !self.values.contains_key(value);
             let entry = self.values.entry(*value).or_default();
@@ -176,6 +210,13 @@ impl LatentEnv {
             && map_set_less_equal(&self.symbols, &other.symbols)
             && map_set_less_equal(&self.value_projections, &other.value_projections)
             && map_set_less_equal(&self.symbol_projections, &other.symbol_projections)
+            && map_set_less_equal(&self.heap_arguments, &other.heap_arguments)
+            && map_set_less_equal(&self.heap_argument_edges, &other.heap_argument_edges)
+            && map_set_less_equal(
+                &self.heap_argument_projections,
+                &other.heap_argument_projections,
+            )
+            && map_set_less_equal(&self.heap_states, &other.heap_states)
     }
 }
 

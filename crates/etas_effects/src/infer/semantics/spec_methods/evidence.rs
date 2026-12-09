@@ -596,10 +596,14 @@ impl EffectSemantics<'_> {
                 )
                 .map(MethodEvidence::Resolved);
         }
-        if !self.spec_method_has_lexical_parameter(snapshot.owner, receiver, &args)? {
-            return Err(invalid(
-                "method evidence has no unique checked implementation",
-            ));
+        if !self.spec_method_has_lexical_parameter(snapshot.owner, receiver, &args)?
+            && !self.spec_method_has_lexical_parameter(lexical_owner, receiver, &args)?
+            && !self.spec_method_has_captured_parameter(&snapshot, receiver, &args)?
+        {
+            return Err(invalid(&format!(
+                "method `{}` has no unique checked implementation",
+                method_fact.name,
+            )));
         }
         let mut bound_bindings = names;
         bound_bindings.extend(parameter_names.iter().cloned().zip(args));
@@ -651,6 +655,33 @@ impl EffectSemantics<'_> {
         Ok(MethodEvidence::Deferred {
             summary: Box::new(summary),
         })
+    }
+
+    fn spec_method_has_captured_parameter(
+        &self,
+        snapshot: &CallableEnvironment,
+        receiver: TypeId,
+        args: &[TypeId],
+    ) -> Result<bool, EffectSpecializationError> {
+        // Rebased closures may retain an outer binder from neither the
+        // declaring method nor the current caller. Its checked capture keeps
+        // that identity available until the enclosing frame is instantiated.
+        for value in snapshot.generics.values() {
+            let crate::facts::CallableGenericValue::Type(ty) = value else {
+                continue;
+            };
+            if let Some(etas_types::Type::Named(named)) = self.types.store.get(*ty)
+                && let Some(parameter) = named.source_parameter
+            {
+                for ty in std::iter::once(receiver).chain(args.iter().copied()) {
+                    if etas_types::type_contains_source_parameter(&self.types.store, ty, parameter)?
+                    {
+                        return Ok(true);
+                    }
+                }
+            }
+        }
+        Ok(false)
     }
 
     pub(super) fn spec_method_has_lexical_parameter(

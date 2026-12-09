@@ -253,13 +253,31 @@ impl EffectSemantics<'_> {
         value: HirExprId,
         prefix: &[Step],
     ) {
+        for (path, sources) in self.collect_symbol_projections(state, symbol, value, prefix) {
+            state
+                .local_latent_values
+                .symbol_projections
+                .entry((symbol, path))
+                .or_default()
+                .extend(sources);
+        }
+    }
+
+    pub(super) fn collect_symbol_projections(
+        &self,
+        state: &EffectState,
+        symbol: etas_hir::SymbolId,
+        value: HirExprId,
+        prefix: &[Step],
+    ) -> Vec<(Vec<Step>, BTreeSet<super::state::LatentSource>)> {
         let Some(ty) = self.symbol_value_type(symbol) else {
-            return;
+            return Vec::new();
         };
         let stable_state = self.stable_agent_state_layout(ty);
         let Some(paths) = self.value_payload_paths(stable_state.unwrap_or(ty)) else {
-            return;
+            return Vec::new();
         };
+        let mut projections = Vec::new();
         for path in paths {
             let mut selected = prefix.to_vec();
             selected.extend(path.iter().cloned());
@@ -269,14 +287,10 @@ impl EffectSemantics<'_> {
                 })
             });
             if let Some(sources) = sources {
-                state
-                    .local_latent_values
-                    .symbol_projections
-                    .entry((symbol, path))
-                    .or_default()
-                    .extend(sources);
+                projections.push((path, sources));
             }
         }
+        projections
     }
 
     pub(super) fn known_projection_sources(
@@ -340,14 +354,24 @@ impl EffectSemantics<'_> {
             _ => return None,
         };
         selected.extend_from_slice(path);
+        self.known_symbol_projection_sources(state, symbol, &selected, Some(expr))
+    }
+
+    pub(super) fn known_symbol_projection_sources(
+        &self,
+        state: &EffectState,
+        symbol: etas_hir::SymbolId,
+        selected: &[Step],
+        expr: Option<HirExprId>,
+    ) -> Option<BTreeSet<super::state::LatentSource>> {
         if !state.agent_state.is_empty()
             && let Some(allocation) = self.agent_allocation(symbol)
-            && let Some(origins) = state.agent_state.get(&(allocation, selected.clone()))
+            && let Some(origins) = state.agent_state.get(&(allocation, selected.to_vec()))
         {
             return Some(origins.clone());
         }
         self.dependencies.read(InputFact::GlobalProjections(symbol));
-        let key = (symbol, selected);
+        let key = (symbol, selected.to_vec());
         state
             .local_latent_values
             .symbol_projections
@@ -381,7 +405,7 @@ impl EffectSemantics<'_> {
                             .map(|((_, position), sources)| (position.as_slice(), sources)),
                         &key.1,
                         state,
-                        expr,
+                        expr?,
                     ) {
                         return Some(found);
                     }
@@ -442,6 +466,12 @@ impl EffectSemantics<'_> {
         }
         if let Some(found) = self.known_projection_sources(state, expr, path) {
             return Some(found);
+        }
+        if !matches!(self.hir.exprs.get(expr), Some(HirExpr::Record(_)))
+            && let Some(component) = self.types.facts.expr_types.get(&expr)
+            && let Some(sources) = self.shared_agent_projection(*component, path)
+        {
+            return Some(sources);
         }
         if let Some(ty) = self.types.facts.expr_types.get(&expr)
             && let Ok(Some(selected)) = self.project_value(
@@ -636,10 +666,15 @@ impl EffectSemantics<'_> {
                             resolution: ResolveResult::Resolved(symbol),
                             ..
                         } => {
-                            result.extend(self.project_parameter_origins(
-                                self.latent_sources_for_symbol(state, *symbol)?,
-                                rest,
-                            )?);
+                            let sources = self
+                                .known_symbol_projection_sources(state, *symbol, rest, Some(expr))
+                                .or_else(|| {
+                                    self.project_parameter_origins(
+                                        self.latent_sources_for_symbol(state, *symbol)?,
+                                        rest,
+                                    )
+                                })?;
+                            result.extend(sources);
                         }
                         _ => return None,
                     }

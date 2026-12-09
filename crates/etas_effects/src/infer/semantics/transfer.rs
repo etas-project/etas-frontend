@@ -205,6 +205,7 @@ impl HirAnalysisSemantics for EffectSemantics<'_> {
     fn after_expr(&mut self, expr: HirExprId, mut state: Self::Domain) -> Self::Domain {
         self.record_autonomous_start(expr, &mut state);
         self.update_expr_state(expr, &mut state);
+        self.observe_shared_agent_construction(expr, &state);
         state
     }
 
@@ -217,6 +218,9 @@ impl HirAnalysisSemantics for EffectSemantics<'_> {
             self.record_autonomous_start(expr, state);
         }
         control.for_each_state_mut(|state| self.update_expr_state(expr, state));
+        if let Some(state) = control.normal_state() {
+            self.observe_shared_agent_construction(expr, state);
+        }
         let completion = control
             .normal_state()
             .and_then(|state| state.unit)
@@ -1052,13 +1056,7 @@ impl EffectSemantics<'_> {
                 None => joined = Some(summary),
             }
         }
-        let Some(summary) = joined else {
-            return AnalysisStep::handled(self.incomplete_at(
-                span,
-                "method has no checked implementation sources",
-                state,
-            ));
-        };
+        let summary = joined.unwrap_or_else(crate::EffectSummary::local);
         self.note_call_outcomes(expr, None, &summary, &mut state);
         state.summary.seq_assign(&summary);
         AnalysisStep::handled(state)

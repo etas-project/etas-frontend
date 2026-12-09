@@ -205,9 +205,10 @@ impl EffectSemantics<'_> {
                         Ok(body)
                     }
                 });
-                let mut result = alternatives.next().ok_or_else(|| {
-                    invalid("method dispatch has no solved implementation alternatives")
-                })??;
+                let mut result = match alternatives.next() {
+                    Some(summary) => summary?,
+                    None => return Ok(EffectSummary::local()),
+                };
                 for alternative in alternatives {
                     result.join_branch(&alternative?);
                 }

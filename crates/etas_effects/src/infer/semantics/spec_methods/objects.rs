@@ -56,6 +56,19 @@ impl EffectSemantics<'_> {
             if !visited.insert(origin) {
                 continue;
             }
+            if let LatentSource::Projection(id) = origin
+                && self.shared_projection_position(id).is_some()
+            {
+                let state =
+                    super::super::state::EffectState::for_unit(EffectUnit::Item(snapshot.owner));
+                if let Some(sources) = self.shared_projection_sources(id, &state, Some(call)) {
+                    if sources.is_empty() || sources.contains(&origin) {
+                        return Ok(None);
+                    }
+                    pending.extend(sources);
+                    continue;
+                }
+            }
             if let LatentSource::MethodResultProjection(id) = origin {
                 let (target, path) = self
                     .parameter_projection_target(ParameterCallTarget::ExternalProjection(id))
@@ -239,11 +252,8 @@ impl EffectSemantics<'_> {
             };
             result.insert(source);
         }
-        if result.is_empty() {
-            return Err(invalid(
-                "existential method has no checked implementation alternatives",
-            ));
-        }
+        // A checked empty receiver set is bottom (for example, the payload of
+        // a variant excluded by this invocation), rather than missing evidence.
         Ok(Some(result))
     }
 }

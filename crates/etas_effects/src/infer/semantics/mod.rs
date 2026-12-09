@@ -45,6 +45,7 @@ mod residual_bindings;
 mod return_projection;
 mod returned_callable;
 mod shared;
+mod shared_agent_state;
 mod spec_methods;
 mod specialize;
 pub mod state;
