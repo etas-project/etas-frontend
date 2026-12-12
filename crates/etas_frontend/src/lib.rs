@@ -16,11 +16,13 @@ mod session;
 mod static_annotation;
 pub use project::{StorageLayoutDescription, StorageLayoutDescriptionError};
 
+#[cfg(feature = "disk-cache")]
+pub use artifact::FrontendDiskArtifactStore;
 pub use artifact::{
     ArtifactDependencySummary, ArtifactReuseStatsSummary, DiskCacheAccess,
     FRONTEND_ARTIFACT_SCHEMA_VERSION, FRONTEND_COMPILER_VERSION, FrontendArtifactKey,
-    FrontendArtifactKind, FrontendArtifactManifest, FrontendDiskArtifactStore, FrontendUnitKey,
-    ModuleImportExportSummary, SourceFingerprintSummary,
+    FrontendArtifactKind, FrontendArtifactManifest, FrontendUnitKey, ModuleImportExportSummary,
+    SourceFingerprintSummary,
 };
 pub use etas_cache::ProjectRevision;
 pub use incremental::{
@@ -38,11 +40,11 @@ pub use output::{
     BLOCK_UNIT_KIND, BODY_UNIT_KIND, CheckOutput, CheckedProgram, CheckedProgramData,
     CheckedProject, DiagnosticDocument, DiagnosticDumpOptions, DiagnosticLabelRecord,
     DiagnosticRecord, DiagnosticSpanRecord, DiagnosticSuggestionRecord, DiagnosticTextEditRecord,
-    EXPRESSION_UNIT_KIND, EntryPolicy, ExternalModuleId, ExternalPackageId, ExternalSymbolId,
-    ITEM_UNIT_KIND, MODULE_PART_UNIT_KIND, MODULE_UNIT_KIND, ModuleId, ModulePartId, ModulePath,
-    OptimizationLevel, OptimizationLevelParseError, PROJECT_UNIT_KIND, ProjectCompileOptions,
-    ProjectDependencySourcePackage, ProjectEntry, ProjectEntryFact, ProjectEntryResolution,
-    ProjectEnvironmentInput, ProjectExternalActionArgKindInput,
+    EXPRESSION_UNIT_KIND, EntryPolicy, ExecutionTarget, ExternalModuleId, ExternalPackageId,
+    ExternalSymbolId, ITEM_UNIT_KIND, MODULE_PART_UNIT_KIND, MODULE_UNIT_KIND, ModuleId,
+    ModulePartId, ModulePath, OptimizationLevel, OptimizationLevelParseError, PROJECT_UNIT_KIND,
+    ProjectCompileOptions, ProjectDependencySourcePackage, ProjectEntry, ProjectEntryFact,
+    ProjectEntryResolution, ProjectEnvironmentInput, ProjectExternalActionArgKindInput,
     ProjectExternalActionGenericParamInput, ProjectExternalActionRequestInput,
     ProjectExternalActionRequestSignatureInput, ProjectExternalActionSignatureInput,
     ProjectExternalActionSummaryInput, ProjectExternalActionTraceEventSourceInput,

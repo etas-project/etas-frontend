@@ -1,10 +1,14 @@
 [package]
 name = "etas_frontend"
-version = "0.24.4"
+version = "0.24.5"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
+
+[features]
+default = ["disk-cache"]
+disk-cache = ["etas_cache/disk"]
 
 [dependencies]
 etas_cache.workspace = true

@@ -1,8 +1,13 @@
+#[cfg(feature = "disk-cache")]
 use std::path::PathBuf;
 
-use etas_cache::{CacheNamespace, DiskArtifactStorePolicy};
+use etas_cache::CacheNamespace;
+#[cfg(feature = "disk-cache")]
+use etas_cache::DiskArtifactStorePolicy;
 
-use crate::artifact::{DiskCacheAccess, FRONTEND_CACHE_NAMESPACE};
+#[cfg(feature = "disk-cache")]
+use crate::artifact::DiskCacheAccess;
+use crate::artifact::FRONTEND_CACHE_NAMESPACE;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FrontendSessionOptions {
@@ -21,6 +26,7 @@ impl FrontendSessionOptions {
         }
     }
 
+    #[cfg(feature = "disk-cache")]
     pub fn disk_cache(root: impl Into<PathBuf>) -> Self {
         Self {
             cache: FrontendCacheConfig::Disk {
@@ -48,6 +54,7 @@ impl FrontendSessionOptions {
         self
     }
 
+    #[cfg(feature = "disk-cache")]
     pub fn with_disk_cache_access(mut self, access: DiskCacheAccess) -> Self {
         if let FrontendCacheConfig::Disk {
             access: current, ..
@@ -68,6 +75,7 @@ impl Default for FrontendSessionOptions {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum FrontendCacheConfig {
     MemoryOnly,
+    #[cfg(feature = "disk-cache")]
     Disk {
         root: PathBuf,
         access: DiskCacheAccess,

@@ -1,5 +1,6 @@
 mod body_index;
 mod dependency;
+#[cfg(feature = "disk-cache")]
 mod disk_store;
 mod external_fingerprint;
 mod fingerprint;
@@ -18,6 +19,7 @@ pub(crate) use body_index::{
     PersistedFrontendArtifactKey,
 };
 pub use dependency::{FrontendArtifactDependency, cache_dependencies};
+#[cfg(feature = "disk-cache")]
 pub use disk_store::FrontendDiskArtifactStore;
 pub(crate) use external_fingerprint::{
     dependency_source_package, external_action, external_action_summary, external_agent,

@@ -5864,6 +5864,17 @@ flow main(args: Array<string>) -> i32 ![Network]
 "#,
     ));
     input.options.entry_policy = EntryPolicy::Runnable;
+    let mut abc = input.clone();
+    abc.options.execution_target = etas_frontend::ExecutionTarget::Abc;
+    assert_ne!(
+        input.options.canonical_options_fingerprint(),
+        abc.options.canonical_options_fingerprint()
+    );
+    let target = frontend.check_project(abc);
+    assert!(target.checked.is_some());
+    assert!(!target.diagnostics.iter().any(|diagnostic| {
+        diagnostic.code == DiagnosticCode::Effect(EffectDiagnosticCode::RuntimeRequiredInPhase1)
+    }));
     let output = frontend.check_project(input);
 
     assert!(output.effects.is_some());

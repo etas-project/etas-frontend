@@ -55,6 +55,9 @@ impl Pass<ProjectContext> for VerifyInterpreterSupportPass {
                     .unwrap_or_else(|| frontend_span(context));
                 match support {
                     InterpreterSupport::LocalOnly => None,
+                    InterpreterSupport::RequiresHost(_)
+                    | InterpreterSupport::RequiresInterpreterOrchestration(_)
+                        if context.input.options.execution_target == crate::ExecutionTarget::Abc => None,
                     InterpreterSupport::RequiresHost(requirements) => {
                         Some(non_blocking_readiness_diagnostic(
                             span,

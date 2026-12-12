@@ -156,6 +156,8 @@ impl ProjectInput {
     serde::Deserialize,
 )]
 pub struct ProjectCompileOptions {
+    #[serde(default)]
+    pub execution_target: ExecutionTarget,
     pub entry_policy: EntryPolicy,
     pub standard_library_mode: StandardLibraryMode,
     #[serde(default)]
@@ -170,6 +172,24 @@ pub struct ProjectCompileOptions {
     /// target. The default supports no residual plan, so every outstanding
     /// residual obligation is rejected.
     pub residual_target: etas_code::residual::target::ResidualTargetCapabilities,
+}
+
+/// Selects the readiness diagnostics to run after general semantic checks.
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    etas_core::RetainedSize,
+    serde::Serialize,
+    serde::Deserialize,
+)]
+pub enum ExecutionTarget {
+    #[default]
+    Interpreter,
+    Abc,
 }
 
 impl ProjectCompileOptions {
@@ -198,6 +218,9 @@ impl ProjectCompileOptions {
             optimization,
             "retain-bodies",
         ];
+        if self.execution_target == ExecutionTarget::Abc {
+            parts.push("target:abc-v1");
+        }
         let quality_context_token_budget;
         if let Some(identity) = &self.standard_library_artifact {
             parts.extend(["std-artifact", identity.as_str()]);

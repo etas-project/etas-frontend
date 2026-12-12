@@ -3,12 +3,15 @@ use etas_cache::{
     InvalidationSelector, MemoryArtifactStore, TypedArtifactStore,
 };
 
-use crate::artifact::{DiskCacheAccess, FrontendDiskArtifactStore};
+use crate::artifact::DiskCacheAccess;
+#[cfg(feature = "disk-cache")]
+use crate::artifact::FrontendDiskArtifactStore;
 
 use super::{FrontendCacheConfig, FrontendSessionOptions};
 
 pub enum FrontendSessionStore {
     Memory(MemoryArtifactStore),
+    #[cfg(feature = "disk-cache")]
     Disk(Box<FrontendDiskArtifactStore>),
 }
 
@@ -18,6 +21,7 @@ impl FrontendSessionStore {
             FrontendCacheConfig::MemoryOnly => Ok(Self::Memory(
                 MemoryArtifactStore::with_byte_budget(options.memory_cache_byte_budget),
             )),
+            #[cfg(feature = "disk-cache")]
             FrontendCacheConfig::Disk {
                 root,
                 access,
@@ -74,6 +78,7 @@ impl FrontendArtifactStore for MemoryArtifactStore {
     }
 }
 
+#[cfg(feature = "disk-cache")]
 impl FrontendArtifactStore for FrontendDiskArtifactStore {
     fn memory_usage(&self) -> Option<etas_cache::MemoryCacheUsage> {
         Some(FrontendDiskArtifactStore::memory_usage(self))
@@ -108,6 +113,7 @@ impl FrontendArtifactStore for FrontendSessionStore {
     fn memory_usage(&self) -> Option<etas_cache::MemoryCacheUsage> {
         match self {
             Self::Memory(store) => FrontendArtifactStore::memory_usage(store),
+            #[cfg(feature = "disk-cache")]
             Self::Disk(store) => FrontendArtifactStore::memory_usage(&**store),
         }
     }
@@ -119,6 +125,7 @@ impl FrontendArtifactStore for FrontendSessionStore {
     ) -> CacheResult<Option<ArtifactMeta>> {
         match self {
             Self::Memory(store) => store.meta_with_disk_access(key, access),
+            #[cfg(feature = "disk-cache")]
             Self::Disk(store) => store.meta_with_disk_access(key, access),
         }
     }
@@ -130,6 +137,7 @@ impl FrontendArtifactStore for FrontendSessionStore {
     ) -> CacheResult<Option<CachedArtifact<T>>> {
         match self {
             Self::Memory(store) => store.get_with_disk_access(key, access),
+            #[cfg(feature = "disk-cache")]
             Self::Disk(store) => store.get_with_disk_access(key, access),
         }
     }
@@ -141,6 +149,7 @@ impl FrontendArtifactStore for FrontendSessionStore {
     ) -> CacheResult<etas_cache::ArtifactPutStatus> {
         match self {
             Self::Memory(store) => store.put_with_disk_access(artifact, access),
+            #[cfg(feature = "disk-cache")]
             Self::Disk(store) => store.put_with_disk_access(artifact, access),
         }
     }
@@ -150,6 +159,7 @@ impl ArtifactStore for FrontendSessionStore {
     fn contains(&self, key: &ArtifactKey) -> CacheResult<bool> {
         match self {
             Self::Memory(store) => store.contains(key),
+            #[cfg(feature = "disk-cache")]
             Self::Disk(store) => store.contains(key),
         }
     }
@@ -157,6 +167,7 @@ impl ArtifactStore for FrontendSessionStore {
     fn meta(&self, key: &ArtifactKey) -> CacheResult<Option<ArtifactMeta>> {
         match self {
             Self::Memory(store) => store.meta(key),
+            #[cfg(feature = "disk-cache")]
             Self::Disk(store) => store.meta(key),
         }
     }
@@ -164,6 +175,7 @@ impl ArtifactStore for FrontendSessionStore {
     fn remove(&mut self, key: &ArtifactKey) -> CacheResult<()> {
         match self {
             Self::Memory(store) => store.remove(key),
+            #[cfg(feature = "disk-cache")]
             Self::Disk(store) => store.remove(key),
         }
     }
@@ -171,6 +183,7 @@ impl ArtifactStore for FrontendSessionStore {
     fn invalidate(&mut self, selector: InvalidationSelector) -> CacheResult<InvalidationReport> {
         match self {
             Self::Memory(store) => store.invalidate(selector),
+            #[cfg(feature = "disk-cache")]
             Self::Disk(store) => store.invalidate(selector),
         }
     }
@@ -180,6 +193,7 @@ impl TypedArtifactStore for FrontendSessionStore {
     fn get<T: Clone + 'static>(&self, key: &ArtifactKey) -> CacheResult<Option<CachedArtifact<T>>> {
         match self {
             Self::Memory(store) => store.get(key),
+            #[cfg(feature = "disk-cache")]
             Self::Disk(store) => store.get(key),
         }
     }
@@ -190,6 +204,7 @@ impl TypedArtifactStore for FrontendSessionStore {
     ) -> CacheResult<etas_cache::ArtifactPutStatus> {
         match self {
             Self::Memory(store) => store.put(artifact),
+            #[cfg(feature = "disk-cache")]
             Self::Disk(store) => store.put(artifact),
         }
     }
