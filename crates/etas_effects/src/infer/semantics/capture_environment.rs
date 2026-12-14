@@ -134,7 +134,7 @@ impl EffectSemantics<'_> {
             .callable_environments
             .borrow()
             .get(&id)
-            .cloned()
+            .map(|frame| frame.as_ref().clone())
             .ok_or_else(|| invalid("checked callable environment is missing"))?;
         let mut nodes = 1 + snapshot.generics.len();
         for sources in snapshot.parameters.values_mut() {
@@ -176,8 +176,8 @@ impl EffectSemantics<'_> {
         mut snapshot: CallableEnvironment,
     ) -> Result<(), EffectSpecializationError> {
         let previous = self.callable_environments.borrow().get(&id).cloned();
+        let previous = previous.as_deref();
         let mut contributions = previous
-            .as_ref()
             .map(|previous| previous.invocation_inputs.clone())
             .unwrap_or_default();
         if let Some(previous) = contributions.get(&inputs) {
@@ -197,7 +197,7 @@ impl EffectSemantics<'_> {
                     .extend(sources);
             }
         }
-        if let Some(previous) = &previous {
+        if let Some(previous) = previous {
             let mut contracts = previous.clone();
             // Restored frames retain their checked aggregate; fresh analysis
             // frames have contributions that can be refined independently.
@@ -207,14 +207,14 @@ impl EffectSemantics<'_> {
             snapshot.join_assign(&contracts).map_err(invalid)?;
         }
         snapshot.invocation_inputs = contributions;
-        if previous.as_ref() == Some(&snapshot) {
+        if previous == Some(&snapshot) {
             self.dependencies.read_frame(id);
             return Ok(());
         }
         let nodes = self
             .callable_environment_nodes
             .get()
-            .saturating_sub(previous.as_ref().map_or(0, node_count))
+            .saturating_sub(previous.map_or(0, node_count))
             .saturating_add(node_count(&snapshot));
         if nodes > etas_package_metadata::MAX_METADATA_GRAPH_NODES {
             return Err(invalid(
@@ -222,7 +222,7 @@ impl EffectSemantics<'_> {
             ));
         }
         self.dependencies.wrote_frame(id);
-        Arc::make_mut(&mut self.callable_environments.borrow_mut()).insert(id, snapshot);
+        Arc::make_mut(&mut self.callable_environments.borrow_mut()).insert(id, Arc::new(snapshot));
         self.callable_environment_nodes.set(nodes);
         self.callable_summaries.borrow_mut().invalidate();
         Ok(())
@@ -234,7 +234,7 @@ impl EffectSemantics<'_> {
         snapshot: CallableEnvironment,
     ) -> Result<(), EffectSpecializationError> {
         let mut environments = self.callable_environments.borrow_mut();
-        let existing = environments.get(&id);
+        let existing = environments.get(&id).map(Arc::as_ref);
         let old_nodes = existing.map_or(0, node_count);
         let mut joined = snapshot;
         if let Some(existing) = existing {
@@ -301,7 +301,7 @@ impl EffectSemantics<'_> {
         }
         if existing != Some(&joined) {
             self.dependencies.wrote_frame(id);
-            Arc::make_mut(&mut environments).insert(id, joined);
+            Arc::make_mut(&mut environments).insert(id, Arc::new(joined));
             self.callable_environment_nodes.set(nodes);
             self.callable_summaries.borrow_mut().invalidate();
         } else {

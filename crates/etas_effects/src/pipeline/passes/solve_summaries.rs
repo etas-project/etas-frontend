@@ -58,7 +58,11 @@ impl<'a> Pass<EffectPipelineContext<'a>> for SolveSummariesPass {
                 method_evidence: std::sync::Arc::new(frozen_calls.method_evidence.clone()),
                 frozen_graphs: std::sync::Arc::new(frozen_calls.graphs.clone()),
                 callable_environments: std::sync::Arc::new(
-                    frozen_calls.callable_environments.clone(),
+                    frozen_calls
+                        .callable_environments
+                        .iter()
+                        .map(|(&id, frame)| (id, std::sync::Arc::new(frame.clone())))
+                        .collect(),
                 ),
                 global_values: Default::default(),
                 call_results: Default::default(),

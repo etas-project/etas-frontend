@@ -143,6 +143,10 @@ pub fn run_effect_analysis<'a>(
         );
         dirty = next_dirty;
         if stable_inputs && !pending_summaries {
+            // Release both solver snapshots before materializing owned facts.
+            // This lets the converged frames move into the public output.
+            drop(old);
+            input.callable_environments = Default::default();
             semantics.inputs.inferred_parameter_effects = (*input.parameter_effects).clone();
             output = Some(output_from_result(semantics, result)?);
             return Ok(false);

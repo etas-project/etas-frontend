@@ -46,6 +46,15 @@ impl<'a> EffectSourceSnapshots<'a> {
     }
 }
 
+// Each solver round can retain the previous graph while replacing a few
+// frames. Copying the index must not duplicate every frame's origin sets.
+pub(crate) type CallableEnvironments = std::sync::Arc<
+    std::collections::BTreeMap<
+        crate::facts::CallableEnvironmentId,
+        std::sync::Arc<crate::facts::CallableEnvironment>,
+    >,
+>;
+
 #[derive(Clone)]
 pub struct EffectAnalysisInput<'a> {
     pub external_defaults:
@@ -82,12 +91,7 @@ pub struct EffectAnalysisInput<'a> {
             std::sync::Arc<crate::FrozenCallableGraph>,
         >,
     >,
-    pub callable_environments: std::sync::Arc<
-        std::collections::BTreeMap<
-            crate::facts::CallableEnvironmentId,
-            crate::facts::CallableEnvironment,
-        >,
-    >,
+    pub callable_environments: CallableEnvironments,
     pub parameter_projections: std::sync::Arc<
         std::collections::BTreeMap<
             etas_code::CodeFingerprint,

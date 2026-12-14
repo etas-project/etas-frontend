@@ -85,14 +85,8 @@ pub(crate) struct EffectSemantics<'a> {
     pub(crate) callable_summaries:
         std::cell::RefCell<super::callable_summary::CallableSummaryCache>,
     pub(crate) query_control: Option<&'a dyn etas_utils::PipelineExecutionControl>,
-    pub(crate) callable_environments: std::cell::RefCell<
-        std::sync::Arc<
-            std::collections::BTreeMap<
-                crate::facts::CallableEnvironmentId,
-                crate::facts::CallableEnvironment,
-            >,
-        >,
-    >,
+    pub(crate) callable_environments:
+        std::cell::RefCell<crate::infer::analysis::input::CallableEnvironments>,
     pub(crate) callable_environment_nodes: std::cell::Cell<usize>,
     pub(crate) parameter_projections: std::cell::RefCell<
         std::sync::Arc<
@@ -423,7 +417,10 @@ impl<'a> EffectSemantics<'a> {
             .map(|(key, proof)| (*key, proof.identity.clone()))
             .collect();
         self.inputs.callable_environments =
-            std::sync::Arc::unwrap_or_clone(self.callable_environments.into_inner());
+            std::sync::Arc::unwrap_or_clone(self.callable_environments.into_inner())
+                .into_iter()
+                .map(|(id, frame)| (id, std::sync::Arc::unwrap_or_clone(frame)))
+                .collect();
         self.inputs.external_parameter_projections =
             std::sync::Arc::unwrap_or_clone(self.external_parameter_projections.into_inner());
         self.inputs.parameter_projections =

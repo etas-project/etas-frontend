@@ -9,6 +9,41 @@ use crate::{
     ResidualCheckSet,
 };
 
+// Serde encodes Arc by value. Reuse the pure snapshot during decoding too,
+// so loading an SDK does not allocate a separate summary for every literal.
+fn read_node_effects<'de, K, D>(d: D) -> Result<HashMap<K, Arc<EffectSummary>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    K: serde::Deserialize<'de> + Eq + std::hash::Hash,
+{
+    struct Nodes<K>(std::marker::PhantomData<K>);
+    impl<'de, K: serde::Deserialize<'de> + Eq + std::hash::Hash> serde::de::Visitor<'de> for Nodes<K> {
+        type Value = HashMap<K, Arc<EffectSummary>>;
+
+        fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("effect summaries keyed by HIR node")
+        }
+
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Self::Value, A::Error> {
+            let mut nodes = HashMap::new();
+            let pure = EffectSummary::shared_default();
+            while let Some((key, value)) = map.next_entry::<K, EffectSummary>()? {
+                let summary = if &value == pure.as_ref() {
+                    Arc::clone(pure)
+                } else {
+                    Arc::new(value)
+                };
+                nodes.insert(key, summary);
+            }
+            Ok(nodes)
+        }
+    }
+    d.deserialize_map(Nodes(std::marker::PhantomData))
+}
+
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, etas_core::RetainedSize)]
 pub struct EffectOutput {
     pub facts: EffectFacts,
@@ -90,9 +125,15 @@ pub struct EffectMaterializationInputs {
     pub callable_environments: BTreeMap<super::CallableEnvironmentId, super::CallableEnvironment>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
     pub handler_action_effects: HashMap<HirHandlerArmId, crate::Effect>,
-    #[serde(serialize_with = "etas_utils::serde_ordered::map")]
+    #[serde(
+        serialize_with = "etas_utils::serde_ordered::map",
+        deserialize_with = "read_node_effects"
+    )]
     pub expr_effects: HashMap<HirExprId, Arc<EffectSummary>>,
-    #[serde(serialize_with = "etas_utils::serde_ordered::map")]
+    #[serde(
+        serialize_with = "etas_utils::serde_ordered::map",
+        deserialize_with = "read_node_effects"
+    )]
     pub stmt_effects: HashMap<HirStmtId, Arc<EffectSummary>>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
     pub unit_effects: HashMap<EffectUnit, EffectSummary>,
@@ -170,9 +211,15 @@ pub struct EffectFacts {
     pub inferred_parameter_effects: HashMap<SymbolId, EffectSummary>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
     pub handler_action_effects: HashMap<HirHandlerArmId, crate::Effect>,
-    #[serde(serialize_with = "etas_utils::serde_ordered::map")]
+    #[serde(
+        serialize_with = "etas_utils::serde_ordered::map",
+        deserialize_with = "read_node_effects"
+    )]
     pub expr_effects: HashMap<HirExprId, Arc<EffectSummary>>,
-    #[serde(serialize_with = "etas_utils::serde_ordered::map")]
+    #[serde(
+        serialize_with = "etas_utils::serde_ordered::map",
+        deserialize_with = "read_node_effects"
+    )]
     pub stmt_effects: HashMap<HirStmtId, Arc<EffectSummary>>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
     pub item_effects: HashMap<HirItemId, EffectSummary>,
