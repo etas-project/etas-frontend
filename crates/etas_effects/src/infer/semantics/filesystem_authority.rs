@@ -62,7 +62,7 @@ impl EffectSemantics<'_> {
         let Some(behavior) = &mut summary.default_behavior else {
             return;
         };
-        for (guards, footprint) in &mut behavior.guarded {
+        for (guards, footprint) in &mut std::sync::Arc::make_mut(behavior).guarded {
             if guards.contains(open) {
                 footprint.requirements = footprint
                     .requirements

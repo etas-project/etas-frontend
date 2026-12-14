@@ -431,9 +431,7 @@ impl TypePrefixIndex {
             }
             let ty = store.get(id).expect("type index in the store");
             let key = type_hash(ty);
-            if self.local(store, ty, key).is_none() {
-                self.insert(key, id);
-            }
+            self.insert(store, key, id);
         }
         self.indexed_len = end;
     }
@@ -457,13 +455,21 @@ impl TypePrefixIndex {
             .find(|id| store.get(*id) == Some(ty))
     }
 
-    fn insert(&mut self, key: u64, id: TypeId) {
+    fn insert(&mut self, store: &TypeStore, key: u64, id: TypeId) {
         match self.first.entry(key) {
             std::collections::hash_map::Entry::Vacant(entry) => {
                 entry.insert(id);
             }
-            std::collections::hash_map::Entry::Occupied(_) => {
-                self.collisions.entry(key).or_default().push(id);
+            std::collections::hash_map::Entry::Occupied(first) => {
+                // Preserve the first structural ID, even if a restored
+                // archive contains the same type more than once.
+                let ty = store.get(id);
+                if store.get(*first.get()) != ty {
+                    let collisions = self.collisions.entry(key).or_default();
+                    if !collisions.iter().any(|other| store.get(*other) == ty) {
+                        collisions.push(id);
+                    }
+                }
             }
         }
     }
@@ -932,10 +938,19 @@ pub struct TypeInterner {
 
 impl TypeInterner {
     pub(crate) fn define_nominal(&mut self, id: TypeId, representation: Option<TypeId>) {
-        let index = (id.0 as usize)
+        let mut index = (id.0 as usize)
             .checked_sub(self.store.base_len())
             .expect("shared signature types are immutable");
-        self.store.detach_prefix();
+        // SDK relocation reserves a nominal at the end and fills it in
+        // later. Only editing an existing prefix entry requires a copy.
+        if let Some(prefix) = &mut self.store.archived_prefix {
+            if index < prefix.len {
+                self.store.detach_prefix();
+            } else {
+                index -= prefix.len;
+                prefix.contiguous.take();
+            }
+        }
         let Type::Nominal(mut nominal) = self.store.types[index].clone() else {
             unreachable!("only nominal declarations can be completed")
         };
@@ -952,7 +967,7 @@ impl TypeInterner {
             if let Some(old) = self.types.local(&self.store, ty, key) {
                 self.types.remove(key, old);
             }
-            self.types.insert(key, id);
+            self.types.insert(&self.store, key, id);
         }
     }
 
@@ -1009,7 +1024,7 @@ impl TypeInterner {
             return id;
         }
         let id = self.store.intern(ty);
-        self.types.insert(key, id);
+        self.types.insert(&self.store, key, id);
         id
     }
 

@@ -59,6 +59,7 @@ impl EffectSummary {
             return Err("default handler contribution must identify a checked action");
         }
         if let Some(behavior) = &mut self.default_behavior {
+            let behavior = std::sync::Arc::make_mut(behavior);
             let mut footprint = super::EffectFootprint::from_summary(&EffectSummary::local());
             footprint.escaping_effects = produced.clone();
             behavior.union_guarded(EffectSet::one(action.clone()), &footprint);
@@ -116,6 +117,7 @@ impl EffectSummary {
             intercepted,
         )?;
         if let Some(behavior) = &mut self.default_behavior {
+            let behavior = std::sync::Arc::make_mut(behavior);
             behavior.subtract_handled(coverage, handled, intercepted);
         }
         self.refresh_default_behavior();
@@ -146,6 +148,7 @@ impl EffectSummary {
 
     pub(crate) fn remove_escaping_effect(&mut self, effect: &Effect) {
         if let Some(behavior) = &mut self.default_behavior {
+            let behavior = std::sync::Arc::make_mut(behavior);
             behavior.direct.escaping_effects.remove_effect(effect);
             for footprint in behavior.guarded.values_mut() {
                 footprint.escaping_effects.remove_effect(effect);

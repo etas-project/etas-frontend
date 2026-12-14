@@ -12,7 +12,7 @@ pub mod trace_codec;
 )]
 pub struct EffectSummary {
     #[serde(default)]
-    pub default_behavior: Option<Box<super::DefaultBehavior>>,
+    pub default_behavior: Option<std::sync::Arc<super::DefaultBehavior>>,
     pub handler_requests: super::RequestInstantiationSummary,
     #[serde(default)]
     pub default_handler_effects: Option<super::DefaultHandlerEffects>,

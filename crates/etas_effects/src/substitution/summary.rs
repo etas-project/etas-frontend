@@ -46,7 +46,10 @@ pub(crate) fn map_summary<M: SummaryMapper>(
             )?);
             guarded.insert(guards, footprint);
         }
-        result.default_behavior = Some(Box::new(crate::DefaultBehavior { direct, guarded }));
+        result.default_behavior = Some(std::sync::Arc::new(crate::DefaultBehavior {
+            direct,
+            guarded,
+        }));
     }
     if let Some(defaults) = &source.default_handler_effects {
         let mut mapped = crate::DefaultHandlerEffects {

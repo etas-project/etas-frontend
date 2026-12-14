@@ -772,7 +772,7 @@ impl EffectSemantics<'_> {
                 return None;
             }
             aggregate.apply(&mut summary);
-            summary.default_behavior = Some(Box::new(behavior));
+            summary.default_behavior = Some(std::sync::Arc::new(behavior));
         }
         Some(summary)
     }

@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use etas_utils::PartialOrder;
 
@@ -145,6 +145,12 @@ impl DefaultBehavior {
         Self { direct, guarded }
     }
 
+    pub(super) fn has_parameter_requests(&self) -> bool {
+        std::iter::once(&self.direct).chain(self.guarded.values()).any(|part| {
+            matches!(&part.handler_requests, RequestInstantiationSummary::Available { parameters, .. } if !parameters.is_empty())
+        })
+    }
+
     pub fn aggregate(&self) -> EffectFootprint {
         let mut result = self.direct.clone();
         for footprint in self.guarded.values() {
@@ -219,14 +225,25 @@ impl DefaultBehavior {
 }
 
 impl EffectSummary {
-    pub(crate) fn join_default_behavior(&mut self, other: &Self) -> bool {
-        if self.default_behavior.is_none() && other.default_behavior.is_none() {
-            return false;
+    fn default_behavior_mut(&mut self) -> &mut DefaultBehavior {
+        if self.default_behavior.is_none() {
+            self.default_behavior = Some(Arc::new(DefaultBehavior::from_summary(self)));
         }
-        let mut behavior = DefaultBehavior::from_summary(self);
-        let changed = behavior.union_assign(&DefaultBehavior::from_summary(other));
+        Arc::make_mut(self.default_behavior.as_mut().unwrap())
+    }
+
+    pub(crate) fn join_default_behavior(&mut self, other: &Self) -> bool {
+        match (&self.default_behavior, &other.default_behavior) {
+            (None, None) => return false,
+            (Some(left), Some(right)) if Arc::ptr_eq(left, right) => return false,
+            _ => {}
+        }
         let initialized = self.default_behavior.is_none();
-        self.default_behavior = Some(Box::new(behavior));
+        let behavior = self.default_behavior_mut();
+        let changed = match &other.default_behavior {
+            Some(other) => behavior.union_assign(other),
+            None => behavior.union_assign(&DefaultBehavior::from_summary(other)),
+        };
         initialized || changed
     }
 
@@ -239,11 +256,19 @@ impl EffectSummary {
             return Err("default behavior requires a checked action");
         }
         let mut behavior = DefaultBehavior::from_summary(self);
-        let body_behavior = DefaultBehavior::from_summary(body);
+        let fallback;
+        let body_behavior = match &body.default_behavior {
+            Some(existing) => existing.as_ref(),
+            None => {
+                fallback = DefaultBehavior::from_summary(body);
+                &fallback
+            }
+        };
         behavior.union_guarded(EffectSet::one(action.clone()), &body_behavior.direct);
-        for (mut guards, footprint) in body_behavior.guarded {
+        for (guards, footprint) in &body_behavior.guarded {
+            let mut guards = guards.clone();
             guards.insert(action.clone());
-            behavior.union_guarded(guards, &footprint);
+            behavior.union_guarded(guards, footprint);
         }
         self.action_trace
             .seq_assign(crate::ActionTraceDomain::DefaultHandler {
@@ -259,12 +284,13 @@ impl EffectSummary {
         }
         self.record_default_handler_effects(action, body.escaping_effects.clone())?;
         behavior.aggregate().apply(self);
-        self.default_behavior = Some(Box::new(behavior));
+        self.default_behavior = Some(Arc::new(behavior));
         Ok(())
     }
 
     pub(crate) fn with_direct_behavior(&mut self, apply: impl FnOnce(&mut EffectSummary)) {
         if let Some(behavior) = &mut self.default_behavior {
+            let behavior = Arc::make_mut(behavior);
             let mut direct = behavior.direct.clone().into_summary();
             apply(&mut direct);
             behavior.direct = EffectFootprint::from_summary(&direct);
@@ -273,6 +299,7 @@ impl EffectSummary {
 
     pub(crate) fn map_behavior_parts(&mut self, mut apply: impl FnMut(&mut EffectSummary)) {
         if let Some(behavior) = &mut self.default_behavior {
+            let behavior = Arc::make_mut(behavior);
             for footprint in
                 std::iter::once(&mut behavior.direct).chain(behavior.guarded.values_mut())
             {
@@ -304,15 +331,13 @@ impl EffectSummary {
         if self.default_behavior.is_none() && other.default_behavior.is_none() {
             return false;
         }
-        let mut behavior = DefaultBehavior::from_summary(self);
         let mut other = DefaultBehavior::from_summary(other);
         other.direct.escaping_effects = EffectRow::empty();
         for footprint in other.guarded.values_mut() {
             footprint.escaping_effects = EffectRow::empty();
         }
-        let changed = behavior.union_assign(&other);
         let initialized = self.default_behavior.is_none();
-        self.default_behavior = Some(Box::new(behavior));
+        let changed = self.default_behavior_mut().union_assign(&other);
         initialized || changed
     }
 }

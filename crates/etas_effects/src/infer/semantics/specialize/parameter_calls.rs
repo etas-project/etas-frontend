@@ -494,7 +494,10 @@ impl EffectSemantics<'_> {
             state,
             inferred_parameters,
         )?;
-        if let Some(behavior) = &mut target.default_behavior {
+        if let Some(behavior) = &mut target.default_behavior
+            && behavior.has_parameter_requests()
+        {
+            let behavior = std::sync::Arc::make_mut(behavior);
             behavior.direct.handler_requests = self.specialize_handler_requests(
                 &behavior.direct.handler_requests,
                 bindings,

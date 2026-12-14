@@ -1201,7 +1201,7 @@ impl<'a> Relocation<'a> {
                             ))
                         })
                         .collect::<Result<_, ProjectionError>>()?;
-                    Ok::<_, ProjectionError>(Box::new(etas_effects::DefaultBehavior {
+                    Ok::<_, ProjectionError>(std::sync::Arc::new(etas_effects::DefaultBehavior {
                         direct,
                         guarded,
                     }))

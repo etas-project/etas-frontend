@@ -264,7 +264,10 @@ impl EffectSemantics<'_> {
         // merged below. That behavior must capture the instantiated requests,
         // rather than the template's implementation-local parameters.
         summary.handler_requests = instantiate_requests(&plan.template.handler_requests)?;
-        if let Some(behavior) = &mut summary.default_behavior {
+        if let Some(behavior) = &mut summary.default_behavior
+            && behavior.has_parameter_requests()
+        {
+            let behavior = std::sync::Arc::make_mut(behavior);
             behavior.direct.handler_requests =
                 instantiate_requests(&behavior.direct.handler_requests)?;
             for footprint in behavior.guarded.values_mut() {
