@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use crate::SharedSet;
 
 use super::LimitRequirement;
 
@@ -32,7 +32,7 @@ pub enum RequirementFact {
     etas_core::RetainedSize,
 )]
 pub struct RequirementSet {
-    facts: BTreeSet<RequirementFact>,
+    facts: SharedSet<RequirementFact>,
 }
 
 impl RequirementSet {
@@ -57,9 +57,7 @@ impl RequirementSet {
     }
 
     pub fn union_assign(&mut self, other: &RequirementSet) -> bool {
-        let len = self.facts.len();
-        self.facts.extend(other.facts.iter().cloned());
-        self.facts.len() != len
+        self.facts.union_assign(&other.facts)
     }
 }
 

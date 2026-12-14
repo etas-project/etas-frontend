@@ -9,6 +9,8 @@ mod pipeline_error;
 pub mod requirement;
 pub mod residual;
 mod residual_identity;
+mod shared_set;
+pub use shared_set::SharedSet;
 pub mod substitution;
 pub mod suspension;
 pub mod trace_spec;

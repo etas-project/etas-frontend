@@ -773,7 +773,7 @@ mod tests {
             let mut facts = crate::EffectFacts::default();
             facts.expr_effects.insert(
                 call,
-                crate::EffectSummary {
+                std::sync::Arc::new(crate::EffectSummary {
                     support: if callee_incomplete {
                         crate::InterpreterSupport::LocalOnly
                     } else {
@@ -782,7 +782,7 @@ mod tests {
                         )
                     },
                     ..Default::default()
-                },
+                }),
             );
             let mut callee = TraceSpecSummary::for_unit(unit);
             callee.incomplete = callee_incomplete;

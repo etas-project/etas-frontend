@@ -524,7 +524,7 @@ impl EffectSemantics<'_> {
         };
         let mut result = crate::RequestInstantiationSummary::Available {
             actions: actions.clone(),
-            parameters: BTreeSet::new(),
+            parameters: Default::default(),
         };
         for parameter in parameters {
             let Some(binding) =

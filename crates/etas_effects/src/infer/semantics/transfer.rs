@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use super::engine::EffectSemantics;
 use super::shared::*;
 use crate::infer::recursive_trace::TraceFact;
@@ -230,7 +232,7 @@ impl HirAnalysisSemantics for EffectSemantics<'_> {
                 self.inputs.expr_effects.entry(expr).or_default();
             }
             if let Some(fact) = self.inputs.expr_effects.get_mut(&expr) {
-                fact.exits = Some(exits.clone());
+                Arc::make_mut(fact).exits = Some(exits.clone());
                 self.record_trace_fact(TraceFact::Expr(expr));
             }
             if exits.has_only_terminal_exits() {
@@ -408,14 +410,18 @@ impl HirAnalysisSemantics for EffectSemantics<'_> {
             }
             _ => {}
         }
-        if state.summary == EffectSummary::default()
-            && !self.inputs.stmt_effects.contains_key(&stmt)
-        {
-            self.pure_stmts.insert(stmt);
-            return state;
-        }
+        let pure = EffectSummary::shared_default();
+        let fact = if &state.summary == pure.as_ref() {
+            if !self.inputs.stmt_effects.contains_key(&stmt) {
+                self.pure_stmts.insert(stmt);
+                return state;
+            }
+            pure.clone()
+        } else {
+            Arc::new(state.summary.clone())
+        };
         self.record_trace_fact(TraceFact::Stmt(stmt));
-        self.inputs.stmt_effects.insert(stmt, state.summary.clone());
+        self.inputs.stmt_effects.insert(stmt, fact);
         state
     }
 
@@ -915,14 +921,17 @@ impl EffectSemantics<'_> {
             }
         }
         // Keep an already published slot: a trace equation may be watching it.
-        if state.summary == EffectSummary::default()
-            && !self.inputs.expr_effects.contains_key(&expr)
-        {
-            self.pure_exprs.insert(expr);
-            return;
-        }
+        let pure = EffectSummary::shared_default();
         let exits = state.summary.exits.take();
-        let fact = state.summary.clone();
+        let fact = if &state.summary == pure.as_ref() {
+            if exits.is_none() && !self.inputs.expr_effects.contains_key(&expr) {
+                self.pure_exprs.insert(expr);
+                return;
+            }
+            pure.clone()
+        } else {
+            Arc::new(state.summary.clone())
+        };
         state.summary.exits = exits;
         self.record_trace_fact(TraceFact::Expr(expr));
         self.inputs.expr_effects.insert(expr, fact);

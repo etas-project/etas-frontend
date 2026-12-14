@@ -57,6 +57,13 @@ impl Default for EffectSummary {
 }
 
 impl EffectSummary {
+    /// Pure expression and statement facts have identical immutable contents.
+    pub(crate) fn shared_default() -> &'static std::sync::Arc<Self> {
+        static PURE: std::sync::LazyLock<std::sync::Arc<EffectSummary>> =
+            std::sync::LazyLock::new(Default::default);
+        &PURE
+    }
+
     pub fn record_managed_agent_boundary(&mut self, action: Effect, span: Span) {
         self.with_direct_behavior(|summary| {
             summary.record_managed_agent_boundary(action.clone(), span)

@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::sync::Arc;
 
 use etas_core::{Diagnostic, Span};
 use etas_hir::{HirBlockId, HirExprId, HirHandlerArmId, HirItemId, HirStmtId, ScopeId, SymbolId};
@@ -90,9 +91,9 @@ pub struct EffectMaterializationInputs {
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
     pub handler_action_effects: HashMap<HirHandlerArmId, crate::Effect>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
-    pub expr_effects: HashMap<HirExprId, EffectSummary>,
+    pub expr_effects: HashMap<HirExprId, Arc<EffectSummary>>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
-    pub stmt_effects: HashMap<HirStmtId, EffectSummary>,
+    pub stmt_effects: HashMap<HirStmtId, Arc<EffectSummary>>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
     pub unit_effects: HashMap<EffectUnit, EffectSummary>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
@@ -170,9 +171,9 @@ pub struct EffectFacts {
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
     pub handler_action_effects: HashMap<HirHandlerArmId, crate::Effect>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
-    pub expr_effects: HashMap<HirExprId, EffectSummary>,
+    pub expr_effects: HashMap<HirExprId, Arc<EffectSummary>>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
-    pub stmt_effects: HashMap<HirStmtId, EffectSummary>,
+    pub stmt_effects: HashMap<HirStmtId, Arc<EffectSummary>>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
     pub item_effects: HashMap<HirItemId, EffectSummary>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]

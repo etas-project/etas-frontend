@@ -164,7 +164,7 @@ impl<'a> Scanner<'a> {
             .performed_actions
             .get(&expr)
             .map(|fact| &fact.summary)
-            .or_else(|| self.effects.expr_effects.get(&expr))
+            .or_else(|| self.effects.expr_effects.get(&expr).map(AsRef::as_ref))
         else {
             return true;
         };

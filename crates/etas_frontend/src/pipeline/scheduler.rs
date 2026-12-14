@@ -28,6 +28,7 @@ pub(crate) struct FrontendPipelineRequest {
     pub(crate) body_artifact_reuse: BodyArtifactReuseInput,
     pub(crate) parsed_source_reuse: HashMap<SourceId, ParsedSource>,
     pub(crate) check_scope: CheckScope,
+    pub(crate) collect_body_artifacts: bool,
     pub(crate) collect_timing: bool,
     pub(crate) std_registry: Arc<etas_std::StdRegistry>,
     pub(crate) standard_library: Option<crate::session::StandardLibraryInput>,
@@ -51,6 +52,7 @@ pub(crate) fn run_controlled_check_pipeline(
         body_artifact_reuse,
         parsed_source_reuse,
         check_scope,
+        collect_body_artifacts,
         collect_timing,
         std_registry,
         standard_library,
@@ -70,6 +72,7 @@ pub(crate) fn run_controlled_check_pipeline(
         ProjectContext::new_with_std_registry(input, std_registry)
     }
     .with_check_scope(check_scope);
+    context.collect_body_artifacts = collect_body_artifacts;
     context.pipeline_plan_change = pipeline_plan_change;
     if context.input.options.standard_library_mode == crate::StandardLibraryMode::Artifact {
         match standard_library {

@@ -132,7 +132,7 @@ fn request_footprint_dependencies_are_solved_without_a_parameter_trace() {
         template.action_trace = ActionTraceDomain::Empty;
         template.exits = None;
         template.handler_requests = crate::RequestInstantiationSummary::Available {
-            actions: BTreeSet::new(),
+            actions: Default::default(),
             parameters: [crate::ParameterRequest {
                 target: ParameterCallTarget::Native(parameter),
                 parameter: "callback".into(),

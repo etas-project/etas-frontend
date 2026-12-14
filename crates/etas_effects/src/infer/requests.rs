@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use crate::SharedSet;
 
 use crate::{Effect, EffectCoverage, EffectRow, EffectSet, ParameterCallTarget};
 use etas_types::TypeId;
@@ -68,8 +68,8 @@ impl Ord for ParameterRequest {
 )]
 pub enum RequestInstantiationSummary {
     Available {
-        actions: BTreeSet<ActionRequestInstance>,
-        parameters: BTreeSet<ParameterRequest>,
+        actions: SharedSet<ActionRequestInstance>,
+        parameters: SharedSet<ParameterRequest>,
     },
     Unavailable,
 }
@@ -77,8 +77,8 @@ pub enum RequestInstantiationSummary {
 impl Default for RequestInstantiationSummary {
     fn default() -> Self {
         Self::Available {
-            actions: BTreeSet::new(),
-            parameters: BTreeSet::new(),
+            actions: SharedSet::default(),
+            parameters: SharedSet::default(),
         }
     }
 }
@@ -121,13 +121,13 @@ impl RequestInstantiationSummary {
         signature: etas_types::ActionRequestSignature,
     ) -> Self {
         Self::Available {
-            actions: BTreeSet::from([ActionRequestInstance {
+            actions: SharedSet::from([ActionRequestInstance {
                 injection_name: None,
                 action,
                 type_bindings: Some(type_bindings),
                 signature: Some(signature),
             }]),
-            parameters: BTreeSet::new(),
+            parameters: SharedSet::default(),
         }
     }
 
@@ -148,8 +148,8 @@ impl RequestInstantiationSummary {
         span: etas_core::Span,
     ) -> Self {
         Self::Available {
-            actions: BTreeSet::new(),
-            parameters: BTreeSet::from([ParameterRequest {
+            actions: SharedSet::default(),
+            parameters: SharedSet::from([ParameterRequest {
                 target,
                 parameter,
                 span,
@@ -170,10 +170,8 @@ impl RequestInstantiationSummary {
                     parameters: rparams,
                 },
             ) => {
-                let before = (actions.len(), parameters.len());
-                actions.extend(rhs.iter().cloned());
-                parameters.extend(rparams.iter().cloned());
-                before != (actions.len(), parameters.len())
+                let changed = actions.union_assign(rhs);
+                parameters.union_assign(rparams) || changed
             }
             (Self::Unavailable, _) => false,
             (_, Self::Unavailable) => {

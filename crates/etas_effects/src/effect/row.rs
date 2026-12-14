@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use crate::SharedSet;
 
 use etas_types::TypeId;
 
@@ -45,7 +45,7 @@ impl Effect {
     etas_core::RetainedSize,
 )]
 pub struct EffectSet {
-    effects: BTreeSet<Effect>,
+    effects: SharedSet<Effect>,
 }
 
 impl EffectSet {
@@ -82,9 +82,7 @@ impl EffectSet {
     }
 
     pub fn union_assign(&mut self, other: &EffectSet) -> bool {
-        let len = self.effects.len();
-        self.effects.extend(other.effects.iter().cloned());
-        self.effects.len() != len
+        self.effects.union_assign(&other.effects)
     }
 }
 

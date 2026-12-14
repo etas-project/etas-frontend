@@ -18,6 +18,7 @@ use self::external_metadata::{
     external_effect_metadata, external_effect_summaries, external_trace_spec_summaries,
     tool_provider_bindings,
 };
+use crate::ProjectContext;
 use crate::incremental::CheckScope;
 use crate::library_hir::{ArchivedEffectTypes, LibraryEffectAnalysisMode, PreparedLibraryEffects};
 use crate::passes::artifacts::{
@@ -26,7 +27,6 @@ use crate::passes::artifacts::{
     SOURCE_SET, TYPE_ENVIRONMENT, TYPE_OUTPUT, VALIDATED_EXTERNAL_ENVIRONMENT,
     VERIFIED_RESIDUAL_PLANS, global_with_diagnostics,
 };
-use crate::{ProjectContext, UnitKind, UnitTarget};
 
 pub struct PrepareEffectRegistryPass;
 
@@ -213,6 +213,11 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
         _pass_context: &PassContext<ProjectContext>,
         manager: &mut PassManager<ProjectContext>,
     ) -> PassResult {
+        // Typed reachability can repeat type finalization. Once it has
+        // converged, only incremental clients need the per-body deltas.
+        if !context.collect_body_artifacts {
+            context.type_body_outputs.clear();
+        }
         if let Err(error) = context.load_standard_method_behaviors() {
             return PassResult::failed(error);
         }
@@ -317,11 +322,18 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                             }
                             // These summaries used the previous task payload ABI.
                             // Recompute them before publishing any effect proof.
+                            context.effects = None;
+                            context.effect_pipeline_artifacts = None;
                             context.diagnostics.truncate(diagnostics_before);
                             continue;
                         }
                         Ok(false) => {}
                         Err(error) => return PassResult::failed(error),
+                    }
+                    if context.collect_body_artifacts
+                        && let Err(error) = body_artifacts::project(context)
+                    {
+                        return PassResult::failed(error);
                     }
                     if let Some(LibraryEffectAnalysisMode::Capture(capture)) = &library_analysis {
                         let effects = prepared
@@ -608,47 +620,6 @@ impl RunEffectPipelinePass {
             .cloned();
         context.effect_pipeline_artifacts = Some(std::sync::Arc::new(pipeline_output.artifacts));
         context.effect_body_outputs.clear();
-        if let (Some(units), Some(bindings)) = (&context.units, &context.hir_body_bindings) {
-            let mut body_items = Vec::new();
-            for (unit, node) in units.nodes.iter() {
-                if node.kind != UnitKind::Body {
-                    continue;
-                }
-                if context.check_scope == CheckScope::EntryReachable
-                    && context
-                        .reachability
-                        .as_ref()
-                        .is_some_and(|reachability| !reachability.analysis_bodies.contains(&unit))
-                {
-                    continue;
-                }
-                let UnitTarget::AstBody(body) = &node.target else {
-                    continue;
-                };
-                let Some(item) = bindings.body_items.get(body).copied() else {
-                    continue;
-                };
-                body_items.push((unit, item));
-            }
-            let mut bodies = match etas_effects::BodyEffectOutput::project(
-                &output,
-                &hir.hir,
-                body_items.iter().map(|(_, item)| *item),
-            ) {
-                Ok(bodies) => bodies,
-                Err(error) => return PassResult::failed(error),
-            };
-            for (unit, item) in body_items {
-                let Some(body) = bodies.remove(&item) else {
-                    return PassResult::failed(
-                        "effect body has duplicate or missing item ownership",
-                    );
-                };
-                context
-                    .effect_body_outputs
-                    .insert(unit, std::sync::Arc::new(body));
-            }
-        }
         context.diagnostics.extend(external_metadata_diagnostics);
         context
             .diagnostics

@@ -12,7 +12,7 @@ pub(crate) fn map_requests<M: SummaryMapper>(
     else {
         return Ok(RequestInstantiationSummary::Unavailable);
     };
-    let mut mapped_actions = std::collections::BTreeSet::new();
+    let mut mapped_actions = crate::SharedSet::default();
     for action in actions {
         mapper.checkpoint()?;
         let mapped = mapper.effect(action.action.clone())?;
@@ -48,7 +48,7 @@ pub(crate) fn map_requests<M: SummaryMapper>(
                 .transpose()?,
         });
     }
-    let mut mapped_parameters = std::collections::BTreeSet::new();
+    let mut mapped_parameters = crate::SharedSet::default();
     for parameter in parameters {
         mapper.checkpoint()?;
         mapped_parameters.insert(ParameterRequest {

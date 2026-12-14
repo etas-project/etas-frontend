@@ -20,8 +20,14 @@ impl TraceFact {
         inputs: &mut crate::EffectMaterializationInputs,
     ) -> &mut EffectSummary {
         match self {
-            Self::Expr(id) => inputs.expr_effects.get_mut(&id),
-            Self::Stmt(id) => inputs.stmt_effects.get_mut(&id),
+            Self::Expr(id) => inputs
+                .expr_effects
+                .get_mut(&id)
+                .map(std::sync::Arc::make_mut),
+            Self::Stmt(id) => inputs
+                .stmt_effects
+                .get_mut(&id)
+                .map(std::sync::Arc::make_mut),
             Self::Parameter(id) => inputs.inferred_parameter_effects.get_mut(&id),
         }
         .expect("recorded trace fact")
@@ -321,7 +327,8 @@ mod tests {
         let caller = identity(&"caller");
         let callee = identity(&"callee");
         let reference = |id| Trace::Recursive { id, body: None };
-        inputs.expr_effects.entry(expr).or_default().action_trace = reference(caller);
+        std::sync::Arc::make_mut(inputs.expr_effects.entry(expr).or_default()).action_trace =
+            reference(caller);
         equations.record_fact(TraceFact::Expr(expr));
         equations.close_facts(&mut inputs);
 

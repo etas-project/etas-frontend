@@ -232,7 +232,7 @@ impl EffectSemantics<'_> {
                 } => {
                     let mut requests = crate::RequestInstantiationSummary::Available {
                         actions: actions.clone(),
-                        parameters: BTreeSet::new(),
+                        parameters: Default::default(),
                     };
                     for parameter in parameters {
                         if let Some(origins) = plan.bindings.get(&parameter.target) {

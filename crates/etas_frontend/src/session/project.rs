@@ -71,6 +71,68 @@ struct MetadataSummaryArtifact<T> {
     value: T,
 }
 
+impl<S: FrontendArtifactStore> super::FrontendSession<S> {
+    /// Check a self-contained entry without opening a project revision.
+    /// Keeps checked compiler facts and diagnostics, omitting reusable body
+    /// artifacts, snapshots, deltas and all session cache access.
+    pub fn check_entry_once(
+        &self,
+        input: ProjectInput,
+        collect_timing: bool,
+    ) -> Result<CheckResponse, FrontendSessionError> {
+        let before = self.memory_probe.map(|probe| probe.sample());
+        let index_builds_before = etas_hir::HirTreeIndex::thread_build_count();
+        let run = run_check_pipeline(FrontendPipelineRequest {
+            input,
+            incremental: false,
+            changed_sources: Vec::new(),
+            project_wide_change: false,
+            pipeline_plan_change: false,
+            body_artifact_reuse: BodyArtifactReuseInput::default(),
+            parsed_source_reuse: HashMap::new(),
+            check_scope: crate::CheckScope::EntryReachable,
+            collect_body_artifacts: false,
+            collect_timing,
+            std_registry: self.std_registry.clone(),
+            standard_library: self.standard_library.clone(),
+            memory_probe: self.memory_probe,
+        });
+        check_pipeline_failure(&run)?;
+        Ok(CheckResponse {
+            revision: ProjectRevision(0),
+            diagnostics: DiagnosticSet {
+                diagnostics: run.output.diagnostics.clone(),
+            },
+            snapshot: None,
+            delta: None,
+            cache: CacheReuseReport::default(),
+            output: run.output,
+            pipeline_records: run.records,
+            memory: super::CheckMemoryReport {
+                before,
+                after: self.memory_probe.map(|probe| probe.sample()),
+                passes: run.memory_samples,
+                hir_index_builds: etas_hir::HirTreeIndex::thread_build_count()
+                    - index_builds_before,
+                ..Default::default()
+            },
+        })
+    }
+}
+
+fn check_pipeline_failure(run: &FrontendPipelineRun) -> Result<(), FrontendSessionError> {
+    if let PassControl::Failed(failure) = &run.control
+        && !run
+            .output
+            .diagnostics
+            .iter()
+            .any(|diagnostic| diagnostic.severity == etas_core::Severity::Error)
+    {
+        return Err(FrontendSessionError::Pipeline(failure.message.clone()));
+    }
+    Ok(())
+}
+
 impl<S> FrontendProjectState<S>
 where
     S: FrontendArtifactStore,
@@ -204,20 +266,13 @@ where
             body_artifact_reuse,
             parsed_source_reuse,
             check_scope: request.scope,
+            collect_body_artifacts: true,
             collect_timing: request.collect_pipeline_timing,
             std_registry: self.std_registry.clone(),
             standard_library: self.standard_library.clone(),
             memory_probe,
         });
-        if let PassControl::Failed(failure) = &pipeline_run.control
-            && !pipeline_run
-                .output
-                .diagnostics
-                .iter()
-                .any(|diagnostic| diagnostic.severity == etas_core::Severity::Error)
-        {
-            return Err(FrontendSessionError::Pipeline(failure.message.clone()));
-        }
+        check_pipeline_failure(&pipeline_run)?;
         let output = pipeline_run.output;
         let diagnostics = DiagnosticSet {
             diagnostics: output.diagnostics.clone(),
@@ -1270,6 +1325,7 @@ mod tests {
                      body_artifact_reuse: _reuse,
                      parsed_source_reuse: parsed_reuse,
                      check_scope: _scope,
+                     collect_body_artifacts: _,
                      collect_timing,
                      std_registry: _,
                      standard_library: _,

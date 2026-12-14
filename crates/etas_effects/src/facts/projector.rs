@@ -23,8 +23,7 @@ impl EffectFactProjector {
         let mut latent_realizations = std::mem::take(&mut analysis.inputs.latent_realizations);
         let unit_effects = analysis
             .summaries
-            .iter()
-            .map(|(unit, summary)| (*unit, summary.clone()))
+            .into_iter()
             .chain(analysis.inputs.unit_effects)
             .collect();
         let mut facts = EffectFacts {
@@ -114,11 +113,7 @@ impl EffectFactProjector {
             } else {
                 item
             };
-            let Some(summary) = facts
-                .unit_effects
-                .get(&EffectUnit::Item(summary_item))
-                .cloned()
-            else {
+            let Some(summary) = facts.unit_effects.get(&EffectUnit::Item(summary_item)) else {
                 diagnostics.push(Diagnostic::effect_check(
                     EffectDiagnosticCode::IncompleteEffectFacts,
                     hir_item.span(),
@@ -269,7 +264,7 @@ fn materialize_task_calls(
             ));
             continue;
         };
-        let Some(behavior) = facts.expr_effects.get(call).cloned() else {
+        let Some(behavior) = facts.expr_effects.get(call) else {
             diagnostics.push(Diagnostic::effect_check(
                 EffectDiagnosticCode::IncompleteEffectFacts,
                 span,
@@ -326,7 +321,7 @@ fn materialize_task_calls(
                 job,
                 output,
                 effects,
-                behavior,
+                behavior: crate::EffectSummary::clone(behavior),
             },
         );
 
@@ -594,7 +589,7 @@ fn materialize_latent_effects(
     } else {
         contextual_rows::solved_contextual_rows(types, registry, facts)?
     };
-    for (unit, summary) in facts.unit_effects.clone() {
+    for (&unit, summary) in &facts.unit_effects {
         let EffectUnit::AnonymousFlow { value, body, .. } = unit else {
             continue;
         };
@@ -651,7 +646,7 @@ fn materialize_latent_effects(
                 flow_type,
                 inferred: summary.escaping_effects.clone(),
                 declared_bound,
-                summary,
+                summary: summary.clone(),
                 realized_at,
             },
         );

@@ -393,12 +393,19 @@ impl<'a> EffectSemantics<'a> {
                 requested,
             ));
         }
-        // Pure sites need full records only when publishing the converged facts.
+        // Publish the same immutable summary for all remaining pure sites.
+        let pure = EffectSummary::shared_default();
         for expr in self.pure_exprs {
-            self.inputs.expr_effects.entry(expr).or_default();
+            self.inputs
+                .expr_effects
+                .entry(expr)
+                .or_insert_with(|| pure.clone());
         }
         for stmt in self.pure_stmts {
-            self.inputs.stmt_effects.entry(stmt).or_default();
+            self.inputs
+                .stmt_effects
+                .entry(stmt)
+                .or_insert_with(|| pure.clone());
         }
         self.inputs.generic_effect_rows = self.generic_effect_rows.into_inner();
         self.inputs.method_evidence =

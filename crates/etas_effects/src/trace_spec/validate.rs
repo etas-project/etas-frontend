@@ -2378,6 +2378,7 @@ mod tests {
             .unwrap(),
         );
         let mut effects = EffectOutput::default();
+        let summary = std::sync::Arc::new(summary);
         effects.facts.expr_effects.insert(expr, summary.clone());
         effects.facts.stmt_effects.insert(stmt, summary);
         let mut unreachable = effects.clone();
