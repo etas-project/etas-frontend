@@ -198,6 +198,23 @@ impl DefinitionSources {
         }
     }
 
+    /// Retain module identity when returning a source-backed archive to
+    /// the same lazy state as an installed SDK. Overlays may carry syntax
+    /// that cannot be reconstructed by parsing the source file alone.
+    pub(crate) fn release_parsed_sources(
+        &mut self,
+        origins: HashMap<etas_hir::HirModuleId, crate::code::identity::SourceModuleOrigin>,
+    ) {
+        if !self.revisions.is_empty() || !self.overlaid_bodies.is_empty() {
+            return;
+        }
+        self.installed_origins = Some(origins);
+        self.parsed_sources.0.take();
+        for file in self.files.values_mut() {
+            file.0.take();
+        }
+    }
+
     pub(crate) fn installed_origins(
         &self,
     ) -> Option<&HashMap<etas_hir::HirModuleId, crate::code::identity::SourceModuleOrigin>> {

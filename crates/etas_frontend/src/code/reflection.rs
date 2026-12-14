@@ -51,19 +51,12 @@ impl CheckedReflectionTargets {
     }
 
     pub(crate) fn with_method_index(
-        &self,
+        mut self: Arc<Self>,
         methods: Arc<etas_types::method::MethodIndex>,
     ) -> (Arc<TypeFacts>, Arc<Self>) {
-        let mut facts = self.types.as_ref().clone();
-        facts.methods = methods;
-        let facts = Arc::new(facts);
-        (
-            facts.clone(),
-            Arc::new(Self {
-                types: facts,
-                sites: self.sites.clone(),
-            }),
-        )
+        let targets = Arc::make_mut(&mut self);
+        Arc::make_mut(&mut targets.types).methods = methods;
+        (targets.types.clone(), self)
     }
 
     pub(crate) fn library_paths(&self, hir: &HirRevision) -> Result<ResolvedPaths, &'static str> {
@@ -174,13 +167,27 @@ impl CheckedReflectionTargets {
             return Ok((original.clone(), self.clone()));
         }
         checkpoint(control)?;
-        let mut extended = (**original).clone();
-        extended.type_generics.extend(generics);
-        extended.enum_layouts.extend(layouts);
+        let mut extended = original.clone();
+        // Existing entries were checked for equality above. The consumer
+        // linking loop can visit exactly the same declarations more than once.
+        if generics
+            .keys()
+            .any(|id| !original.type_generics.contains_key(id))
+        {
+            Arc::make_mut(&mut extended).type_generics.extend(generics);
+        }
+        if layouts
+            .keys()
+            .any(|id| !original.enum_layouts.contains_key(id))
+        {
+            Arc::make_mut(&mut extended).enum_layouts.extend(layouts);
+        }
         specs
-            .merge_into(&mut extended, control)
+            .merge_into_shared(&mut extended, control)
             .map_err(ReflectionTargetError::Interrupted)?;
-        let extended = Arc::new(extended);
+        if Arc::ptr_eq(&extended, original) {
+            return Ok((extended, self.clone()));
+        }
         let mut sites = HashMap::with_capacity(self.sites.len());
         for (id, site) in &self.sites {
             checkpoint(control)?;

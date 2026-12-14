@@ -265,12 +265,42 @@ pub struct TypeStore {
     parameter_ids: HashMap<CanonicalTypeParameterIdentity, TypeId>,
 }
 
-/// Only historical link owners use a prefix. Ordinary checked programs keep
-/// the same flat Vec and first lookup as the compiler.
-#[derive(Clone, Debug, etas_core::RetainedSize)]
+/// A checked link can append its own types without copying the owning revision.
+/// The owner always has a flat local table, so lookups never walk a chain.
+#[derive(Debug)]
 struct ArchivedPrefix {
     owner: Arc<TypeStore>,
     len: usize,
+    contiguous: std::sync::OnceLock<Vec<Type>>,
+}
+
+impl ArchivedPrefix {
+    fn new(owner: Arc<TypeStore>, len: usize) -> Self {
+        Self {
+            owner,
+            len,
+            contiguous: Default::default(),
+        }
+    }
+
+    fn types(&self) -> &[Type] {
+        &self.owner.types[..self.len]
+    }
+}
+
+impl Clone for ArchivedPrefix {
+    fn clone(&self) -> Self {
+        Self::new(self.owner.clone(), self.len)
+    }
+}
+
+impl etas_core::memory::RetainedSize for ArchivedPrefix {
+    fn visit_retained<'a>(&'a self, visitor: &mut etas_core::memory::MemoryVisitor<'a>) {
+        visitor.visit_shared_arc(&self.owner);
+        if let Some(types) = self.contiguous.get() {
+            visitor.enqueue(types);
+        }
+    }
 }
 
 /// Populated on demand for an already checked program. A mutable compiler
@@ -295,7 +325,7 @@ pub struct TypeLookupIndex {
     appended: std::sync::Mutex<(usize, HashMap<Type, TypeId>)>,
 }
 
-#[derive(Debug, Clone, etas_core::RetainedSize)]
+#[derive(Debug, Clone, Default, etas_core::RetainedSize)]
 struct TypePrefixIndex {
     base: Option<SharedTypeBase>,
     first: HashMap<u64, TypeId>,
@@ -384,7 +414,7 @@ impl TypePrefixIndex {
     fn new(store: &TypeStore) -> Self {
         let mut index = Self {
             base: store.base.clone(),
-            first: HashMap::with_capacity(store.local_types().len()),
+            first: HashMap::with_capacity(store.len() - store.base_len()),
             collisions: HashMap::new(),
             indexed_len: store.base_len(),
         };
@@ -399,14 +429,10 @@ impl TypePrefixIndex {
             if store.nominal_identity(id).is_some() || store.parameter_identity(id).is_some() {
                 continue;
             }
-            let key = type_hash(store.get(id).expect("type index in the store"));
-            match self.first.entry(key) {
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    entry.insert(id);
-                }
-                std::collections::hash_map::Entry::Occupied(_) => {
-                    self.collisions.entry(key).or_default().push(id);
-                }
+            let ty = store.get(id).expect("type index in the store");
+            let key = type_hash(ty);
+            if self.local(store, ty, key).is_none() {
+                self.insert(key, id);
             }
         }
         self.indexed_len = end;
@@ -416,7 +442,10 @@ impl TypePrefixIndex {
         if let Some(id) = self.base.as_ref().and_then(|base| base.0.ids.get(ty)) {
             return Some(*id);
         }
-        let key = type_hash(ty);
+        self.local(store, ty, type_hash(ty))
+    }
+
+    fn local(&self, store: &TypeStore, ty: &Type, key: u64) -> Option<TypeId> {
         let first = *self.first.get(&key)?;
         if store.get(first) == Some(ty) {
             return Some(first);
@@ -426,6 +455,29 @@ impl TypePrefixIndex {
             .iter()
             .copied()
             .find(|id| store.get(*id) == Some(ty))
+    }
+
+    fn insert(&mut self, key: u64, id: TypeId) {
+        match self.first.entry(key) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(id);
+            }
+            std::collections::hash_map::Entry::Occupied(_) => {
+                self.collisions.entry(key).or_default().push(id);
+            }
+        }
+    }
+
+    fn remove(&mut self, key: u64, id: TypeId) {
+        if self.first.get(&key) == Some(&id) {
+            if let Some(next) = self.collisions.get_mut(&key).and_then(Vec::pop) {
+                self.first.insert(key, next);
+            } else {
+                self.first.remove(&key);
+            }
+        } else if let Some(ids) = self.collisions.get_mut(&key) {
+            ids.retain(|other| *other != id);
+        }
     }
 }
 
@@ -495,7 +547,7 @@ impl TypeStore {
     }
 
     fn prefix_len(&self) -> usize {
-        self.base_len() + self.local_types().len()
+        self.base_len() + self.archived_prefix.as_ref().map_or(0, |p| p.len) + self.types.len()
     }
 
     fn derived_types(&self) -> impl Iterator<Item = &Type> {
@@ -511,6 +563,7 @@ impl TypeStore {
     fn unchanged_base(&self) -> Option<&SharedTypeBase> {
         self.base.as_ref().filter(|_| {
             self.types.is_empty()
+                && self.archived_prefix.is_none()
                 && self.nominal_identities.is_empty()
                 && self.parameter_identities.is_empty()
         })
@@ -549,13 +602,19 @@ impl TypeStore {
             return None;
         }
         let mut store = Self::default();
-        if self.base.is_none() && self.specializations.is_none() {
+        if self.base.is_none()
+            && self.specializations.is_none()
+            && self
+                .archived_prefix
+                .as_ref()
+                .is_none_or(|prefix| len <= prefix.len)
+        {
             let owner = self
                 .archived_prefix
                 .as_ref()
                 .map_or(self, |p| &p.owner)
                 .clone();
-            store.archived_prefix = Some(ArchivedPrefix { owner, len });
+            store.archived_prefix = Some(ArchivedPrefix::new(owner, len));
         } else {
             store.types = self.iter().take(len).map(|(_, ty)| ty.clone()).collect();
         }
@@ -631,7 +690,9 @@ impl TypeStore {
     pub fn intern(&mut self, ty: Type) -> TypeId {
         let id = TypeId(self.len() as u32);
         self.checked_lookup.0.take();
-        self.detach_prefix();
+        if let Some(prefix) = &mut self.archived_prefix {
+            prefix.contiguous.take();
+        }
         self.types.push(canonical_type(ty));
         id
     }
@@ -641,11 +702,14 @@ impl TypeStore {
         if index < self.base_len() {
             self.base.as_ref()?.0.types.get(index)
         } else {
-            let local = index - self.base_len();
-            self.types.get(local).or_else(|| {
-                if let Some(prefix) = &self.archived_prefix {
-                    return (local < prefix.len).then(|| &prefix.owner.types[local]);
+            let mut local = index - self.base_len();
+            if let Some(prefix) = &self.archived_prefix {
+                if local < prefix.len {
+                    return prefix.owner.types.get(local);
                 }
+                local -= prefix.len;
+            }
+            self.types.get(local).or_else(|| {
                 self.specializations
                     .as_ref()?
                     .get(local.checked_sub(self.types.len())?)
@@ -657,7 +721,8 @@ impl TypeStore {
         self.base
             .iter()
             .flat_map(|base| base.0.types.iter())
-            .chain(self.local_types().iter())
+            .chain(self.archived_prefix.iter().flat_map(|p| p.types()))
+            .chain(self.types.iter())
             .chain(self.derived_types())
             .enumerate()
             .map(|(index, ty)| (TypeId(index as u32), ty))
@@ -695,14 +760,24 @@ impl TypeStore {
     /// newly derived structural types, committed here when analysis finishes.
     pub fn local_types(&self) -> &[Type] {
         match &self.archived_prefix {
-            Some(prefix) => &prefix.owner.types[..prefix.len],
+            Some(prefix) if self.types.is_empty() => prefix.types(),
+            Some(prefix) => prefix
+                .contiguous
+                .get_or_init(|| prefix.types().iter().chain(&self.types).cloned().collect()),
             None => &self.types,
         }
     }
 
     fn detach_prefix(&mut self) {
-        if let Some(prefix) = self.archived_prefix.take() {
-            self.types = prefix.owner.types[..prefix.len].to_vec();
+        if let Some(mut prefix) = self.archived_prefix.take() {
+            self.types = prefix.contiguous.take().unwrap_or_else(|| {
+                prefix
+                    .types()
+                    .iter()
+                    .cloned()
+                    .chain(std::mem::take(&mut self.types))
+                    .collect()
+            });
         }
     }
 
@@ -851,7 +926,7 @@ impl<'de> Deserialize<'de> for TypeStore {
 #[derive(Clone, Debug, Default, etas_core::RetainedSize)]
 pub struct TypeInterner {
     store: TypeStore,
-    types: HashMap<Type, TypeId>,
+    types: TypePrefixIndex,
     canonical_nominals: HashMap<etas_code::DefinitionKey, TypeId>,
 }
 
@@ -860,19 +935,24 @@ impl TypeInterner {
         let index = (id.0 as usize)
             .checked_sub(self.store.base_len())
             .expect("shared signature types are immutable");
+        self.store.detach_prefix();
         let Type::Nominal(mut nominal) = self.store.types[index].clone() else {
             unreachable!("only nominal declarations can be completed")
         };
         let canonical = self.store.nominal_identity(id).is_some();
         if !canonical {
-            self.types.remove(&Type::Nominal(nominal.clone()));
+            self.types.remove(type_hash(&self.store.types[index]), id);
         }
         nominal.representation = representation;
-        let ty = Type::Nominal(nominal);
         self.store.checked_lookup.0.take();
-        self.store.types[index] = ty.clone();
+        self.store.types[index] = Type::Nominal(nominal);
         if !canonical {
-            self.types.insert(ty, id);
+            let ty = &self.store.types[index];
+            let key = type_hash(ty);
+            if let Some(old) = self.types.local(&self.store, ty, key) {
+                self.types.remove(key, old);
+            }
+            self.types.insert(key, id);
         }
     }
 
@@ -880,17 +960,28 @@ impl TypeInterner {
         Self::default()
     }
 
-    pub fn from_store(mut store: TypeStore) -> Self {
-        store.detach_prefix();
-        store.finish_specializations();
-        let mut types = HashMap::with_capacity(store.local_types().len());
-        for (index, ty) in store.types.iter().enumerate() {
-            let id = TypeId((store.base_len() + index) as u32);
-            if store.nominal_identity(id).is_some() || store.parameter_identity(id).is_some() {
-                continue;
-            }
-            types.entry(ty.clone()).or_insert(id);
+    /// Extend a checked revision without duplicating its type nodes. Repeated
+    /// links copy only the local suffix and keep the original flat owner.
+    pub fn from_checked_store(owner: &Arc<TypeStore>) -> Self {
+        if owner.archived_prefix.is_some()
+            || owner.specializations.is_some()
+            || owner.types.is_empty()
+        {
+            return Self::from_store((**owner).clone());
         }
+        Self::from_store(TypeStore {
+            base: owner.base.clone(),
+            archived_prefix: Some(ArchivedPrefix::new(owner.clone(), owner.types.len())),
+            nominal_identities: owner.nominal_identities.clone(),
+            parameter_identities: owner.parameter_identities.clone(),
+            parameter_ids: owner.parameter_ids.clone(),
+            ..TypeStore::default()
+        })
+    }
+
+    pub fn from_store(mut store: TypeStore) -> Self {
+        store.finish_specializations();
+        let types = TypePrefixIndex::new(&store);
         let canonical_nominals = store
             .nominal_identities()
             .into_iter()
@@ -909,15 +1000,16 @@ impl TypeInterner {
 
     pub fn intern(&mut self, ty: Type) -> TypeId {
         let ty = canonical_type(ty);
+        let key = type_hash(&ty);
         if let Some(id) = self
             .types
-            .get(&ty)
-            .or_else(|| self.store.base.as_ref()?.0.ids.get(&ty))
+            .local(&self.store, &ty, key)
+            .or_else(|| self.store.base.as_ref()?.0.ids.get(&ty).copied())
         {
-            return *id;
+            return id;
         }
-        let id = self.store.intern(ty.clone());
-        self.types.insert(ty, id);
+        let id = self.store.intern(ty);
+        self.types.insert(key, id);
         id
     }
 
@@ -952,9 +1044,7 @@ impl TypeInterner {
         {
             return Err("canonical nominal identity has a different reserved declaration");
         }
-        if self.types.get(&ty) == Some(&id) {
-            self.types.remove(&ty);
-        }
+        self.types.remove(type_hash(&ty), id);
         self.store.checked_lookup.0.take();
         self.store.nominal_identities.insert(id, identity.clone());
         self.canonical_nominals.insert(identity, id);

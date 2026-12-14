@@ -248,6 +248,19 @@ impl Pass<ProjectContext> for BuildCheckedProjectPass {
                 reachability: reachability.clone(),
                 residual: std::sync::Arc::default(),
             };
+            if !context.collect_body_artifacts {
+                // The one-shot entry has completed all source and body passes.
+                // Retire their state before materializing the SDK and its
+                // checked call sites alongside the application.
+                context.units = None;
+                context.hir_body_bindings = None;
+                context.module_catalog = None;
+                context.resolved_paths = None;
+                context.types = None;
+                context.definition_sources = None;
+                context.parsed_sources.clear();
+                data.release_parsed_sources();
+            }
             if matches!(
                 context.input.options.standard_library_mode,
                 crate::StandardLibraryMode::SourceBootstrap | crate::StandardLibraryMode::Artifact
@@ -255,7 +268,10 @@ impl Pass<ProjectContext> for BuildCheckedProjectPass {
                 // Public library callables need an ABI type even when no body
                 // in this compilation references them as a function value.
                 let mut types =
-                    etas_types::TypeInterner::from_store(data.type_store.as_ref().clone());
+                    match std::sync::Arc::try_unwrap(std::mem::take(&mut data.type_store)) {
+                        Ok(store) => etas_types::TypeInterner::from_store(store),
+                        Err(store) => etas_types::TypeInterner::from_checked_store(&store),
+                    };
                 let signatures = data
                     .types
                     .item_signatures

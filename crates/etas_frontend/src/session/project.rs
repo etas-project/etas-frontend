@@ -74,7 +74,8 @@ struct MetadataSummaryArtifact<T> {
 impl<S: FrontendArtifactStore> super::FrontendSession<S> {
     /// Check a self-contained entry without opening a project revision.
     /// Keeps checked compiler facts and diagnostics, omitting reusable body
-    /// artifacts, snapshots, deltas and all session cache access.
+    /// artifacts, parsed-source and unit caches, snapshots, deltas and
+    /// all session cache access. Read final type facts from the checked entry.
     pub fn check_entry_once(
         &self,
         input: ProjectInput,

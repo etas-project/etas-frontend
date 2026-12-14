@@ -92,7 +92,7 @@ pub(super) fn prepare(
                 .map(|identity| (*ty, identity.clone()))
         })
         .collect::<HashMap<_, _>>();
-    let mut interner = TypeInterner::from_store(owner.type_store.as_ref().clone());
+    let mut interner = TypeInterner::from_checked_store(&owner.type_store);
     correspondence
         .reserve_parameters(&source, &reachable, &mut interner, &budget)
         .map_err(|error| {

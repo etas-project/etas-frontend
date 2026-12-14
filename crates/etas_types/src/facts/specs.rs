@@ -295,42 +295,66 @@ impl RelocatedSpecFacts {
         facts: &mut crate::TypeFacts,
         control: Option<&dyn etas_utils::PipelineExecutionControl>,
     ) -> Result<(), etas_utils::PipelineInterruption> {
+        self.merge_with(facts, |facts| facts, control)
+    }
+
+    /// Relinking a checked owner often rediscovers its existing implementations.
+    /// Detach that revision only when a declaration actually changes.
+    pub fn merge_into_shared(
+        self,
+        facts: &mut std::sync::Arc<crate::TypeFacts>,
+        control: Option<&dyn etas_utils::PipelineExecutionControl>,
+    ) -> Result<(), etas_utils::PipelineInterruption> {
+        self.merge_with(facts, std::sync::Arc::make_mut, control)
+    }
+
+    fn merge_with<F: std::borrow::Borrow<crate::TypeFacts>>(
+        self,
+        facts: &mut F,
+        edit: fn(&mut F) -> &mut crate::TypeFacts,
+        control: Option<&dyn etas_utils::PipelineExecutionControl>,
+    ) -> Result<(), etas_utils::PipelineInterruption> {
         let checkpoint = || control.map_or(Ok(()), |control| control.checkpoint());
         for (identity, signature) in self.canonical.signatures {
             checkpoint()?;
-            facts.canonical_specs.signatures.insert(identity, signature);
+            if F::borrow(facts).canonical_specs.signatures.get(&identity) != Some(&signature) {
+                edit(facts)
+                    .canonical_specs
+                    .signatures
+                    .insert(identity, signature);
+            }
         }
         let mut canonical = std::collections::HashSet::new();
-        for item in &facts.canonical_specs.impls {
+        for item in &F::borrow(facts).canonical_specs.impls {
             checkpoint()?;
             canonical.insert((item.self_type, item.spec.clone(), item.args.clone()));
         }
         for item in self.canonical.impls {
             checkpoint()?;
             if canonical.insert((item.self_type, item.spec.clone(), item.args.clone())) {
-                facts.canonical_specs.impls.push(item);
+                edit(facts).canonical_specs.impls.push(item);
             }
         }
         let mut standard = std::collections::HashSet::new();
-        for item in &facts.std_spec_impls {
+        for item in &F::borrow(facts).std_spec_impls {
             checkpoint()?;
             standard.insert((item.self_type, item.spec.clone(), item.args.clone()));
         }
         for item in self.std_impls {
             checkpoint()?;
             if standard.insert((item.self_type, item.spec.clone(), item.args.clone())) {
-                facts.std_spec_impls.push(item);
+                edit(facts).std_spec_impls.push(item);
             }
         }
         let mut checked = std::collections::HashSet::new();
-        for item in &facts.checked_spec_impls {
+        for item in &F::borrow(facts).checked_spec_impls {
             checkpoint()?;
             checked.insert((item.self_type, item.spec.clone(), item.args.clone()));
         }
         for item in self.checked_impls {
             checkpoint()?;
             if checked.insert((item.self_type, item.spec.clone(), item.args.clone())) {
-                facts.checked_spec_impls.push(item);
+                edit(facts).checked_spec_impls.push(item);
             }
         }
         Ok(())

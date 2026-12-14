@@ -244,7 +244,7 @@ pub(crate) fn prepare_from_targets(
     let mut foreign_seen = HashSet::new();
     let mut foreign_flows = Vec::new();
     let mut flows_seen = HashSet::new();
-    let mut interner = interner.unwrap_or_else(|| TypeInterner::from_store((*types.store).clone()));
+    let mut interner = interner.unwrap_or_else(|| TypeInterner::from_checked_store(&types.store));
     let mut materialized = Vec::new();
     if let Some(map) = provider_map {
         let nodes = etas_types::storage_layout::materialize_storage_shapes(

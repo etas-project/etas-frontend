@@ -1732,6 +1732,25 @@ impl std::ops::Deref for CheckedProgramData {
 }
 
 impl CheckedProgramData {
+    pub(crate) fn release_parsed_sources(&mut self) {
+        if self.definition_sources.installed_origins().is_none()
+            && std::sync::Arc::strong_count(&self.definition_sources) == 1
+            && let Ok(origins) =
+                crate::code::identity::DefinitionOrigins::checked_source_modules(self)
+            && let Some(archive) = Arc::get_mut(&mut self.definition_sources)
+        {
+            archive.release_parsed_sources(origins);
+        }
+    }
+
+    /// Retire revision-only state when handing this program to the FIR
+    /// backend. Linked library bodies remain available for lowering.
+    pub fn prepare_for_fir(&mut self) {
+        self.toolchain_base = None;
+        self.definition_catalog_cache = Default::default();
+        self.release_parsed_sources();
+    }
+
     /// Methods that can cross the SDK boundary from checked expressions or
     /// existential witnesses. An open spec invocation retains its candidate
     /// implementations until generic invocation preparation selects a witness.

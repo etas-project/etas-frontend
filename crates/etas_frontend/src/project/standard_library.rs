@@ -100,7 +100,7 @@ impl StandardLibrary {
                 .values()
                 .map(|call| call.callable.clone()),
         );
-        let mut interner = TypeInterner::from_store(consumer.type_store.as_ref().clone());
+        let mut interner = TypeInterner::from_checked_store(&consumer.type_store);
         let source_types = &self.program.type_store;
         let source_lookup = TypeLookupIndex::new(source_types);
         for callable in callables {
@@ -442,7 +442,7 @@ impl StandardLibrary {
                     .map(|identity| (*ty, identity.clone()))
             })
             .collect();
-        let mut interner = TypeInterner::from_store(base_program.type_store.as_ref().clone());
+        let mut interner = TypeInterner::from_checked_store(&base_program.type_store);
         correspondence
             .reserve_parameters(&source, &reachable, &mut interner, &budget)
             .map_err(|e| relocation_error("consumer binder relocation", &consumer.type_store, e))?;
@@ -689,10 +689,17 @@ impl StandardLibrary {
                 }
                 crate::code::reflection::ReflectionTargetError::Interrupted(error) => error.reason,
             })?;
-        let methods = facts
-            .methods
-            .with_additional_declarations(interner.store(), method_declarations);
-        let (facts, reflection_targets) = reflection_targets.with_method_index(Arc::new(methods));
+        let (facts, reflection_targets) = if method_declarations.is_empty() {
+            (facts, reflection_targets)
+        } else {
+            let methods = facts
+                .methods
+                .with_additional_declarations(interner.store(), method_declarations);
+            // Release the caller's handle so freshly extended facts can be
+            // updated in place through their reflection owner.
+            drop(facts);
+            reflection_targets.with_method_index(Arc::new(methods))
+        };
         etas_types::ty::TypeRepresentationMaterializer::with_acyclic_enum_payloads(
             interner.store(),
             &facts.enum_layouts,

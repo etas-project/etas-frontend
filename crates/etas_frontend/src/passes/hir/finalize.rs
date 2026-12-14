@@ -103,7 +103,11 @@ impl Pass<ProjectContext> for FinalizeProjectHirPass {
         }
         context.hir_body_bindings = Some(bodies);
         context.diagnostics.extend(hir.diagnostics.clone());
-        attach_hir_units(context, &hir_view);
+        // Per-expression and block units serve revision tracking. The
+        // one-shot pipeline schedules its checks and HIR passes by body.
+        if context.collect_body_artifacts {
+            attach_hir_units(context, &hir_view);
+        }
         context.hir = Some(HirOutput { hir });
         PassResult::changed(PreservedArtifacts::All, ArtifactSet::one(HIR_OUTPUT))
     }
@@ -134,11 +138,13 @@ fn build_hir_body_bindings(
         }
 
         let (blocks, exprs) = collect_item_hir_nodes(hir_view, item);
-        for block in &blocks {
-            bindings.block_to_ast.insert(*block, body.clone());
-        }
-        for expr in &exprs {
-            bindings.expr_to_ast.insert(*expr, body.clone());
+        if context.collect_body_artifacts {
+            for block in &blocks {
+                bindings.block_to_ast.insert(*block, body.clone());
+            }
+            for expr in &exprs {
+                bindings.expr_to_ast.insert(*expr, body.clone());
+            }
         }
         bindings.body_blocks.insert(body.clone(), blocks);
         bindings.body_exprs.insert(body.clone(), exprs);

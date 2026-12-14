@@ -217,6 +217,7 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
         // converged, only incremental clients need the per-body deltas.
         if !context.collect_body_artifacts {
             context.type_body_outputs.clear();
+            context.type_environment = None;
         }
         if let Err(error) = context.load_standard_method_behaviors() {
             return PassResult::failed(error);
