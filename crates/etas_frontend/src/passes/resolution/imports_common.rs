@@ -52,10 +52,11 @@ pub(super) fn resolve_import_tree(
     import_ref: &crate::AstImportRef,
     from: crate::ModuleId,
     from_part: ModulePartId,
-    modules: &crate::ModuleIndex,
+    context: &crate::ProjectContext,
     resolver: &ProjectModuleResolver<'_>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Vec<ImportResolution> {
+    let modules = context.modules.as_ref().expect("module index");
     match &import.tree {
         ast::ImportTree::Single { path, alias, span } => resolve_single_import(
             import,
@@ -65,7 +66,7 @@ pub(super) fn resolve_import_tree(
             path,
             alias.as_ref(),
             *span,
-            modules,
+            context,
             resolver,
             diagnostics,
         ),
@@ -148,10 +149,11 @@ fn resolve_single_import(
     path: &ast::Path,
     alias: Option<&ast::Name>,
     span: Span,
-    modules: &crate::ModuleIndex,
+    context: &crate::ProjectContext,
     resolver: &ProjectModuleResolver<'_>,
     diagnostics: &mut Vec<Diagnostic>,
 ) -> Vec<ImportResolution> {
+    let modules = context.modules.as_ref().expect("module index");
     let full_path = ModulePath::from_ast(path);
     match resolver.resolve_module(&full_path) {
         ModuleResolution::Source { key, module }
@@ -184,6 +186,14 @@ fn resolve_single_import(
             ));
             return Vec::new();
         }
+        // An installed SDK also exposes a module at each effect's path
+        // for qualified action lookup. A single import of the effect itself
+        // must bind its declaration, just like a grouped import.
+        ModuleResolution::VirtualStd { ref path, .. }
+            if context
+                .std_registry
+                .lookup_qualified(&path.segments)
+                .is_some_and(|symbol| matches!(symbol.decl, etas_std::StdDecl::Effect(_))) => {}
         ModuleResolution::VirtualStd { key, module, path } => {
             return vec![ImportResolution::Explicit(ResolvedImport {
                 from,

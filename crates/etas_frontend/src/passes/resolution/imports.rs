@@ -80,7 +80,7 @@ impl Pass<ProjectContext> for ResolveImportTargetsPass {
                         import_ref,
                         part.module,
                         part.id,
-                        modules,
+                        context,
                         &resolver,
                         &mut diagnostics,
                     ) {
@@ -239,7 +239,7 @@ fn resolve_public_imports_for_catalog(
                 import_ref,
                 part.module,
                 part.id,
-                modules,
+                context,
                 &resolver,
                 &mut diagnostics,
             ) {
