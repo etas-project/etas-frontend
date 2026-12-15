@@ -12546,6 +12546,52 @@ fn frontend_replays_std_spec_evidence_without_consumer_import_aliases() {
 }
 
 #[test]
+fn wildcard_action_shorthand_uses_the_external_package_binding() {
+    let mut environment = external_environment();
+    environment.external_modules[0]
+        .exports
+        .push(ProjectExternalExportInput {
+            symbol: ExternalSymbolId(2),
+            name: "Transport".into(),
+            visibility: etas_hir::Visibility::Public,
+        });
+    let public = &mut environment.external_public_metadata[0];
+    let mut path = vec!["dep".into(), "math".into(), "Transport".into()];
+    public.effects.push(ProjectExternalNamedSignatureInput {
+        generic_params: vec![],
+        path: path.clone(),
+        visibility: "public".into(),
+        ty: None,
+    });
+    path.push("ping".into());
+    public.actions.push(ProjectExternalActionSignatureInput {
+        selects_by_owner: false,
+        param_names: vec![],
+        parameter_defaults: vec![],
+        default_handler_effects: None,
+        path,
+        generic_params: vec![],
+        params: vec![],
+        effect_args: vec![],
+        selector_param_names: vec![],
+        selector_defaults: vec![],
+        output: ProjectExternalTypeInput::Primitive("unit".into()),
+        returns_never: false,
+        visibility: "public".into(),
+    });
+    let mut project = ProjectInput::single_source(SourceInput::anonymous(
+        r#"module app;
+import dep.math.*;
+flow main() -> unit ![] {
+    perform ping() with { ping() => { resume; } };
+}"#,
+    ));
+    project.environment = environment;
+    let output = Frontend.check_project(project);
+    assert!(output.checked.is_some(), "{:?}", output.diagnostics);
+}
+
+#[test]
 fn frontend_external_selector_names_are_kind_checked() {
     let check = |kind, name: &str, generic_params| {
         let mut environment = external_environment();

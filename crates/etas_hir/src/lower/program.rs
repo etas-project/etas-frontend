@@ -145,7 +145,9 @@ impl HirProjectLowering {
         part: etas_core::SourceId,
         name: &str,
         effect: ImportedEffect<'_>,
+        wildcard: bool,
     ) {
+        let scope = self.modules[module].part_scopes[&part];
         let owner = match effect {
             ImportedEffect::Source(decl) => {
                 Owner::Source(self.ctx.top_item_symbols[&super::binding::item_key(decl)])
@@ -157,11 +159,19 @@ impl HirProjectLowering {
                     .external
                     .entry(path.clone())
                     .or_insert(actions);
-                Owner::External(path)
+                Owner::External(scope, path)
             }
         };
-        let scope = self.modules[module].part_scopes[&part];
-        self.ctx.action_names.expose(scope, name, owner);
+        if wildcard {
+            self.ctx
+                .action_names
+                .wildcards
+                .entry(scope)
+                .or_default()
+                .push((name.to_owned(), owner));
+        } else {
+            self.ctx.action_names.expose(scope, name, owner);
+        }
     }
 
     pub fn with_source_prelude(
@@ -169,6 +179,7 @@ impl HirProjectLowering {
         bindings: Vec<HirSourcePreludeBinding>,
     ) -> Result<Self, String> {
         let mut prelude = HashMap::<String, Vec<SourcePreludeCandidate>>::new();
+        self.ctx.action_names.prelude.clear();
         for binding in bindings {
             let target = match binding.target {
                 HirSourcePreludeTarget::Declaration { span, member } => {
@@ -212,6 +223,18 @@ impl HirProjectLowering {
                     SourcePreludeTarget::Primitive(symbol)
                 }
             };
+            if let SourcePreludeTarget::Declaration(id) = &target
+                && self
+                    .ctx
+                    .symbols
+                    .get(*id)
+                    .is_some_and(|symbol| symbol.kind == SymbolKind::Effect)
+            {
+                self.ctx
+                    .action_names
+                    .prelude
+                    .push((binding.name.clone(), Owner::Source(*id)));
+            }
             let candidates = prelude.entry(binding.name).or_default();
             let duplicate = candidates
                 .iter()
@@ -231,18 +254,6 @@ impl HirProjectLowering {
                 });
             }
         }
-        self.ctx.action_names.prelude = prelude
-            .iter()
-            .filter_map(|(name, candidates)| {
-                candidates.iter().find_map(|candidate| {
-                    let SourcePreludeTarget::Declaration(id) = candidate.target else {
-                        return None;
-                    };
-                    (self.ctx.symbols.get(id)?.kind == SymbolKind::Effect)
-                        .then(|| (name.clone(), Owner::Source(id)))
-                })
-            })
-            .collect();
         self.ctx.source_prelude = Some(prelude);
         Ok(self)
     }
@@ -460,6 +471,18 @@ impl HirProjectLowering {
             .iter()
             .flat_map(|import| self.ctx.lower_import(import, part_scope))
             .collect::<Vec<_>>();
+        // Explicit imports and declarations in any part of this module
+        // take priority over a wildcard binding with the same local name.
+        if let Some(bindings) = self.ctx.action_names.wildcards.remove(&part_scope) {
+            for (name, owner) in bindings {
+                if matches!(
+                    self.ctx.scopes.lookup(part_scope, &name),
+                    ResolveResult::Unresolved
+                ) {
+                    self.ctx.action_names.expose(part_scope, &name, owner);
+                }
+            }
+        }
         let module = self
             .ctx
             .hir

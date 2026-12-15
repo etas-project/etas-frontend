@@ -129,7 +129,7 @@ impl Pass<ProjectContext> for PredeclareProjectSymbolsPass {
                 .or_default()
                 .push(name.clone());
         }
-        let mut expose = |part, name: &str, target: &ImportTarget| {
+        let mut expose = |part, name: &str, target: &ImportTarget, wildcard| {
             let effect = match target {
                 ImportTarget::SourceItem {
                     item, member: None, ..
@@ -157,14 +157,15 @@ impl Pass<ProjectContext> for PredeclareProjectSymbolsPass {
                 modules.parts[part].source,
                 name,
                 effect,
+                wildcard,
             );
         };
         for import in &imports.imports {
-            expose(import.from_part, &import.local_name, &import.target);
+            expose(import.from_part, &import.local_name, &import.target, false);
         }
         for import in &imports.wildcard_imports {
             for (name, target) in &import.targets {
-                expose(import.from_part, name, target);
+                expose(import.from_part, name, target, true);
             }
         }
         context.hir_lowering = Some(ProjectHirLoweringState {

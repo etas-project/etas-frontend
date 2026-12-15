@@ -236,14 +236,15 @@ fn qualified_reexported_enum_keeps_its_identity_in_effect_arguments() {
 #[test]
 fn short_actions_share_one_declaration_across_import_paths_and_ignore_flows() {
     let output = Frontend.check_project(input(
-        "Selected",
+        "Device",
         r#"
 import dep.left.Device as Again;
+import dep.right.*;
 flow emit() -> i32 { return 42; }
 flow main() -> unit {
     handle {
         perform emit("short");
-        perform Selected.emit("qualified");
+        perform Again.emit("qualified");
     } with {
         emit(value) => { resume; }
     };

@@ -2,7 +2,6 @@
 //! before lowering arguments, patterns or any surrounding effect contracts.
 use super::program::LowerCtx;
 use crate::*;
-use etas_core::Span;
 use etas_std::{StdDecl, StdSymbolId};
 use etas_syntax::ast;
 use std::cell::OnceCell;
@@ -12,7 +11,7 @@ use std::collections::HashMap;
 pub(super) enum Owner {
     Source(SymbolId),
     Standard(StdSymbolId),
-    External(Vec<String>),
+    External(ScopeId, Vec<String>),
 }
 
 #[derive(Default)]
@@ -23,6 +22,7 @@ pub(super) struct ActionNames {
     standard: OnceCell<HashMap<String, HashMap<String, Option<StdSymbolId>>>>,
     pub(super) prelude: Vec<(String, Owner)>,
     scoped: HashMap<ScopeId, Vec<(String, Owner)>>,
+    pub(super) wildcards: HashMap<ScopeId, Vec<(String, Owner)>>,
     pub(super) external: HashMap<Vec<String>, Vec<String>>,
 }
 
@@ -112,7 +112,10 @@ impl LowerCtx {
         }
         // As for ordinary names, implicit prelude bindings are a fallback.
         if candidates.is_empty() {
-            self.collect_actions(&self.action_names.prelude, &action.text, &mut candidates);
+            let visible = self.action_names.prelude.iter().filter(|(name, _)| {
+                matches!(self.scopes.lookup(scope, name), ResolveResult::Unresolved)
+            });
+            self.collect_actions(visible, &action.text, &mut candidates);
         }
         let span = action.span;
         let [(name, owner)] = candidates.as_slice() else {
@@ -140,8 +143,8 @@ impl LowerCtx {
                 span,
             };
         };
-        let owner = match owner {
-            Owner::Source(owner) => *owner,
+        let resolution = match owner {
+            Owner::Source(owner) => ResolveResult::Resolved(*owner),
             Owner::Standard(id) => {
                 let path = self
                     .std_registry
@@ -149,12 +152,14 @@ impl LowerCtx {
                     .unwrap()
                     .qualified_path
                     .clone();
-                self.resolve_std_qualified_path(&path, span).unwrap()
+                ResolveResult::Resolved(self.resolve_std_qualified_path(&path, span).unwrap())
             }
-            Owner::External(path) => self.external_effect_owner(scope, name, path, span),
+            // Wildcard aliases are installed by the project import pass. Leave
+            // those paths for it to bind rather than inventing an import.
+            Owner::External(part, _) => self.scopes.lookup(*part, name),
         };
         let mut path = crate::unresolved_path_from_segments(&[name], span);
-        path.resolution = ResolveResult::Resolved(owner);
+        path.resolution = resolution;
         self.resolve_action(
             HirEffectRef {
                 path,
@@ -165,9 +170,9 @@ impl LowerCtx {
         )
     }
 
-    fn collect_actions(
+    fn collect_actions<'a>(
         &self,
-        bindings: &[(String, Owner)],
+        bindings: impl IntoIterator<Item = &'a (String, Owner)>,
         action: &str,
         candidates: &mut Vec<(String, Owner)>,
     ) {
@@ -183,7 +188,7 @@ impl LowerCtx {
                         .standard_action(&self.std_registry, symbol, action)
                         .map_or(0, |id| self.std_registry.action_declarations(id).count())
                 }
-                Owner::External(path) => self.action_names.external[path]
+                Owner::External(_, path) => self.action_names.external[path]
                     .iter()
                     .filter(|member| *member == action)
                     .count(),
@@ -193,31 +198,5 @@ impl LowerCtx {
                 candidates.push((name.clone(), owner.clone()));
             }
         }
-    }
-
-    fn external_effect_owner(
-        &mut self,
-        scope: ScopeId,
-        name: &str,
-        path: &[String],
-        span: Span,
-    ) -> SymbolId {
-        if let ResolveResult::Resolved(symbol) = self.scopes.lookup(scope, name) {
-            return symbol;
-        }
-        // A wildcard import receives its lexical binding in the import pass.
-        self.alloc_symbol_with_def(SymbolData {
-            name: name.into(),
-            kind: SymbolKind::Import,
-            visibility: Visibility::Private,
-            defining_module: self.current_module,
-            defining_item: None,
-            def: SymbolDef::ImportAlias {
-                path: path.to_vec(),
-                origin: ImportAliasOrigin::SourceImport,
-            },
-            declared_type: None,
-            definition_span: span,
-        })
     }
 }

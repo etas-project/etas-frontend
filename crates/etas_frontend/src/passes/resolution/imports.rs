@@ -1047,6 +1047,7 @@ fn resolve_wildcard_alias_paths(
     for (expr_id, expr) in hir.exprs.iter() {
         let paths = match expr {
             etas_hir::HirExpr::Path(path) => [Some(path), None],
+            etas_hir::HirExpr::Perform { action, .. } => [Some(&action.effect.path), None],
             etas_hir::HirExpr::Reflect(reflection) => {
                 let mut paths = reflection.target.paths();
                 [paths.next(), paths.next()]
@@ -1064,6 +1065,7 @@ fn resolve_wildcard_alias_paths(
     for (expr_id, index, resolution, span) in expr_updates {
         let path = match hir.exprs.get_mut(expr_id) {
             Some(etas_hir::HirExpr::Path(path)) if index == 0 => Some(path),
+            Some(etas_hir::HirExpr::Perform { action, .. }) => Some(&mut action.effect.path),
             Some(etas_hir::HirExpr::Reflect(reflection)) => reflection.target.path_mut(index),
             _ => None,
         };
@@ -1071,6 +1073,26 @@ fn resolve_wildcard_alias_paths(
             path.resolution = resolution;
             resolved_spans.push(span);
         }
+    }
+
+    let arm_updates = hir
+        .handler_arms
+        .iter()
+        .filter_map(|(id, arm)| {
+            let path = &arm.action.effect.path;
+            wildcard_alias_resolution(path, &source_scopes, hir)
+                .map(|resolution| (id, resolution, path.span))
+        })
+        .collect::<Vec<_>>();
+    for (id, resolution, span) in arm_updates {
+        hir.handler_arms
+            .get_mut(id)
+            .unwrap()
+            .action
+            .effect
+            .path
+            .resolution = resolution;
+        resolved_spans.push(span);
     }
 
     let type_updates = hir
