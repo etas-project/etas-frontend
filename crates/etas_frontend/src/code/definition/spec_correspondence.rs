@@ -507,6 +507,13 @@ pub(crate) fn checked_spec_plan(
                 break;
             }
         }
+        // An exported concrete type can also implement a private SDK marker
+        // (e.g. WorkspacePath<R> implements CommandDirectory). That witness
+        // belongs to its defining module, not to the caller's spec table.
+        // Explicit bounds still go through the checked mapping below.
+        if relevant && private_sdk_impl(source, &spec) {
+            return Ok(());
+        }
         if relevant {
             charge_edges(budget, args.len())?;
             pending.push_back(spec.clone());
@@ -788,6 +795,27 @@ pub(crate) fn checked_spec_plan(
     })
 }
 
+fn private_sdk_impl(source: &CheckedProgramData, spec: &CheckedSpecRef) -> bool {
+    let private = |symbol| {
+        source.hir.symbols.get(symbol).is_some_and(|s| {
+            s.visibility == etas_hir::Visibility::Private
+                && matches!(s.def, etas_hir::SymbolDef::Item { .. })
+                && s.kind == etas_hir::SymbolKind::Spec
+        })
+    };
+    match spec {
+        CheckedSpecRef::Source(symbol) => {
+            source.types.std_spec_aliases.contains_key(symbol) && private(*symbol)
+        }
+        CheckedSpecRef::Std(path) if source.std_registry.lookup_qualified(path).is_none() => source
+            .types
+            .std_spec_aliases
+            .iter()
+            .any(|(symbol, alias)| alias == path && private(*symbol)),
+        _ => false,
+    }
+}
+
 fn checked_standard_ref(
     source: &CheckedProgramData,
     target: &etas_std::StdRegistry,
@@ -821,10 +849,16 @@ fn checked_standard_ref(
         ));
     }
     let left = source.std_registry.lookup_qualified(path).ok_or_else(|| {
-        ProjectionError::Invalid("checked standard spec is absent in source registry".into())
+        ProjectionError::Invalid(format!(
+            "checked standard spec `{}` is absent in source registry",
+            path.join(".")
+        ))
     })?;
     let right = target.lookup_qualified(path).ok_or_else(|| {
-        ProjectionError::Invalid("checked standard spec is absent in target registry".into())
+        ProjectionError::Invalid(format!(
+            "checked standard spec `{}` is absent in target registry",
+            path.join(".")
+        ))
     })?;
     if left.qualified_path != right.qualified_path
         || left.decl != right.decl
