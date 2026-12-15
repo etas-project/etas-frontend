@@ -209,7 +209,7 @@ dependencies = [
 
 [[package]]
 name = "etas_effects"
-version = "0.10.10"
+version = "0.10.11"
 dependencies = [
  "bincode",
  "etas_builtin",

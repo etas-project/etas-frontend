@@ -19,6 +19,11 @@ impl EffectSemantics<'_> {
         let mut event = EffectSummary::local();
         event.record_requested_action(effect.clone());
         event.record_default_handled_action(effect.clone());
+        // The default delta handler produces no further effects. Export its
+        // empty row along with the action so SDK consumers can restore it.
+        event
+            .record_default_handler_effects(effect.clone(), EffectRow::empty())
+            .ok()?;
         event.handler_requests =
             crate::RequestInstantiationSummary::action(effect.clone(), vec![], signature);
         event.record_action_trace_event(effect.clone(), span, crate::ActionEventSource::Perform);
