@@ -7,7 +7,7 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-etas_syntax_derive = { path = "../etas_syntax_derive" }
+etas_syntax_derive = { version = ">=0.1.0", path = "../etas_syntax_derive" }
 etas_core.workspace = true
 serde.workspace = true
 ariadne.workspace = true
