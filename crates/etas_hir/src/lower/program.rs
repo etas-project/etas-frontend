@@ -822,19 +822,23 @@ impl LowerCtx {
             return None;
         }
 
+        let mut target = path
+            .segments
+            .iter()
+            .map(|s| s.text.clone())
+            .collect::<Vec<_>>();
         if self.current_module_scope == Some(scope) {
             // A standalone program has no project import catalog.
-            let segments = path
-                .segments
-                .iter()
-                .map(|s| s.text.as_str())
-                .collect::<Vec<_>>();
-            if let Some(target) = self.std_registry.lookup_qualified(&segments)
-                && matches!(target.decl, etas_std::StdDecl::Effect(_))
+            if let Some(effect) = self.std_registry.lookup_qualified(&target)
+                && matches!(effect.decl, etas_std::StdDecl::Effect(_))
             {
                 self.action_names
-                    .expose(scope, &local_name, Owner::Standard(target.id));
+                    .expose(scope, &local_name, Owner::Standard(effect.id));
             }
+        } else if let Some(id) = self.action_names.standard_import(scope, &local_name) {
+            // Qualified references through a re-export need the same SDK
+            // declaration as bare requests before the import pass runs.
+            target = self.std_registry.symbol(id).unwrap().qualified_path.clone();
         }
         let symbol = self.alloc_symbol_with_def(SymbolData {
             name: local_name.clone(),
@@ -843,10 +847,7 @@ impl LowerCtx {
             defining_module: self.current_module,
             defining_item: None,
             def: SymbolDef::ImportAlias {
-                path: crate::path_segments(path)
-                    .into_iter()
-                    .map(|segment| segment.name)
-                    .collect(),
+                path: target,
                 origin: ImportAliasOrigin::SourceImport,
             },
             declared_type: None,

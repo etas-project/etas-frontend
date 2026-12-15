@@ -28,10 +28,22 @@ pub(super) struct ActionNames {
 
 impl ActionNames {
     pub(super) fn expose(&mut self, scope: ScopeId, name: &str, owner: Owner) {
-        let bindings = self.scoped.entry(scope).or_default();
-        if !bindings.iter().any(|(_, bound)| *bound == owner) {
-            bindings.push((name.to_owned(), owner));
-        }
+        // Keep each spelling for qualified requests. Bare requests deduplicate
+        // matching owners in collect_actions.
+        self.scoped
+            .entry(scope)
+            .or_default()
+            .push((name.to_owned(), owner));
+    }
+
+    pub(super) fn standard_import(&self, scope: ScopeId, name: &str) -> Option<StdSymbolId> {
+        self.scoped
+            .get(&scope)?
+            .iter()
+            .find_map(|(local, owner)| match owner {
+                Owner::Standard(id) if local == name => Some(*id),
+                _ => None,
+            })
     }
 
     pub(super) fn standard_action(
