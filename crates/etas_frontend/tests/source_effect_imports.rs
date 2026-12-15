@@ -232,3 +232,108 @@ fn qualified_reexported_enum_keeps_its_identity_in_effect_arguments() {
         if owner.name == "model.Failure")
     );
 }
+
+#[test]
+fn short_actions_share_one_declaration_across_import_paths_and_ignore_flows() {
+    let output = Frontend.check_project(input(
+        "Selected",
+        r#"
+import dep.left.Device as Again;
+flow emit() -> i32 { return 42; }
+flow main() -> unit {
+    handle {
+        perform emit("short");
+        perform Selected.emit("qualified");
+    } with {
+        emit(value) => { resume; }
+    };
+    return;
+}
+"#,
+    ));
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let checked = output.checked.unwrap();
+    let (_, arm) = checked.hir.handler_arms.iter().next().unwrap();
+    assert!(matches!(
+        arm.action.action_symbol,
+        ResolveResult::Resolved(_)
+    ));
+    let mut count = 0;
+    for (_, expr) in checked.hir.exprs.iter() {
+        if let HirExpr::Perform { action, .. } = expr {
+            assert_eq!(action.action_symbol, arm.action.action_symbol);
+            count += 1;
+        }
+    }
+    assert_eq!(count, 2);
+    let summary = &checked.effects.item_effects[&checked.entry.unwrap()];
+    assert!(summary.escaping_effects.is_empty());
+    assert_eq!(summary.requested_actions.effects.len(), 1);
+}
+
+#[test]
+fn short_action_ambiguity_is_independent_of_payload_and_handler() {
+    let output = Frontend.check_project(input(
+        "Left",
+        r#"
+import dep.right.Device as Right;
+flow main() -> unit ![Left.emit] {
+    handle { perform emit("hello"); } with { Left.emit(value) => { resume; } };
+    return;
+}
+"#,
+    ));
+    assert!(
+        output
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("ambiguous action `emit`")
+                && d.message.contains("Left.emit")
+                && d.message.contains("Right.emit")),
+        "{:?}",
+        output.diagnostics
+    );
+}
+
+#[test]
+fn short_actions_preserve_static_selectors_and_prelude_actions() {
+    let output = Frontend.check_project(ProjectInput::single_source(SourceInput::anonymous(
+        r#"
+module app;
+effect Review;
+impl Review { action check<T>(value: T) -> bool; }
+flow main(args: Array<string>) -> i32 {
+    perform yield();
+    let ok = perform check<i32>(42) with { check<i32>(n) => n == 42; };
+    return if ok { 42 } else { 0 };
+}
+"#,
+    )));
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+}
+
+#[test]
+fn wildcard_reexport_and_direct_import_resolve_to_the_same_action() {
+    let mut project = ProjectInput::single_source(SourceInput::anonymous(
+        r#"module app;
+import facade.*;
+import model.Review as Alias;
+flow main() -> bool ![] {
+    return perform check("a") with { check(draft) => true; };
+}"#,
+    ));
+    project.options.entry_policy = EntryPolicy::Optional;
+    for (id, text) in [
+        (
+            1,
+            "module model; public effect Review { action check(draft: string) -> bool; }",
+        ),
+        (2, "module facade; public import model.Review;"),
+    ] {
+        let mut source = SourceInput::anonymous(text);
+        source.id = SourceId(id);
+        project.sources.push(source);
+    }
+    let output = Frontend.check_project(project);
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+}

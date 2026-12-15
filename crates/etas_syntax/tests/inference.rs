@@ -7,6 +7,31 @@ fn expression(text: &str) -> Expr {
 }
 
 #[test]
+fn action_shorthand_keeps_selectors_on_the_action_and_preserves_providers() {
+    let Expr::Handle(handle) = expression(
+        "perform check<Report>(draft) with { check<Report>(x) => true; user: User => me; }",
+    ) else {
+        panic!("handled request")
+    };
+    let Expr::Perform(request) = *handle.body else {
+        panic!("perform")
+    };
+    assert!(request.effect.path.segments.is_empty());
+    assert_eq!(request.effect.span, request.action.span);
+    assert_eq!(request.action.text, "check");
+    assert_eq!(request.generic_args.len(), 1);
+    let HandlerArg::Block(block) = handle.handler else {
+        panic!("inline handler")
+    };
+    let arm = &block.arms[0];
+    assert!(arm.provider.is_none());
+    assert!(arm.effect.path.segments.is_empty());
+    assert_eq!(arm.action.text, "check");
+    assert_eq!(arm.generic_args.len(), 1);
+    assert!(block.arms[1].provider.is_some());
+}
+
+#[test]
 fn inference_is_contextual_to_perform_not_a_global_keyword() {
     assert!(matches!(expression("infer(prompt)"), Expr::Call(_)));
     assert!(matches!(

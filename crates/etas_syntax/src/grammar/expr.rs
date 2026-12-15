@@ -737,7 +737,7 @@ impl Parser<'_> {
                 span: start.cover(self.previous_span()),
             });
         }
-        let (effect, action) = self.effect_action_ref("expected effect action path");
+        let (effect, action) = self.effect_action_ref();
         let generic_args = self.generic_args();
         let args = self.arg_list();
         let span = start.cover(self.previous_span());
@@ -841,7 +841,7 @@ impl Parser<'_> {
             );
         }
         let before = self.cursor.position();
-        let (effect, action) = self.effect_action_ref("expected handler action path");
+        let (effect, action) = self.effect_action_ref();
         let generic_args = self.generic_args();
         self.expect_punct(Punct::LParen, "expected handler pattern list");
         let patterns = self.comma_list(Punct::RParen, |this| this.pattern());

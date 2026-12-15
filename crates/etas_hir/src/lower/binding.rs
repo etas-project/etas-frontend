@@ -1,7 +1,7 @@
 use super::program::{LowerCtx, PreludeContext, SyntaxKey};
 use crate::*;
 use etas_core::Span;
-use etas_std::{StdDecl, StdSymbolKind};
+use etas_std::StdDecl;
 use etas_syntax::ast;
 
 impl LowerCtx {
@@ -282,23 +282,9 @@ impl LowerCtx {
         };
         let owner_name = decl.name.as_str();
         let qualified = format!("{owner_name}.{action}");
-        let mut action_path = owner.qualified_path.clone();
-        action_path.push(action.to_owned());
-        let key = if let Some(symbol) = self.std_registry.lookup_qualified(&action_path)
-            && symbol.kind == StdSymbolKind::EffectAction
-        {
-            symbol.id
-        } else {
-            let mut actions = self.std_registry.symbols().filter(|symbol| {
-                symbol.kind == StdSymbolKind::EffectAction
-                    && matches!(&symbol.decl, StdDecl::EffectAction(decl) if decl.owner == owner_name && decl.name == action)
-            });
-            let key = actions.next()?.id;
-            if actions.next().is_some() {
-                return None;
-            }
-            key
-        };
+        let key = self
+            .action_names
+            .standard_action(&self.std_registry, owner, action)?;
         if let Some(symbol) = self.std_action_aliases.get(&key) {
             return Some(*symbol);
         }

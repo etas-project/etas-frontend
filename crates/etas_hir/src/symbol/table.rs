@@ -34,14 +34,17 @@ impl SymbolTable {
         }
     }
 
-    pub fn resolve_member(&self, owner: SymbolId, name: &str) -> crate::ResolveResult {
-        match self
-            .members
+    pub(crate) fn member_symbols(&self, owner: SymbolId, name: &str) -> &[SymbolId] {
+        self.members
             .get(&(owner, name.to_owned()))
             .map(Vec::as_slice)
-        {
-            Some([symbol]) => crate::ResolveResult::Resolved(*symbol),
-            Some(symbols) if !symbols.is_empty() => self
+            .unwrap_or_default()
+    }
+
+    pub fn resolve_member(&self, owner: SymbolId, name: &str) -> crate::ResolveResult {
+        match self.member_symbols(owner, name) {
+            [symbol] => crate::ResolveResult::Resolved(*symbol),
+            symbols if !symbols.is_empty() => self
                 .effect_action_overload_root(symbols)
                 .map(crate::ResolveResult::Resolved)
                 .unwrap_or_else(|| crate::ResolveResult::Ambiguous(symbols.to_vec())),

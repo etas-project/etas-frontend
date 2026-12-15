@@ -317,20 +317,25 @@ impl LowerCtx {
                 span: call.span,
             },
             Expr::Perform(perform) => {
-                let effect = self.lower_effect_ref(&perform.effect, scope, item_id);
-                HirExpr::Perform {
-                    action: Box::new(self.resolve_action(effect, &perform.action)),
-                    generic_args: perform
-                        .generic_args
-                        .iter()
-                        .map(|arg| self.lower_generic_arg(arg, scope, item_id))
-                        .collect(),
-                    args: perform
-                        .args
-                        .iter()
-                        .map(|arg| self.lower_arg(arg, scope, item_id))
-                        .collect(),
-                    span: perform.span,
+                let action =
+                    self.lower_action_ref(&perform.effect, &perform.action, scope, item_id);
+                if action.effect.path.segments.is_empty() {
+                    HirExpr::Error { span: perform.span }
+                } else {
+                    HirExpr::Perform {
+                        action: Box::new(action),
+                        generic_args: perform
+                            .generic_args
+                            .iter()
+                            .map(|arg| self.lower_generic_arg(arg, scope, item_id))
+                            .collect(),
+                        args: perform
+                            .args
+                            .iter()
+                            .map(|arg| self.lower_arg(arg, scope, item_id))
+                            .collect(),
+                        span: perform.span,
+                    }
                 }
             }
             Expr::Infer(infer) => {
@@ -674,10 +679,9 @@ impl LowerCtx {
                 if arm.provider.is_some() {
                     effect_syntax.args = provider_type.into_iter().cloned().map(ast::EffectArg::Type).collect();
                 }
-                let effect = self.lower_effect_ref(&effect_syntax, scope, item_id);
                 let handler = HirHandlerArm {
                     provider: arm.provider.is_some(),
-                    action: self.resolve_action(effect, &arm.action),
+                    action: self.lower_action_ref(&effect_syntax, &arm.action, scope, item_id),
                     generic_args: arm
                         .generic_args
                         .iter()

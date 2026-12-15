@@ -432,7 +432,7 @@ impl Parser<'_> {
         }
     }
 
-    pub(crate) fn effect_action_ref(&mut self, message: &str) -> (EffectRef, Name) {
+    pub(crate) fn effect_action_ref(&mut self) -> (EffectRef, Name) {
         let path = self.path();
         if self.cursor.at_punct(Punct::Lt) && self.effect_owner_args_are_followed_by_action() {
             let args = self.effect_args();
@@ -449,50 +449,18 @@ impl Parser<'_> {
             return (effect, action);
         }
 
-        if path.segments.len() >= 2 {
-            let mut segments = path.segments;
-            let action = segments.pop().unwrap();
-            let span = segments
-                .first()
-                .unwrap()
-                .span
-                .cover(segments.last().unwrap().span);
-            return (
-                EffectRef {
-                    path: Path { segments, span },
-                    args: Vec::new(),
-                    span,
-                },
-                action,
-            );
-        }
-
-        let diagnostic_message = if message.contains("handler action") {
-            format!(
-                "HandlerArmMustMatchAction: handler arm must match an effect action, not bare tag `{}`",
-                path.segments
-                    .iter()
-                    .map(|segment| segment.text.as_str())
-                    .collect::<Vec<_>>()
-                    .join(".")
-            )
-        } else {
-            message.to_owned()
-        };
-        self.diagnostics.push(Diagnostic::syntax(
-            SyntaxDiagnosticCode::MissingToken,
-            path.span,
-            diagnostic_message,
-        ));
-        let action = Name {
-            text: "<error>".to_string(),
-            span: path.span,
+        let mut segments = path.segments;
+        let action = segments.pop().unwrap();
+        let span = match segments.as_slice() {
+            [] => action.span,
+            [owner] => owner.span,
+            [first, .., last] => first.span.cover(last.span),
         };
         (
             EffectRef {
-                path: path.clone(),
+                path: Path { segments, span },
                 args: Vec::new(),
-                span: path.span,
+                span,
             },
             action,
         )

@@ -213,6 +213,8 @@ pub struct EffectRow {
 
 #[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
 pub struct EffectRef {
+    /// An empty path marks an omitted action owner in a perform or handler arm.
+    /// Its span points at the action name until name resolution supplies the owner.
     pub path: Path,
     pub args: Vec<EffectArg>,
     pub span: Span,

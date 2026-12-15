@@ -13,10 +13,11 @@ fn method_key(span: Span) -> SyntaxKey {
 }
 
 impl LowerCtx {
-    pub(super) fn predeclare_agent_methods(
+    pub(super) fn predeclare_impl_members(
         &mut self,
         items: &[ast::AnnotatedItem],
         scope: ScopeId,
+        module_qualified_prefix: Option<&str>,
     ) {
         for item in items {
             match &item.item {
@@ -57,6 +58,19 @@ impl LowerCtx {
                                     flow.name.span,
                                     inherent,
                                     super::item::hir_visibility(flow.visibility),
+                                );
+                            }
+                            (None, ast::ImplItem::Action(action))
+                                if matches!(&decl.target, ast::ImplTarget::Inherent { .. })
+                                    && self.symbols.get(owner).is_some_and(|symbol| {
+                                        symbol.kind == SymbolKind::Effect
+                                    }) =>
+                            {
+                                self.predeclare_effect_action(
+                                    owner,
+                                    action,
+                                    scope,
+                                    module_qualified_prefix,
                                 );
                             }
                             (None, ast::ImplItem::Tool(tool)) => {

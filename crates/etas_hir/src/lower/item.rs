@@ -65,33 +65,54 @@ impl LowerCtx {
             }
             if let ast::Item::Effect(effect) = &item.item {
                 let owner = self.top_item_symbols[&item_key(&item.item)];
+                self.action_names.expose(
+                    module_scope,
+                    &effect.name.text,
+                    super::action_names::Owner::Source(owner),
+                );
                 for action in effect.body.actions() {
-                    let qualified = format!("{}.{}", effect.name.text, action.name.text);
-                    let symbol = self.alloc_symbol_with_def(SymbolData {
-                        name: qualified.clone(),
-                        kind: SymbolKind::EffectAction,
-                        visibility: hir_visibility(effect.visibility),
-                        defining_module: self.current_module,
-                        defining_item: None,
-                        def: SymbolDef::Error,
-                        declared_type: None,
-                        definition_span: action.name.span,
-                    });
-                    self.symbols
-                        .insert_member(owner, action.name.text.clone(), symbol);
-                    self.insert_symbol(module_scope, &qualified, symbol, action.name.span);
-                    if let Some(prefix) = module_qualified_prefix {
-                        self.insert_symbol(
-                            module_scope,
-                            &format!("{prefix}.{qualified}"),
-                            symbol,
-                            action.name.span,
-                        );
-                    }
-                    self.action_symbols.insert(action_key(action), symbol);
+                    self.predeclare_effect_action(
+                        owner,
+                        action,
+                        module_scope,
+                        module_qualified_prefix,
+                    );
                 }
             }
         }
+    }
+
+    pub(super) fn predeclare_effect_action(
+        &mut self,
+        owner: SymbolId,
+        action: &ast::EffectActionDecl,
+        module_scope: ScopeId,
+        module_qualified_prefix: Option<&str>,
+    ) {
+        let effect = self.symbols.get(owner).expect("predeclared effect");
+        let qualified = format!("{}.{}", effect.name, action.name.text);
+        let symbol = self.alloc_symbol_with_def(SymbolData {
+            name: qualified.clone(),
+            kind: SymbolKind::EffectAction,
+            visibility: effect.visibility,
+            defining_module: self.current_module,
+            defining_item: None,
+            def: SymbolDef::Error,
+            declared_type: None,
+            definition_span: action.name.span,
+        });
+        self.symbols
+            .insert_member(owner, action.name.text.clone(), symbol);
+        self.insert_symbol(module_scope, &qualified, symbol, action.name.span);
+        if let Some(prefix) = module_qualified_prefix {
+            self.insert_symbol(
+                module_scope,
+                &format!("{prefix}.{qualified}"),
+                symbol,
+                action.name.span,
+            );
+        }
+        self.action_symbols.insert(action_key(action), symbol);
     }
 
     pub(super) fn lower_item(

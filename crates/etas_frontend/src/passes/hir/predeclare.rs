@@ -1,17 +1,17 @@
 use std::collections::HashMap;
 
-use etas_hir::HirProjectModule;
+use etas_hir::{HirProjectModule, lower::ImportedEffect};
 use etas_utils::{
     ArtifactSet, Pass, PassContext, PassDescriptor, PassKind, PassManager, PassResult,
     PreservedArtifacts,
 };
 
-use crate::ProjectContext;
 use crate::passes::artifacts::{
     MODULE_CATALOG, MODULE_INDEX, MODULE_TOPO_ORDER, PARSED_SOURCE_SET,
-    PREDECLARED_PROJECT_SYMBOLS, RESOLVED_IMPORTS, UNIT_TREE,
+    PREDECLARED_PROJECT_SYMBOLS, RESOLVED_IMPORTS, UNIT_TREE, VALIDATED_EXTERNAL_ENVIRONMENT,
 };
 use crate::project::ProjectHirLoweringState;
+use crate::{AstItemKind, ImportTarget, ProjectContext};
 
 use super::common::parsed_by_source;
 
@@ -27,6 +27,7 @@ impl Pass<ProjectContext> for PredeclareProjectSymbolsPass {
                 MODULE_TOPO_ORDER,
                 MODULE_CATALOG,
                 RESOLVED_IMPORTS,
+                VALIDATED_EXTERNAL_ENVIRONMENT,
             ]))
             .produces(ArtifactSet::one(PREDECLARED_PROJECT_SYMBOLS))
     }
@@ -103,6 +104,68 @@ impl Pass<ProjectContext> for PredeclareProjectSymbolsPass {
                 Ok(lowering) => lowering,
                 Err(reason) => return PassResult::failed(reason),
             };
+        }
+        // Resolve effect imports before lowering requests. The general import
+        // pass installs aliases later, after all HIR bodies have been built.
+        let imports = context
+            .resolved_imports
+            .as_ref()
+            .expect("resolved import targets");
+        let catalog = context.module_catalog.as_ref().expect("module catalog");
+        let external = context
+            .validated_external_environment
+            .as_ref()
+            .expect("validated import targets")
+            .environment();
+        let mut external_actions = HashMap::<&[String], Vec<String>>::new();
+        for action in external
+            .external_public_metadata
+            .iter()
+            .flat_map(|metadata| &metadata.actions)
+        {
+            let (name, owner) = action.path.split_last().expect("validated action path");
+            external_actions
+                .entry(owner)
+                .or_default()
+                .push(name.clone());
+        }
+        let mut expose = |part, name: &str, target: &ImportTarget| {
+            let effect = match target {
+                ImportTarget::SourceItem {
+                    item, member: None, ..
+                } if item.kind == AstItemKind::Effect => ImportedEffect::Source(
+                    &parsed_by_source[&item.source].parse.value.items[item.index].item,
+                ),
+                ImportTarget::StdItem { symbol, .. }
+                    if context.std_registry.symbol(*symbol).is_some_and(|symbol| {
+                        matches!(symbol.decl, etas_std::StdDecl::Effect(_))
+                    }) =>
+                {
+                    ImportedEffect::Standard(*symbol)
+                }
+                ImportTarget::ExternalItem { .. } => {
+                    let path = target.catalog_path(catalog).expect("resolved import path");
+                    let Some(actions) = external_actions.get(path.as_slice()) else {
+                        return;
+                    };
+                    ImportedEffect::External(path, actions.clone())
+                }
+                _ => return,
+            };
+            lowering.import_effect(
+                module_part_to_module_index[&part],
+                modules.parts[part].source,
+                name,
+                effect,
+            );
+        };
+        for import in &imports.imports {
+            expose(import.from_part, &import.local_name, &import.target);
+        }
+        for import in &imports.wildcard_imports {
+            for (name, target) in &import.targets {
+                expose(import.from_part, name, target);
+            }
         }
         context.hir_lowering = Some(ProjectHirLoweringState {
             lowering,

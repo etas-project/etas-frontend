@@ -3,6 +3,7 @@ use std::{
     sync::Arc,
 };
 
+use super::action_names::{ActionNames, ImportedEffect, Owner};
 use etas_core::SourceFile;
 use etas_syntax::{ast, parse_program};
 
@@ -136,6 +137,33 @@ struct HirProjectLoweringModule {
 }
 
 impl HirProjectLowering {
+    /// Use the catalog's resolved target, including across re-exports. Imports
+    /// are scoped to one file even when a module has several source parts.
+    pub fn import_effect(
+        &mut self,
+        module: usize,
+        part: etas_core::SourceId,
+        name: &str,
+        effect: ImportedEffect<'_>,
+    ) {
+        let owner = match effect {
+            ImportedEffect::Source(decl) => {
+                Owner::Source(self.ctx.top_item_symbols[&super::binding::item_key(decl)])
+            }
+            ImportedEffect::Standard(id) => Owner::Standard(id),
+            ImportedEffect::External(path, actions) => {
+                self.ctx
+                    .action_names
+                    .external
+                    .entry(path.clone())
+                    .or_insert(actions);
+                Owner::External(path)
+            }
+        };
+        let scope = self.modules[module].part_scopes[&part];
+        self.ctx.action_names.expose(scope, name, owner);
+    }
+
     pub fn with_source_prelude(
         mut self,
         bindings: Vec<HirSourcePreludeBinding>,
@@ -203,6 +231,18 @@ impl HirProjectLowering {
                 });
             }
         }
+        self.ctx.action_names.prelude = prelude
+            .iter()
+            .filter_map(|(name, candidates)| {
+                candidates.iter().find_map(|candidate| {
+                    let SourcePreludeTarget::Declaration(id) = candidate.target else {
+                        return None;
+                    };
+                    (self.ctx.symbols.get(id)?.kind == SymbolKind::Effect)
+                        .then(|| (name.clone(), Owner::Source(id)))
+                })
+            })
+            .collect();
         self.ctx.source_prelude = Some(prelude);
         Ok(self)
     }
@@ -303,8 +343,9 @@ impl HirProjectLowering {
             let shell = &shells[module_index];
             ctx.current_module = shell.module_id;
             ctx.current_module_scope = Some(shell.scope);
+            let prefix = module.qualified_name();
             for part in module.parts {
-                ctx.predeclare_agent_methods(&part.items, shell.scope);
+                ctx.predeclare_impl_members(&part.items, shell.scope, prefix.as_deref());
             }
         }
 
@@ -478,6 +519,7 @@ impl HirProjectLowering {
 }
 
 pub(super) struct LowerCtx {
+    pub(super) action_names: ActionNames,
     source_prelude: Option<HashMap<String, Vec<SourcePreludeCandidate>>>,
     pub(super) body_overlays: HashMap<SyntaxKey, Arc<etas_syntax::RelocatedBodySyntax>>,
     pub(super) hir: HirProgram,
@@ -527,6 +569,7 @@ impl LowerCtx {
 
     pub(super) fn new_with_std_registry(std_registry: Arc<etas_std::StdRegistry>) -> Self {
         Self {
+            action_names: ActionNames::with_standard_prelude(&std_registry),
             source_prelude: None,
             body_overlays: HashMap::new(),
             hir: HirProgram::default(),
@@ -586,7 +629,11 @@ impl LowerCtx {
             module_scope,
             module_qualified_prefix.as_deref(),
         );
-        self.predeclare_agent_methods(&program.items, module_scope);
+        self.predeclare_impl_members(
+            &program.items,
+            module_scope,
+            module_qualified_prefix.as_deref(),
+        );
 
         let mut item_ids = Vec::new();
         for item in &program.items {
@@ -752,6 +799,20 @@ impl LowerCtx {
             return None;
         }
 
+        if self.current_module_scope == Some(scope) {
+            // A standalone program has no project import catalog.
+            let segments = path
+                .segments
+                .iter()
+                .map(|s| s.text.as_str())
+                .collect::<Vec<_>>();
+            if let Some(target) = self.std_registry.lookup_qualified(&segments)
+                && matches!(target.decl, etas_std::StdDecl::Effect(_))
+            {
+                self.action_names
+                    .expose(scope, &local_name, Owner::Standard(target.id));
+            }
+        }
         let symbol = self.alloc_symbol_with_def(SymbolData {
             name: local_name.clone(),
             kind: SymbolKind::Import,

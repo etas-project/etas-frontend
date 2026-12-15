@@ -181,7 +181,14 @@ impl Parser<'_> {
         let args = if self.cursor.at_punct(Punct::LParen) {
             let open = self.expect_punct(Punct::LParen, "expected annotation argument list");
             let args = if matches!(path.segments.as_slice(), [name] if name.text == "inject") {
-                let (effect, action) = self.effect_action_ref("expected injected action reference");
+                let (effect, action) = self.effect_action_ref();
+                if effect.path.segments.is_empty() {
+                    self.diagnostics.push(Diagnostic::syntax(
+                        SyntaxDiagnosticCode::MissingToken,
+                        action.span,
+                        "expected a qualified action reference `Effect.action` in `@inject`",
+                    ));
+                }
                 let generic_args = self.generic_args();
                 let span = effect.span.cover(self.previous_span());
                 vec![AnnotationArg::Positional(Expr::Perform(PerformExpr {

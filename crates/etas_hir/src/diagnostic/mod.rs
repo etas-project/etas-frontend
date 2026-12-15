@@ -40,6 +40,17 @@ impl HirDiagnostics {
         ));
     }
 
+    pub fn ambiguous_action(&mut self, name: &str, candidates: &[String], span: Span) {
+        self.push(name_diagnostic(
+            NameDiagnosticCode::AmbiguousName,
+            span,
+            format!(
+                "ambiguous action `{name}`, qualify the action with its effect ({})",
+                candidates.join(", ")
+            ),
+        ));
+    }
+
     pub fn ambiguous_name(&mut self, name: &str, span: Span) {
         self.push(name_diagnostic(
             NameDiagnosticCode::AmbiguousName,
