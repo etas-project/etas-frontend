@@ -233,8 +233,8 @@ fn reflection_module_alias_cannot_access_private_definition() {
 #[test]
 fn reflection_module_alias_preserves_agent_default_entry_prefix() {
     let output = check(&[
-        "module app.lib; public agent Worker() -> Prompt { return Prompt.new(); }",
-        "module app.main; import app.lib as selected; flow main() -> unit { let definition = ^selected.Worker.run; return; }",
+        "module app.lib; public agent Worker() -> Prompt { return Prompt::new(); }",
+        "module app.main; import app.lib as selected; flow main() -> unit { let definition = ^selected.Worker::run; return; }",
     ]);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let types = &output.types.as_ref().unwrap().facts;
@@ -290,7 +290,7 @@ fn reflection_of_imported_agent_auxiliary_method_preserves_body_and_owner() {
 #[test]
 fn private_agent_methods_cannot_be_called_or_reflected_through_imports_or_agent_values() {
     for operation in [
-        "let definition = ^selected.Worker.explain;",
+        "let definition = ^selected.Worker::explain;",
         "selected.Worker.explain();",
         "selected.Worker();",
         "let worker = selected.Worker; let definition = ^worker.explain;",
@@ -332,10 +332,10 @@ impl agent Worker ~ Right<string, string> {
     flow run(value: string) -> string { return value; }
 }
 flow main() -> unit {
-    let left = ^Worker::Left<i32, i32>.run;
-    let right = ^Worker::Right<string, string>.run;
+    let left = ^Worker::Left<i32, i32>::run;
+    let right = ^Worker::Right<string, string>::run;
     let worker = Worker;
-    let dynamic_left = ^worker::Left<i32, i32>.run;
+    let dynamic_left = ^worker::Left<i32, i32>::run;
     return;
 }
 "#]);
@@ -377,7 +377,7 @@ agent Worker;
 impl agent Worker ~ Explain {
     flow explain(value: i32) -> i32 { return value; }
 }
-flow main() -> unit { let definition = ^Worker::Explain.explain; return; }
+flow main() -> unit { let definition = ^Worker::Explain::explain; return; }
 "#]);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let checked = output.checked.as_ref().unwrap();
@@ -396,9 +396,9 @@ module app.main;
 spec Emit<I, O>: callable I => O;
 agent Worker;
 impl agent Worker ~ Emit<unit, unit> {
-    flow run() -> unit { perform Console.stdout_write("not executed by reflection"); return; }
+    flow run() -> unit { perform Console::stdout_write("not executed by reflection"); return; }
 }
-flow main() -> unit { let definition = ^Worker::Emit.run; return; }
+flow main() -> unit { let definition = ^Worker::Emit::run; return; }
 "#]);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let checked = output.checked.as_ref().unwrap();
@@ -436,7 +436,7 @@ impl agent Worker ~ Stage<i32, i32> {
 module app.main;
 import app.lib.Worker as Selected;
 import app.lib.Stage as Contract;
-flow main() -> unit { let definition = ^Selected::Contract<i32, i32>.run; return; }
+flow main() -> unit { let definition = ^Selected::Contract<i32, i32>::run; return; }
 "#,
     ]);
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);

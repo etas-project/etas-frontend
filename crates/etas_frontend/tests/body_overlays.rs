@@ -181,7 +181,7 @@ fn explicit_default_method_is_the_only_overlaid_slot_and_bare_agents_have_none()
 #[test]
 fn replacing_body_does_not_reuse_the_old_trailing_handler() {
     let (_, frozen) = freeze(
-        "module app; agent Worker; impl agent Worker { flow run() -> i32 { return 1; } with { Error<i32>.raise(_) => { finish 2; } } } flow inspect() -> unit { let d = ^Worker; return; }",
+        "module app; agent Worker; impl agent Worker { flow run() -> i32 { return 1; } with { Error<i32>::raise(_) => { finish 2; } } } flow inspect() -> unit { let d = ^Worker; return; }",
     );
     let syntax = NativeCodeSyntaxOperations::default();
     let overlay =

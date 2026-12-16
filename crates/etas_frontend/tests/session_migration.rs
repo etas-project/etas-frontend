@@ -19,7 +19,7 @@ fn obsolete_session_compaction_is_rejected_not_ignored() {
     for source in [
         "flow main(limit: Limit) -> unit { let old = SummarizeWhen(limit); return; }",
         "flow main(old: CompactionPolicy) -> unit { return; }",
-        "flow main(c: SessionConfig) -> Conversation { return Conversation.compact(c); }",
+        "flow main(c: SessionConfig) -> Conversation { return Conversation::compact(c); }",
         "import std.agent.session.compact; flow main(c: SessionConfig) -> Conversation { return compact(c); }",
         "flow main(id: SessionId) -> SessionConfig { return SessionConfig { id = id, context = LastTurns(4), retention = Days(90), compaction = () }; }",
     ] {

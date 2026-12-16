@@ -165,7 +165,7 @@ fn interrupted_lambda_and_handler_restore_their_local_collection_scopes() {
             "let value = 1;".repeat(64),
         ),
         format!(
-            "effect Probe {{ action ask() -> unit; }} flow main() -> unit {{ let h = handler {{ Probe.ask() => {{ {} resume; }} }}; return; }}",
+            "effect Probe {{ action ask() -> unit; }} flow main() -> unit {{ let h = handler {{ Probe::ask() => {{ {} resume; }} }}; return; }}",
             "let value = 1;".repeat(64),
         ),
     ] {

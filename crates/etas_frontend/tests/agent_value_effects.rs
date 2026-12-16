@@ -12,11 +12,11 @@ fn nominal_agent_values_keep_the_checked_default_method_effects() {
             r#"
 module app;
 import std.compiler.{{compile, CompileError}};
-agent Worker() -> unit ![Console.stdout_write] {{
-    perform Console.stdout_write("checked");
+agent Worker() -> unit ![Console::stdout_write] {{
+    perform Console::stdout_write("checked");
 }}
-flow invoke(worker: Worker) -> unit ![Console.stdout_write] {{ worker(); }}
-flow main() -> unit ![Console.stdout_write, Error<CompileError>] {{ {body} }}
+flow invoke(worker: Worker) -> unit ![Console::stdout_write] {{ worker(); }}
+flow main() -> unit ![Console::stdout_write, Error<CompileError>] {{ {body} }}
 "#
         );
         let output =
@@ -105,7 +105,7 @@ fn generic_callable_aliases_keep_their_instantiated_error_summary() {
 module app;
 import std.compiler.{compile, CompileError};
 type UserId = string;
-flow fail<T>(value: T) -> unit ![Error<T>] { perform Error<T>.raise(value); }
+flow fail<T>(value: T) -> unit ![Error<T>] { perform Error<T>::raise(value); }
 agent Worker(callback: (UserId) -> unit ![Error<UserId>], value: UserId) -> unit ![Error<UserId>] {
     callback(value);
 }
@@ -161,7 +161,7 @@ fn handled_generic_callbacks_keep_requests_without_reintroducing_escaping_errors
 module app;
 import std.io.{println, IOError};
 flow recover<T>(callback: (T) -> unit ![Error<IOError>], value: T) -> unit {
-    handle { callback(value); } with { Error<IOError>.raise(_) => { finish (); } };
+    handle { callback(value); } with { Error<IOError>::raise(_) => { finish (); } };
 }
 flow main() -> unit {
     recover((value: string) => { println(value); }, "handled");

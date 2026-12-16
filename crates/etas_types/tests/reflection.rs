@@ -68,7 +68,7 @@ fn generic_flow_reflection_records_instantiation_and_checks_bounds() {
 #[test]
 fn effect_row_polymorphic_reflection_records_expected_row() {
     let (_, output) = check(
-        "import std.compiler.CallableDef; flow source<effect E>() -> unit ![E] { return; } flow inspect() -> CallableDef<() -> unit ![Console.stdout_write]> { return ^source; }",
+        "import std.compiler.CallableDef; flow source<effect E>() -> unit ![E] { return; } flow inspect() -> CallableDef<() -> unit ![Console::stdout_write]> { return ^source; }",
     );
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let (&expr, _) = output.facts.reflections.iter().next().unwrap();
@@ -78,7 +78,7 @@ fn effect_row_polymorphic_reflection_records_expected_row() {
     assert_eq!(bindings.effect_row_bindings[0].1.effects.len(), 1);
     assert!(bindings.effect_row_bindings[0].1.tail.is_none());
     let (_, rejected) = check(
-        "import std.compiler.CallableDef; flow source<effect E>() -> unit ![Console.stderr_write, E] { return; } flow inspect() -> CallableDef<() -> unit ![Console.stdout_write]> { return ^source; }",
+        "import std.compiler.CallableDef; flow source<effect E>() -> unit ![Console::stderr_write, E] { return; } flow inspect() -> CallableDef<() -> unit ![Console::stdout_write]> { return ^source; }",
     );
     assert!(
         !rejected.diagnostics.is_empty(),
@@ -206,7 +206,7 @@ fn erased_callable_descriptor_cannot_recover_a_callable_contract() {
 #[test]
 fn agent_method_descriptor_cannot_become_an_editable_free_flow() {
     let (_, output) = check(
-        "import std.compiler.CallableDef; agent Worker(text: string) -> string ![] { return text; } flow bad() -> CallableDef<(string) -> string ![]> { return ^Worker.run; }",
+        "import std.compiler.CallableDef; agent Worker(text: string) -> string ![] { return text; } flow bad() -> CallableDef<(string) -> string ![]> { return ^Worker::run; }",
     );
     assert!(!output.diagnostics.is_empty());
 }
@@ -214,7 +214,7 @@ fn agent_method_descriptor_cannot_become_an_editable_free_flow() {
 #[test]
 fn callable_definition_contract_preserves_escaping_effects() {
     let (_, output) = check(
-        "import std.compiler.CallableDef; flow emit(text: string) -> string ![Console.stdout_write] { perform Console.stdout_write(text); return text; } flow bad() -> CallableDef<(string) -> string ![]> { return ^emit; }",
+        "import std.compiler.CallableDef; flow emit(text: string) -> string ![Console::stdout_write] { perform Console::stdout_write(text); return text; } flow bad() -> CallableDef<(string) -> string ![]> { return ^emit; }",
     );
     assert!(
         output
@@ -323,7 +323,7 @@ fn definition_descriptor_fields_are_read_only_and_not_executable_values() {
 #[test]
 fn reflected_type_data_is_not_a_runtime_value_of_the_described_type() {
     let (_, output) = check(
-        "agent Worker() -> i32 { return 1; } flow main() -> i32 { return (^Worker.run).signature.output; }",
+        "agent Worker() -> i32 { return 1; } flow main() -> i32 { return (^Worker::run).signature.output; }",
     );
     assert!(
         output
@@ -561,7 +561,7 @@ fn flow_reflection_is_a_callable_descriptor_not_an_agent_or_function_value() {
 #[test]
 fn agent_default_entry_and_component_reflection_share_the_same_body_owner() {
     let (hir, output) = check(
-        "agent Worker() -> Prompt { return Prompt.new(); } flow inspect() -> unit { let definition = ^Worker; let method = ^Worker.run; return; }",
+        "agent Worker() -> Prompt { return Prompt::new(); } flow inspect() -> unit { let definition = ^Worker; let method = ^Worker::run; return; }",
     );
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let mut facts = output.facts.reflections.values();
@@ -645,7 +645,7 @@ fn rejects_wrong_agent_identity_nonagent_values_and_bare_entry_selection() {
     for text in [
         "import std.compiler.AgentDef; agent A; agent B; flow bad() -> AgentDef<B> { return ^A; }",
         "flow bad(n: i32) -> unit { let d = ^n; return; }",
-        "agent A; flow bad() -> unit { let d = ^A.run; return; }",
+        "agent A; flow bad() -> unit { let d = ^A::run; return; }",
         "import std.compiler.AgentDef; agent A; flow bad() -> AgentDef<A> { return AgentDef<A> {}; }",
         "import std.compiler.AgentDef; agent A; flow bad() -> AgentDef<A> { return AgentDef<A>(); }",
         "import std.compiler.CallableDef; flow bad() -> CallableDef { return CallableDef(); }",
@@ -664,7 +664,7 @@ fn rejects_wrong_agent_identity_nonagent_values_and_bare_entry_selection() {
 #[test]
 fn agents_are_nominal_values_and_dynamic_calls_query_the_checked_default_entry() {
     let (hir, output) = check(
-        "agent A() -> Prompt { return Prompt.new(); } flow invoke(value: A) -> Prompt { return value(); } flow alias() -> A { return A; }",
+        "agent A() -> Prompt { return Prompt::new(); } flow invoke(value: A) -> Prompt { return value(); } flow alias() -> A { return A; }",
     );
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let source_expr = hir.exprs.iter().find_map(|(id, expr)| match expr { HirExpr::Path(path) if matches!(path.resolution, ResolveResult::Resolved(symbol) if hir.symbols.get(symbol).unwrap().name == "A") => Some(id), _ => None }).unwrap();
@@ -672,7 +672,7 @@ fn agents_are_nominal_values_and_dynamic_calls_query_the_checked_default_entry()
         matches!(output.store.get(output.facts.expr_types[&source_expr]), Some(Type::Nominal(nominal)) if nominal.name == "A")
     );
     let (_, rejected) = check(
-        "agent A() -> Prompt { return Prompt.new(); } flow wrong() -> () -> Prompt { return A; }",
+        "agent A() -> Prompt { return Prompt::new(); } flow wrong() -> () -> Prompt { return A; }",
     );
     assert!(
         !rejected.diagnostics.is_empty(),

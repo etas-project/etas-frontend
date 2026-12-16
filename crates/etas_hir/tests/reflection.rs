@@ -50,7 +50,7 @@ fn reflection_is_a_resolved_reference_leaf_not_a_call_or_body_copy() {
 #[test]
 fn selected_spec_method_keeps_receiver_spec_arguments_and_method_identity() {
     let hir = lower(
-        "spec Stage<T> T => T ![]; agent Worker; flow inspect() -> unit { let d = ^Worker::Stage<i32>.run; return; }",
+        "spec Stage<T> T => T ![]; agent Worker; flow inspect() -> unit { let d = ^Worker::Stage<i32>::run; return; }",
     );
     assert!(hir.diagnostics.is_empty(), "{:?}", hir.diagnostics);
     HirTreeView::try_new(&hir).unwrap();

@@ -11,18 +11,18 @@ fn stream_enums_have_typed_payloads_and_exhaustive_patterns() {
         r#"
 module app;
 import std.stream.{StreamRead, StreamError};
-flow result(value: bytes) -> StreamRead { return StreamRead.Data(value); }
+flow result(value: bytes) -> StreamRead { return StreamRead::Data(value); }
 flow classify(value: StreamRead) -> i32 {
-    return match value { StreamRead.Data(_) => 1, StreamRead.Eof => 0, };
+    return match value { StreamRead::Data(_) => 1, StreamRead::Eof => 0, };
 }
 flow error(value: StreamError) -> bool {
     return match value {
-        StreamError.TimedOut => false, StreamError.Cancelled => false,
-        StreamError.Closed => false, StreamError.Interrupted => false,
-        StreamError.LimitExceeded => false, StreamError.Host(_) => true,
+        StreamError::TimedOut => false, StreamError::Cancelled => false,
+        StreamError::Closed => false, StreamError::Interrupted => false,
+        StreamError::LimitExceeded => false, StreamError::Host(_) => true,
     };
 }
-flow main() -> i32 { return classify(StreamRead.Eof); }
+flow main() -> i32 { return classify(StreamRead::Eof); }
 "#,
     );
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
@@ -41,15 +41,15 @@ flow main() -> i32 { return classify(StreamRead.Eof); }
 fn stream_enum_payload_and_coverage_errors_are_rejected() {
     for (body, code) in [
         (
-            "flow main() -> StreamRead { return StreamRead.Data(42); }",
+            "flow main() -> StreamRead { return StreamRead::Data(42); }",
             TypeDiagnosticCode::TypeMismatch,
         ),
         (
-            "flow main(value: StreamRead) -> unit { match value { StreamRead.Eof => {}, } return; }",
+            "flow main(value: StreamRead) -> unit { match value { StreamRead::Eof => {}, } return; }",
             TypeDiagnosticCode::NonExhaustiveMatch,
         ),
         (
-            "flow main(value: StreamRead) -> i32 { return match value { StreamRead.Eof => 0, }; }",
+            "flow main(value: StreamRead) -> i32 { return match value { StreamRead::Eof => 0, }; }",
             TypeDiagnosticCode::NonExhaustiveMatch,
         ),
     ] {
@@ -73,7 +73,7 @@ import std.stream.StreamRead;
 import std.io.println;
 flow make(input: bytes) -> StreamRead ![] {
     let printed = println("requested action remains visible")?;
-    return StreamRead.Data(input);
+    return StreamRead::Data(input);
 }
 
 flow main(input: bytes) -> StreamRead ![] {

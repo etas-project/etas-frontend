@@ -45,7 +45,7 @@ fn body_deltas_preserve_recursive_generic_and_nominal_types_after_relocation() {
 enum Tree<T> { Leaf(T), Pair(Tree<T>, Tree<T>), }
 type Label = string;
 flow identity<T>(x: T) -> T { return x; }
-flow tree() -> Tree<i32> { return Tree.Pair(Tree.Leaf(1), Tree.Leaf(2)); }
+flow tree() -> Tree<i32> { return Tree::Pair(Tree::Leaf(1), Tree::Leaf(2)); }
 flow labels() -> Array<Label> { return [identity(Label("a")), Label("b")]; }
 flow tuple() -> (i32, string) { return (identity(1), identity("x")); }
 "#,
@@ -124,7 +124,7 @@ fn finalization_rejects_wrong_base_and_dangling_local_type_ids() {
 #[test]
 fn body_delta_enforces_shared_spec_bounds_and_nominal_assignment() {
     for source in [
-        "spec Allowed; enum Box<T ~ Allowed> { Named { value: T }, } flow f() -> Box<i32> { return Box.Named { value = 42 }; }",
+        "spec Allowed; enum Box<T ~ Allowed> { Named { value: T }, } flow f() -> Box<i32> { return Box::Named { value = 42 }; }",
         "type Id = string; flow f() -> Id { return \"no\"; }",
     ] {
         let hir = parse(source);

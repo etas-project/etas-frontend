@@ -100,9 +100,9 @@ fn command_result_rejects_unknown_fields_wrong_outputs_and_source_forgery() {
 #[test]
 fn structured_std_type_members_preserve_explicit_generic_parameters() {
     for source in [
-        "flow main() -> Range<u8> { return Range.closed<u8>(0, 255); }",
-        "flow main() -> Range<i64> { return Range.open<i64>(-2, 3); }",
-        "flow range<I ~ Index>(start: I, end: I) -> Range<I> { return Range.closed<I>(start, end); }",
+        "flow main() -> Range<u8> { return Range::closed<u8>(0, 255); }",
+        "flow main() -> Range<i64> { return Range::open<i64>(-2, 3); }",
+        "flow range<I ~ Index>(start: I, end: I) -> Range<I> { return Range::closed<I>(start, end); }",
     ] {
         let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
             etas_core::SourceId(0),
@@ -126,8 +126,8 @@ fn structured_std_type_members_preserve_explicit_generic_parameters() {
         );
     }
     for source in [
-        "flow main() -> Range<bool> { return Range.closed<bool>(false, true); }",
-        "flow range<I>(start: I, end: I) -> Range<I> { return Range.closed<I>(start, end); }",
+        "flow main() -> Range<bool> { return Range::closed<bool>(false, true); }",
+        "flow range<I>(start: I, end: I) -> Range<I> { return Range::closed<I>(start, end); }",
     ] {
         let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
             etas_core::SourceId(0),
@@ -203,7 +203,7 @@ fn callback_arguments_cannot_rebind_an_enclosing_type_parameter() {
 fn expected_value_type_does_not_erase_a_non_returning_callable_result() {
     for source in [
         "flow stop() -> never { return stop(); } flow caller() -> i32 { return stop(); }",
-        "effect Stop { action stop() -> never; } flow caller() -> i32 ![Stop.stop] { return perform Stop.stop(); }",
+        "effect Stop { action stop() -> never; } flow caller() -> i32 ![Stop::stop] { return perform Stop::stop(); }",
     ] {
         let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
             etas_core::SourceId(0),
@@ -464,7 +464,7 @@ fn range_constructor_rejects_literal_outside_expected_integer_width() {
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
         etas_core::SourceId(0),
         None,
-        "flow main() -> Range<u8> { return Range.closed(0, 256); }",
+        "flow main() -> Range<u8> { return Range::closed(0, 256); }",
     ));
     let hir = lower_program(&parsed.value);
     let output = check_program(&hir);
@@ -735,8 +735,8 @@ effect Workspace {
     action read(path: string) -> string;
 }
 
-flow bad(path: string) -> string ![Workspace.read<path>] {
-    return perform Workspace.read(path);
+flow bad(path: string) -> string ![Workspace::read<path>] {
+    return perform Workspace::read(path);
 }
 "#,
     ));
@@ -762,8 +762,8 @@ effect Workspace {
     action read<R>(path: string) -> string;
 }
 
-flow bad(path: string) -> string ![Workspace.read<MissingRegion>] {
-    return perform Workspace.read<MissingRegion>(path);
+flow bad(path: string) -> string ![Workspace::read<MissingRegion>] {
+    return perform Workspace::read<MissingRegion>(path);
 }
 "#,
     ));
@@ -789,8 +789,8 @@ effect Workspace {
     action read<R>(path: string) -> string;
 }
 
-flow bad(path: string) -> string ![Workspace.read<MissingRegion>] {
-    return perform Workspace.read<MissingRegion>(path);
+flow bad(path: string) -> string ![Workspace::read<MissingRegion>] {
+    return perform Workspace::read<MissingRegion>(path);
 }
 "#,
     ));
@@ -832,12 +832,12 @@ effect Workspace {
     action read<R>(path: string) -> string;
 }
 
-flow concrete(path: string) -> string ![Workspace.read<Region>] {
-    return perform Workspace.read<Region>(path);
+flow concrete(path: string) -> string ![Workspace::read<Region>] {
+    return perform Workspace::read<Region>(path);
 }
 
-flow wildcard(path: string) -> string ![Workspace.read<_>] {
-    return perform Workspace.read(path);
+flow wildcard(path: string) -> string ![Workspace::read<_>] {
+    return perform Workspace::read(path);
 }
 "#,
     ));
@@ -857,8 +857,8 @@ effect Workspace {
     action read<R>(path: string) -> string;
 }
 
-flow read_under<R>(path: string) -> string ![Workspace.read<R>] {
-    return perform Workspace.read<R>(path);
+flow read_under<R>(path: string) -> string ![Workspace::read<R>] {
+    return perform Workspace::read<R>(path);
 }
 "#,
     ));
@@ -883,7 +883,7 @@ effect Probe {
 }
 
 flow bad(request: Request) -> string {
-    return perform Probe.request<request.host>(request);
+    return perform Probe::request<request.host>(request);
 }
 "#,
     ));
@@ -967,8 +967,8 @@ effect Workspace {
     action read<R ~ WorkspaceRegion, P ~ ReadablePath<R>>(path: P) -> string;
 }
 
-flow read_under<R ~ WorkspaceRegion, P ~ ReadablePath<R>>(path: P) -> string ![Workspace.read<R, P>] {
-    return perform Workspace.read<R, P>(path);
+flow read_under<R ~ WorkspaceRegion, P ~ ReadablePath<R>>(path: P) -> string ![Workspace::read<R, P>] {
+    return perform Workspace::read<R, P>(path);
 }
 "#,
     ));
@@ -1029,12 +1029,12 @@ effect EdkEmail {
     action send<A ~ DeliverableAddress>(account: EmailAccount, draft: EmailDraft<A>) -> EmailReceipt;
 }
 
-flow navigate<S ~ BrowserSession>(session: S, url: Url) -> PageSnapshot ![EdkBrowser.navigate<S>] {
-    return perform EdkBrowser.navigate<S>(session, url);
+flow navigate<S ~ BrowserSession>(session: S, url: Url) -> PageSnapshot ![EdkBrowser::navigate<S>] {
+    return perform EdkBrowser::navigate<S>(session, url);
 }
 
-flow send<A ~ DeliverableAddress>(account: EmailAccount, draft: EmailDraft<A>) -> EmailReceipt ![EdkEmail.send<A>] {
-    return perform EdkEmail.send<A>(account, draft);
+flow send<A ~ DeliverableAddress>(account: EmailAccount, draft: EmailDraft<A>) -> EmailReceipt ![EdkEmail::send<A>] {
+    return perform EdkEmail::send<A>(account, draft);
 }
 "#,
     ));
@@ -1519,7 +1519,7 @@ fn check_program_types_perform_expression_from_action_signature() {
         None,
         r#"
 flow main(input: string) -> string {
-  let decision = perform Approval.request(input);
+  let decision = perform Approval::request(input);
   return decision;
 }
 
@@ -1557,7 +1557,7 @@ effect Approval {
 }
 
 let AutoApproval: ![Approval => []] = handler {
-  Approval.request(message) => {
+  Approval::request(message) => {
     resume true;
   }
 };
@@ -1568,7 +1568,7 @@ flow choose(approval_handler: ![Approval => []]) -> ![Approval => []] {
 
 flow main() -> bool {
   let selected = choose(AutoApproval);
-  return handle perform Approval.request("ship") with selected;
+  return handle perform Approval::request("ship") with selected;
 }
 "#,
     ));
@@ -1609,7 +1609,7 @@ effect Approval {
 }
 
 let BadApproval: ![Approval] = handler {
-  Approval.request(true) => {
+  Approval::request(true) => {
     resume false;
   }
 };
@@ -1634,7 +1634,7 @@ effect Approval {
 }
 
 let BadApproval: ![Approval] = handler {
-  Approval.request() => {
+  Approval::request() => {
     resume "bad";
   }
 };
@@ -1659,13 +1659,13 @@ effect Error {
 }
 
 let StopFallback: ![Error for string] = handler {
-  Error.stop() => {
+  Error::stop() => {
     finish "fallback";
   }
 };
 
 flow main() -> string {
-  return handle perform Error.stop() with StopFallback;
+  return handle perform Error::stop() with StopFallback;
 }
 "#,
     ));
@@ -1686,7 +1686,7 @@ effect Approval {
 }
 
 let BadFallback: ![Approval for string] = handler {
-  Approval.request() => {
+  Approval::request() => {
     finish true;
   }
 };
@@ -1711,7 +1711,7 @@ effect Error {
 }
 
 let StopFallback: ![Error for string] = handler {
-  Error.stop() => {
+  Error::stop() => {
     "fallback"
   }
 };
@@ -1740,7 +1740,7 @@ effect Error {
 }
 
 let StopFallback: ![Error for string] = handler {
-  Error.stop() => {
+  Error::stop() => {
     resume "bad";
   }
 };
@@ -1770,7 +1770,7 @@ effect Approval {
 }
 
 flow main() -> string {
-  return perform Approval.request();
+  return perform Approval::request();
 }
 "#,
     ));
@@ -1793,7 +1793,7 @@ effect Approval {
 }
 
 flow main() -> string {
-  return perform Approval.request(true);
+  return perform Approval::request(true);
 }
 "#,
     ));
@@ -2798,7 +2798,7 @@ agent Reviewer(input: Prompt) -> string ![] {
 }
 
 flow main(input: Prompt) -> string {
-  return Reviewer.run(input);
+  return Reviewer::run(input);
 }
 "#,
     ));
@@ -2826,7 +2826,7 @@ flow main(input: Prompt) -> string {
         .expect("agent effect suffix should be typed");
     assert!(
         agent_effects.effects.is_empty(),
-        "agent declarations must not publish Agentic.infer as an escaping effect"
+        "agent declarations must not publish Agentic::infer as an escaping effect"
     );
     let method_call_ty = output
         .facts
@@ -2885,7 +2885,7 @@ fn check_program_rejects_bodyless_agent_run() {
 agent Reviewer;
 
 flow main(input: string) -> string {
-  return Reviewer.run(input);
+  return Reviewer::run(input);
 }
 "#,
     ));
@@ -2910,7 +2910,7 @@ fn check_program_types_prompt_builder_methods_and_direct_agent_call() {
 import std.agent.prompt.Prompt;
 
 agent Reviewer(input: string) -> string {
-  return perform infer<string>(Prompt.new().system(Trusted("review")).user(Public(input)));
+  return perform infer<string>(Prompt::new().system(Trusted("review")).user(Public(input)));
 }
 
 flow main(input: string) -> string {
@@ -2936,7 +2936,7 @@ flow main(input: string) -> Prompt {
   let trusted: Trusted<string> = Trusted(input);
   let public: Public<string> = Public(input);
   let sanitized: Sanitized<string> = Sanitized(input);
-  return Prompt.new().system(trusted).user(public).data(sanitized);
+  return Prompt::new().system(trusted).user(public).data(sanitized);
 }
 "#,
     ));
@@ -2955,7 +2955,7 @@ fn check_program_rejects_dynamic_untrusted_system_prompt_content() {
 import std.agent.prompt.Prompt;
 
 flow main(input: string) -> Prompt {
-  return Prompt.new().system(input);
+  return Prompt::new().system(input);
 }
 "#,
     ));
@@ -2982,7 +2982,7 @@ import std.agent.prompt.Prompt;
 
 flow main(input: string) -> Prompt {
   let secret: Secret<string> = Secret(input);
-  return Prompt.new().user(secret);
+  return Prompt::new().user(secret);
 }
 "#,
     ));
@@ -3008,7 +3008,7 @@ fn check_program_types_message_new_and_identity_cast() {
 import std.agent.message.Message;
 
 flow main(input: string) -> Option<Message<string>> {
-  let message = Message.new(input);
+  let message = Message::new(input);
   return message.cast<string>();
 }
 "#,
@@ -3024,7 +3024,7 @@ fn message_constructor_chain_keeps_inferred_payload_for_methods_and_fields() {
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
         etas_core::SourceId(0),
         None,
-        "module app.main; import std.agent.message.Message; flow main() -> string { let message = Message.new(\"payload\"); return message.body; }",
+        "module app.main; import std.agent.message.Message; flow main() -> string { let message = Message::new(\"payload\"); return message.body; }",
     ));
     let hir = lower_program(&parsed.value);
     let output = check_program(&hir);
@@ -3043,7 +3043,7 @@ fn method_payload_projection_preserves_existing_generic_substitutions() {
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
         etas_core::SourceId(0),
         None,
-        "module app.main; import std.agent.message.Message; type Inner<T> = { value: T }; type Outer<T> = { inner: Inner<T> }; flow main() -> string { let row = Outer<string> { inner = Inner<string> { value = \"kept\" } }; return Message.new(row).body.inner.value; }",
+        "module app.main; import std.agent.message.Message; type Inner<T> = { value: T }; type Outer<T> = { inner: Inner<T> }; flow main() -> string { let row = Outer<string> { inner = Inner<string> { value = \"kept\" } }; return Message::new(row).body.inner.value; }",
     ));
     let output = check_program(&lower_program(&parsed.value));
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
@@ -3141,7 +3141,7 @@ fn check_program_allows_message_cast_to_checked_payload_option() {
 import std.agent.message.Message;
 
 flow main(input: string) -> Option<Message<i32>> {
-  let message = Message.new(input);
+  let message = Message::new(input);
   return message.cast<i32>();
 }
 "#,
@@ -3179,7 +3179,7 @@ fn check_program_types_session_config_continue_or_new_method() {
         None,
         r#"
 flow main(ticket: string) -> SessionConfig {
-  return SessionConfig.continue_or_new(ticket);
+  return SessionConfig::continue_or_new(ticket);
 }
 "#,
     ));
@@ -3217,7 +3217,7 @@ fn check_program_types_session_config_fields() {
         None,
         r#"
 flow main(ticket: string, limit: Limit) -> (SessionId, ContextPolicy, RetentionPolicy) {
-  let continued = SessionConfig.continue_or_new(ticket);
+  let continued = SessionConfig::continue_or_new(ticket);
   let configured = SessionConfig {
     id = continued.id,
     context = SummaryPlusRecent(4),
@@ -3280,7 +3280,7 @@ tool Search(input: string) -> string {
 
 @tools([Search])
 agent Reviewer(input: string) -> string {
-  return perform infer<string>(Prompt.new().system(Trusted("review")).user(Public(input)));
+  return perform infer<string>(Prompt::new().system(Trusted("review")).user(Public(input)));
 }
 "#,
     ));
@@ -3305,7 +3305,7 @@ flow Helper(input: string) -> string {
 
 @tools([Helper])
 agent Reviewer(input: string) -> string {
-  return Prompt.new().system(Trusted("review")).user(Public(input));
+  return Prompt::new().system(Trusted("review")).user(Public(input));
 }
 "#,
     ));
@@ -4251,8 +4251,8 @@ fn check_program_records_applied_trace_selector_type_facts() {
         r#"
 type Root;
 effect Gate { action read<R>() -> unit; }
-spec Safe: trace = +Gate.read<Array<Root>>;
-flow Inline() -> unit ~ (+Gate.read<Array<Root>>) { return; }
+spec Safe: trace = +Gate::read<Array<Root>>;
+flow Inline() -> unit ~ (+Gate::read<Array<Root>>) { return; }
 "#,
     ));
     let hir = lower_program(&parsed.value);
@@ -4301,13 +4301,13 @@ fn check_program_records_trace_spec_conformance_facts() {
         etas_core::SourceId(0),
         None,
         r#"
-spec Safe: trace = +Console.stdout_write;
+spec Safe: trace = +Console::stdout_write;
 
 flow Log(text: string) -> unit ~ Safe {
   return;
 }
 
-flow Inline(text: string) -> unit ~ (+Console.stdout_write) {
+flow Inline(text: string) -> unit ~ (+Console::stdout_write) {
   return;
 }
 "#,
@@ -4585,7 +4585,7 @@ impl Prompt ~ PromptEncode {
 }
 
 flow encode_prompt(prompt: Prompt) -> string {
-  return prompt::PromptEncode.encode();
+  return prompt::PromptEncode::encode();
 }
 "#,
     ));
@@ -4612,7 +4612,7 @@ impl Token ~ Identity<Token> {
 }
 
 flow apply(input: Token) -> Token {
-  return input::Identity<Token>.id();
+  return input::Identity<Token>::id();
 }
 "#,
     ));
@@ -4635,7 +4635,7 @@ spec PromptEncode {
 }
 
 flow encode_prompt(prompt: Prompt) -> string {
-  return prompt::PromptEncode.encode();
+  return prompt::PromptEncode::encode();
 }
 "#,
     ));
@@ -4967,7 +4967,7 @@ flow limit_error() -> StreamError {
 }
 
 flow qualified_limit_error() -> StreamError {
-  return StreamError.LimitExceeded;
+  return StreamError::LimitExceeded;
 }
 
 flow host_error(message: string) -> StreamError {
@@ -5023,7 +5023,7 @@ fn check_program_rejects_effect_row_generic_arg_in_type_only_call() {
         r#"
 flow type_only<T>(value: T) -> unit { return; }
 flow bad<effect E>() -> unit ![E] {
-  type_only<![Console.stdout_write, E]>(1);
+  type_only<![Console::stdout_write, E]>(1);
   return;
 }
 "#,
@@ -5046,7 +5046,7 @@ fn check_program_rejects_effect_row_generic_arg_for_an_unresolved_callee() {
         None,
         r#"
 flow bad<effect E>() -> unit ![E] {
-  unknown<![Console.stdout_write, E]>();
+  unknown<![Console::stdout_write, E]>();
   return;
 }
 "#,
@@ -5082,8 +5082,8 @@ fn check_program_accepts_effect_row_generic_arg_for_row_polymorphic_flow() {
         etas_core::SourceId(0),
         None,
         r#"
-flow call_with_console() -> unit ![Console.stdout_write] {
-  accepts_row<![Console.stdout_write]>();
+flow call_with_console() -> unit ![Console::stdout_write] {
+  accepts_row<![Console::stdout_write]>();
   return;
 }
 
@@ -5143,9 +5143,9 @@ flow twice<effect E>(f: () -> unit ![E]) -> unit ![E] {
   f();
 }
 
-flow main() -> unit ![Console.stdout_write] {
+flow main() -> unit ![Console::stdout_write] {
   twice(() => {
-    perform Console.stdout_write("test");
+    perform Console::stdout_write("test");
   });
 }
 "#,
@@ -5210,10 +5210,10 @@ flow both<effect E>(
   g();
 }
 
-flow main() -> unit ![Console.stdout_write] {
+flow main() -> unit ![Console::stdout_write] {
   both(
-    () => { perform Console.stdout_write("first"); },
-    () => { perform Console.stdout_write("second"); },
+    () => { perform Console::stdout_write("first"); },
+    () => { perform Console::stdout_write("second"); },
   );
 }
 "#,
@@ -5302,7 +5302,7 @@ module api;
 import errors.HttpError;
 
 flow raise_http_error(error: HttpError) -> never ![Error<HttpError>] {
-  return perform Error<HttpError>.raise(error);
+  return perform Error<HttpError>::raise(error);
 }
 "#,
     ));
@@ -5333,7 +5333,7 @@ public effect Boundary {
 }
 
 public flow run() -> Result ![Boundary] {
-  let response = perform Boundary.exchange("body", 1);
+  let response = perform Boundary::exchange("body", 1);
   return Result { value = response.status };
 }
 "#,
@@ -5351,7 +5351,7 @@ import wire.{Boundary, TransportResponse, Result, run};
 
 public flow main(args: Array<string>) -> i32 ![] {
   let boundary: ![Boundary for wire.Result] = handler {
-    Boundary.exchange(body, timeout_ms) => {
+    Boundary::exchange(body, timeout_ms) => {
       resume TransportResponse {
         received = false,
         status = 7,
@@ -5362,7 +5362,7 @@ public flow main(args: Array<string>) -> i32 ![] {
   };
   let result = run() with boundary;
   let aliased_boundary: ![Boundary for w.Result] = handler {
-    Boundary.exchange(body, timeout_ms) => {
+    Boundary::exchange(body, timeout_ms) => {
       resume TransportResponse {
         received = false,
         status = 8,
@@ -5405,8 +5405,8 @@ type HttpError = {
 };
 
 flow recover(error: HttpError) -> string {
-  return perform Error<HttpError>.raise(error) with {
-    Error<HttpError>.raise(err) => {
+  return perform Error<HttpError>::raise(error) with {
+    Error<HttpError>::raise(err) => {
       finish err.kind;
     }
   };
@@ -5817,7 +5817,7 @@ fn check_program_rejects_unresolved_annotation_path_argument() {
         etas_core::SourceId(0),
         None,
         r#"
-@deprecated(Missing.AnnotationValue)
+@deprecated(Missing::AnnotationValue)
 flow old_api() -> unit {
   return;
 }
@@ -6004,7 +6004,7 @@ flow content() -> string {
 }
 
 flow main() -> Prompt {
-  return Prompt.new().user(Public(content()));
+  return Prompt::new().user(Public(content()));
 }
 "#,
     ));
@@ -6072,7 +6072,7 @@ fn check_program_propagates_explicit_generic_args_through_method_chain() {
         None,
         r#"
 flow main() -> Deque<i32> {
-  return Deque.new<i32>().push_back(2).push_front(1);
+  return Deque::new<i32>().push_back(2).push_front(1);
 }
 "#,
     ));
@@ -6093,15 +6093,15 @@ import std.fs.{IOError, Region, WorkspacePath, path, read_bytes};
 type ProjectRoot;
 impl ProjectRoot ~ Region;
 
-flow load<R ~ Region>(name: string) -> bytes ![Fs.read<R>, Error<IOError>] {
+flow load<R ~ Region>(name: string) -> bytes ![Fs::read<R>, Error<IOError>] {
   let target: Result<WorkspacePath<R>, IOError> = path<R>(name);
   return match target {
     Ok(workspace_path) => read_bytes(workspace_path),
-    Err(error) => perform Error<IOError>.raise(error),
+    Err(error) => perform Error<IOError>::raise(error),
   };
 }
 
-flow main() -> bytes ![Fs.read<ProjectRoot>, Error<IOError>] {
+flow main() -> bytes ![Fs::read<ProjectRoot>, Error<IOError>] {
   return load<ProjectRoot>("src/main.es");
 }
 "#,
@@ -6146,11 +6146,11 @@ import std.fs.{IOError, Region, WorkspacePath, list, path, read_bytes};
 type ProjectRoot;
 impl ProjectRoot ~ Region;
 
-flow read_directory() -> unit ![Fs.list<ProjectRoot>, Fs.read<ProjectRoot>, Error<IOError>] {
+flow read_directory() -> unit ![Fs::list<ProjectRoot>, Fs::read<ProjectRoot>, Error<IOError>] {
   let directory: Result<WorkspacePath<ProjectRoot>, IOError> = path("data");
   let entries = match directory {
     Ok(target) => list(target),
-    Err(error) => perform Error<IOError>.raise(error),
+    Err(error) => perform Error<IOError>::raise(error),
   };
   for entry in entries {
     let _contents = read_bytes(entry);
@@ -6208,10 +6208,10 @@ effect Examples {
     action<T, effect E> relay(task: Task<T, ![E]>) -> T;
 }
 flow probe(task: Task<string, ![Network]>) -> string {
-    let first: i32 = perform Examples.echo(7);
-    let second: string = perform Examples.echo("hello");
-    let selected: i32 = perform Examples.select<string>("key", first);
-    return perform Examples.relay(task);
+    let first: i32 = perform Examples::echo(7);
+    let second: string = perform Examples::echo("hello");
+    let selected: i32 = perform Examples::select<string>("key", first);
+    return perform Examples::relay(task);
 }
 "#,
     ));

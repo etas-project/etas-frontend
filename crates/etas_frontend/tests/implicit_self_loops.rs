@@ -10,7 +10,7 @@ spec Reporter { flow report(self) -> unit; }
 type Packet = { id: i32 };
 impl Packet ~ Reporter { flow report(self) -> unit { println("reported")?; return; } }
 flow inner<T ~ Reporter>(value: T) -> unit {
-    for index in [1, 2] { value::Reporter.report(); }
+    for index in [1, 2] { value::Reporter::report(); }
 }
 flow outer<U ~ Reporter>(value: U) -> unit { inner(value); }
 flow main() -> unit { outer(Packet { id = 0 }); }

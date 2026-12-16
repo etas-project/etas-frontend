@@ -46,10 +46,10 @@ fn declared_effect_instance_covers_an_action_selected_by_its_owner() {
         r#"module app;
 effect Registered<T> { action put(value: T) -> unit; }
 flow publish<T>(value: T) -> unit ![Registered<T>] {
-    perform Registered<T>.put(value);
+    perform Registered<T>::put(value);
 }
 flow main() -> unit ![] {
-    publish<i32>(7) with { Registered<i32>.put(value) => (); };
+    publish<i32>(7) with { Registered<i32>::put(value) => (); };
 }"#,
     );
 }
@@ -114,12 +114,12 @@ fn handler_tail_values_resume_with_independent_action_and_answer_types() {
         r#"module app;
 effect Choice { action choose(value: i32) -> i32; }
 flow selected(value: i32) -> i32 ![] {
-    let local = handler { Choice.choose(value) => value + 1; };
-    return perform Choice.choose(value) with local;
+    let local = handler { Choice::choose(value) => value + 1; };
+    return perform Choice::choose(value) with local;
 }
 flow main() -> string ![] {
-    let result = handle { let sum = selected(20) + perform Choice.choose(20); "chosen" } with {
-        Choice.choose(value) as k => {
+    let result = handle { let sum = selected(20) + perform Choice::choose(20); "chosen" } with {
+        Choice::choose(value) as k => {
             if value == 0 { finish "empty"; }
             if value < 0 { resume 1; }
             let twice = number => { return number * 2; };
@@ -137,15 +137,15 @@ fn handler_tails_keep_never_paths_and_nested_blocks() {
         r#"module app;
 effect Choice { action choose() -> i32; }
 effect Failure { action stop() -> never; }
-flow stop() -> never ![Failure] { return perform Failure.stop(); }
+flow stop() -> never ![Failure] { return perform Failure::stop(); }
 flow main() -> i32 ![] {
-    return handle { handle { perform Choice.choose() } with {
-        Choice.choose() => {
+    return handle { handle { perform Choice::choose() } with {
+        Choice::choose() => {
             { let ignored = 2; ignored; };
             if false { stop() } else { 42 }
         }
     } } with {
-        Failure.stop() => finish 0;
+        Failure::stop() => finish 0;
     };
 }"#,
     );

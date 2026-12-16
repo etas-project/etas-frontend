@@ -7,9 +7,9 @@ use etas_frontend::{
 fn checked_inference_and_handler_selectors_survive_warm_and_incremental_body_reuse() {
     let source = r#"
 module app.main;
-agent Writer() -> string { return perform infer<string>(Prompt.new()); }
+agent Writer() -> string { return perform infer<string>(Prompt::new()); }
 flow main() -> string {
-    return Writer() with { Agentic.infer<_, string>(_, _) => resume "first"; };
+    return Writer() with { Agentic::infer<_, string>(_, _) => resume "first"; };
 }
 
 "#;
@@ -107,11 +107,11 @@ fn inference_routes_timeout_after_prompt_and_optional_model() {
 module app.main;
 import std.runtime.time.Duration;
 agent Writer(delay: Duration) -> string {
-    let route = perform infer<string>(Prompt.new(), timeout = delay);
+    let route = perform infer<string>(Prompt::new(), timeout = delay);
     return perform infer<string>("body", system = Trusted("summary"), model = route, timeout = delay);
 }
 flow write(delay: Duration) -> string {
-    return Writer(delay) with { Agentic.infer<_, string>(_, _) => resume "local"; };
+    return Writer(delay) with { Agentic::infer<_, string>(_, _) => resume "local"; };
 }
 flow main() -> string { return "ready"; }
 "#;

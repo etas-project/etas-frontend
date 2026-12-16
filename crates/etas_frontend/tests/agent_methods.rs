@@ -19,7 +19,7 @@ impl agent Worker {
     flow run(value: i32) -> i32 { return value + 1; }
     public flow explain(value: string) -> string { return value; }
 }
-flow main() -> i32 { return Worker.run(41); }
+flow main() -> i32 { return Worker::run(41); }
 "#,
     );
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
@@ -106,7 +106,7 @@ fn agent_trace_spec_applies_to_the_selected_run_body() {
     let output = check(
         r#"
 import std.io.println;
-spec Safe: trace = -Console.stdout_write;
+spec Safe: trace = -Console::stdout_write;
 agent Worker;
 impl agent Worker ~ Safe {
     flow run() -> unit { println("forbidden"); return; }
@@ -130,7 +130,7 @@ fn callable_spec_rejects_inferred_escaping_effects_and_allows_marker_agent_witho
 spec Pure<I, O>: callable I => O ![];
 agent Worker;
 impl agent Worker ~ Pure<unit, unit> {
-    flow run() -> unit { perform Error<i32>.raise(1); return; }
+    flow run() -> unit { perform Error<i32>::raise(1); return; }
 }
 flow main() -> unit { return Worker(); }
 "#,

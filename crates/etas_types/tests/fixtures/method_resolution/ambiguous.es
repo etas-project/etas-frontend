@@ -5,4 +5,4 @@ spec Second { flow label(self) -> string; }
 impl Value ~ First { flow label(self) -> string { return "first"; } }
 impl Value ~ Second { flow label(self) -> string { return "second"; } }
 flow ambiguous(value: Value) -> string { return value.label(); }
-flow selected(value: Value) -> string { return value::Second.label(); }
+flow selected(value: Value) -> string { return value::Second::label(); }

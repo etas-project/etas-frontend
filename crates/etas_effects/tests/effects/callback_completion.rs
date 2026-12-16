@@ -7,7 +7,7 @@ fn a_concrete_generic_effect_row_still_checks_the_lambda_body() {
         r#"module app;
 flow apply<T, effect E>(f: (T) -> T ![E], value: T) -> T ![E] { return f(value); }
 flow main() -> i32 ![] {
-    return apply<i32, ![]>((value: i32) => { perform Console.stdout_write("forbidden"); return value; }, 42);
+    return apply<i32, ![]>((value: i32) => { perform Console::stdout_write("forbidden"); return value; }, 42);
 }
 "#,
     ));
@@ -56,10 +56,10 @@ fn returned_generic_closures_keep_type_and_effect_bindings_through_wrappers() {
         r#"module app;
 flow make<T, effect E>(f: (T) -> T ![E]) -> ((T) -> T ![E]) ![] { return (value: T) => { return f(value); }; }
 flow relay<U, effect F>(g: (U) -> U ![F]) -> ((U) -> U ![F]) ![] { return make<U, ![F]>(g); }
-flow stdout(value: i32) -> i32 ![Console.stdout_write] { perform Console.stdout_write("first"); return value; }
-flow stderr(value: string) -> string ![Console.stderr_write] { perform Console.stderr_write(value); return value; }
-flow first() -> i32 ![Console.stdout_write] { let saved = relay<i32, ![Console.stdout_write]>(stdout); return saved(42); }
-flow second() -> string ![Console.stderr_write] { let saved = relay<string, ![Console.stderr_write]>(stderr); return saved("second"); }
+flow stdout(value: i32) -> i32 ![Console::stdout_write] { perform Console::stdout_write("first"); return value; }
+flow stderr(value: string) -> string ![Console::stderr_write] { perform Console::stderr_write(value); return value; }
+flow first() -> i32 ![Console::stdout_write] { let saved = relay<i32, ![Console::stdout_write]>(stdout); return saved(42); }
+flow second() -> string ![Console::stderr_write] { let saved = relay<string, ![Console::stderr_write]>(stderr); return saved("second"); }
 "#,
     ));
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);

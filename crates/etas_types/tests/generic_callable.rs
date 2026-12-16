@@ -10,8 +10,8 @@ effect Gate {{ action a() -> unit; action b() -> unit; }}
 flow both<effect E>(first: () -> unit ![Gate.{left}, E], second: () -> unit ![Gate.{right}, E]) -> unit ![E] {{
     first(); second();
 }}
-flow full() -> unit ![Gate.a, Gate.b] {{ return; }}
-flow main() -> unit ![Gate.a, Gate.b] {{ both(full, full); }}
+flow full() -> unit ![Gate::a, Gate::b] {{ return; }}
+flow main() -> unit ![Gate::a, Gate::b] {{ both(full, full); }}
 "#
         );
         let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
@@ -284,7 +284,7 @@ fn incompatible_callable_reference_rows_do_not_materialize_instantiation_facts()
 module app;
 flow flexible<T, effect E>(value: T) -> T ![Error<T>, E] { return value; }
 flow main() -> unit {
-    let callback: (string) -> string ![Console.stdout_write] = flexible;
+    let callback: (string) -> string ![Console::stdout_write] = flexible;
     return;
 }
 "#,

@@ -29,8 +29,8 @@ fn missing_request_evidence_cannot_publish_a_checked_program() {
             r#"
 module main;
 effect Echo { action value<T>(payload: T) -> T; }
-flow hidden() -> i32 ![Echo.value] { return perform Echo.value(7); }
-flow main() -> i32 { return handle { hidden() } with { Echo.value(_) => { resume 42; } }; }
+flow hidden() -> i32 ![Echo::value] { return perform Echo::value(7); }
+flow main() -> i32 { return handle { hidden() } with { Echo::value(_) => { resume 42; } }; }
 "#,
         );
         source.id = etas_core::SourceId(271);

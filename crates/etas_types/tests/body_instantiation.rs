@@ -458,8 +458,8 @@ fn bound_static_action_selectors_use_the_actual_type_identity() {
     let (hir, item, output) = signatures(
         "effect Probe { action read<R>(value: R) -> R; }
          flow boolean(value: bool) -> bool { return value; }
-         flow target<R>(value: R) -> R ![Probe.read<R>] {
-             return perform Probe.read<R>(value);
+         flow target<R>(value: R) -> R ![Probe::read<R>] {
+             return perform Probe::read<R>(value);
          }",
     );
     let boolean = boolean(&output);
@@ -700,8 +700,8 @@ fn bound_spec_arguments_use_all_of_the_declared_type_bindings() {
 #[test]
 fn bound_row_is_merged_without_duplicating_explicit_members() {
     let (hir, item, output) = signatures(
-        "flow target<effect E>(callback: () -> unit ![E]) -> unit ![Console.stdout_write, E] {
-             let selected: () -> unit ![Console.stdout_write, E] = callback;
+        "flow target<effect E>(callback: () -> unit ![E]) -> unit ![Console::stdout_write, E] {
+             let selected: () -> unit ![Console::stdout_write, E] = callback;
              selected();
          }",
     );

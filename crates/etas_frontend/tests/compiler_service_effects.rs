@@ -77,14 +77,14 @@ fn requested_names(
 fn compiled_flow_calls_apply_frozen_contracts_only_when_invoked() {
     for expression in [
         "compile((^target).with_body(body))",
-        "perform Code.compile((^target).with_body(body))",
+        "perform Code::compile((^target).with_body(body))",
     ] {
         let output = check(&format!(
             r#"
-alias Task = () -> unit ![Console.stdout_write];
-flow target() -> unit ![Console.stdout_write] {{ perform Console.stdout_write("base"); return; }}
+alias Task = () -> unit ![Console::stdout_write];
+flow target() -> unit ![Console::stdout_write] {{ perform Console::stdout_write("base"); return; }}
 flow produce(body: SyntaxBlock) -> Task ![Error<CompileError>] {{ return {expression}; }}
-flow invoke(body: SyntaxBlock) -> unit ![Console.stdout_write, Error<CompileError>] {{ let candidate = produce(body); candidate(); return; }}
+flow invoke(body: SyntaxBlock) -> unit ![Console::stdout_write, Error<CompileError>] {{ let candidate = produce(body); candidate(); return; }}
 "#
         ));
         assert_eq!(
@@ -220,8 +220,8 @@ flow inspect() -> unit ![Error<CompileError>] { let candidate = revise(^target);
 fn flow_compiler_overloads_preserve_requests_without_executing_the_reflected_flow() {
     let output = check(
         r#"
-alias Normalize = (string) -> string ![Console.stdout_write];
-flow normalize(text: string) -> string ![Console.stdout_write] { perform Console.stdout_write(text); return text; }
+alias Normalize = (string) -> string ![Console::stdout_write];
+flow normalize(text: string) -> string ![Console::stdout_write] { perform Console::stdout_write(text); return text; }
 flow inspect(body: SyntaxBlock) -> Normalize ![Error<CompileError>] {
     let draft = (^normalize).with_body(body);
     let report = check(draft);
@@ -263,7 +263,7 @@ flow inspect(body: SyntaxBlock) -> Normalize ![Error<CompileError>] {
 #[test]
 fn direct_perform_uses_the_same_default_error_contract_as_the_wrapper() {
     let output = check(
-        "flow inspect() -> Result<CheckReport, CompileError> { return (perform Code.check(^Worker))?; }",
+        "flow inspect() -> Result<CheckReport, CompileError> { return (perform Code::check(^Worker))?; }",
     );
     let summary = summary(&output, "inspect");
     assert!(summary.escaping_effects.is_empty());
@@ -296,9 +296,9 @@ flow inspect() -> Result<{result}, CompileError> {{ return (perform Code.{operat
 
 #[test]
 fn custom_handler_replaces_default_errors_for_both_wrapper_and_direct_perform() {
-    for expression in ["check(^Worker)", "perform Code.check(^Worker)"] {
+    for expression in ["check(^Worker)", "perform Code::check(^Worker)"] {
         let output = check(&format!(
-            "flow inspect(report: CheckReport) -> CheckReport {{ return handle {{ return {expression}; }} with {{ Code.check(_) => {{ resume report; }} }}; }}"
+            "flow inspect(report: CheckReport) -> CheckReport {{ return handle {{ return {expression}; }} with {{ Code::check(_) => {{ resume report; }} }}; }}"
         ));
         let summary = summary(&output, "inspect");
         assert!(summary.escaping_effects.is_empty(), "{summary:#?}");
@@ -315,9 +315,9 @@ fn custom_code_handler_does_not_erase_explicit_source_compile_error() {
         r#"
 flow inspect(report: CheckReport, error: CompileError, fail: bool) -> CheckReport ![Error<CompileError>] {
     return handle {
-        if fail { perform Error<CompileError>.raise(error); }
+        if fail { perform Error<CompileError>::raise(error); }
         return check(^Worker);
-    } with { Code.check(_) => { resume report; } };
+    } with { Code::check(_) => { resume report; } };
 }
 "#,
     );
@@ -338,7 +338,7 @@ flow inspect(report: CheckReport) -> CheckReport ![Error<CompileError>] {
     return handle {
         let candidate = compile(^Worker);
         return check(^Worker);
-    } with { Code.check(_) => { resume report; } };
+    } with { Code::check(_) => { resume report; } };
 }
 "#,
     );
@@ -362,12 +362,12 @@ flow inspect(report: CheckReport) -> CheckReport ![Error<CompileError>] {
 
 #[test]
 fn custom_flow_compile_handler_preserves_the_frozen_callable_contract_after_resumption() {
-    for request in ["compile(^target)", "perform Code.compile(^target)"] {
+    for request in ["compile(^target)", "perform Code::compile(^target)"] {
         let output = check(&format!(
             r#"
 flow target() -> unit ![] {{ println("latent request")?; return; }}
 flow inspect() -> unit {{
-    let candidate = handle {{ {request} }} with {{ Code.compile(_) => {{ resume target; }} }};
+    let candidate = handle {{ {request} }} with {{ Code::compile(_) => {{ resume target; }} }};
     candidate();
     return;
 }}
@@ -386,14 +386,14 @@ flow inspect() -> unit {{
 
 #[test]
 fn indirect_compile_handlers_select_the_request_payload_overload() {
-    for request in ["compile(draft)", "perform Code.compile(draft)"] {
+    for request in ["compile(draft)", "perform Code::compile(draft)"] {
         let output = check(&format!(
             r#"
 alias Task = () -> unit ![];
 flow target() -> unit ![] {{ println("latent request")?; return; }}
 flow request(draft: CallableDef<Task>) -> Task ![Error<CompileError>] {{ return {request}; }}
 flow inspect() -> unit {{
-    let candidate = handle {{ request(^target) }} with {{ Code.compile(_) => {{ resume target; }} }};
+    let candidate = handle {{ request(^target) }} with {{ Code::compile(_) => {{ resume target; }} }};
     candidate();
     return;
 }}
@@ -422,7 +422,7 @@ flow target() -> unit ![] {{ return; }}
 flow request_agent() -> Worker ![Error<CompileError>] {{ return compile(^Worker); }}
 flow request_flow() -> Task ![Error<CompileError>] {{ return compile(^target); }}
 flow inspect() -> unit {{
-    let selected = handle {{ {body} }} with {{ Code.compile(_) => {{ resume Worker; }} }};
+    let selected = handle {{ {body} }} with {{ Code::compile(_) => {{ resume Worker; }} }};
     return;
 }}
 "#
@@ -448,11 +448,11 @@ flow text() -> string ![] { return "value"; }
 flow request_number(draft: CallableDef<NumberTask>) -> NumberTask ![Error<CompileError>] { return compile(draft); }
 flow request_text(draft: CallableDef<TextTask>) -> TextTask ![Error<CompileError>] { return compile(draft); }
 flow select_number() -> i32 {
-    let selected = handle { request_number(^number) } with { Code.compile(_) => { resume number; } };
+    let selected = handle { request_number(^number) } with { Code::compile(_) => { resume number; } };
     return selected();
 }
 flow select_text() -> string {
-    let selected = handle { request_text(^text) } with { Code.compile(_) => { resume text; } };
+    let selected = handle { request_text(^text) } with { Code::compile(_) => { resume text; } };
     return selected();
 }
 "#,
@@ -472,7 +472,7 @@ fn a_compile_handler_finish_preserves_its_own_callable_origin() {
 flow target() -> unit ![] {{ return; }}
 flow alternative() -> unit ![] {{ println("finished callable")?; return; }}
 flow inspect(replace: bool) -> unit {{
-    let selected = handle {{ compile(^target) }} with {{ Code.compile(_) => {{ {completion} }} }};
+    let selected = handle {{ compile(^target) }} with {{ Code::compile(_) => {{ {completion} }} }};
     selected();
     return;
 }}
@@ -495,7 +495,7 @@ flow loud() -> unit ![] { println("replacement")?; return; }
 flow revise<F>(draft: CallableDef<F>, replacement: CallableDef<F>, replace: bool) -> F ![Error<CompileError>] {
     let other = compile(replacement);
     return handle { compile(draft) } with {
-        Code.compile(_) => { if replace { finish other; } resume compile(draft); }
+        Code::compile(_) => { if replace { finish other; } resume compile(draft); }
     };
 }
 flow inspect(replace: bool) -> unit ![Error<CompileError>] {
@@ -522,7 +522,7 @@ fn generic_finish_does_not_assign_the_drafts_contract_to_a_different_callable_pa
 flow quiet() -> unit ![] { return; }
 flow loud() -> unit ![] { println("replacement")?; return; }
 flow choose<F>(draft: CallableDef<F>, replacement: F) -> F {
-    return handle { compile(draft) } with { Code.compile(_) => { finish replacement; } };
+    return handle { compile(draft) } with { Code::compile(_) => { finish replacement; } };
 }
 flow inspect() -> unit {
     let selected = choose(^quiet, loud);
@@ -561,7 +561,7 @@ flow choose<F>(draft: CallableDef<F>, replacement: F, request: bool) -> F ![Erro
     return handle {
         if request { let ignored = compile(draft); }
         replacement
-    } with { Code.compile(_) => { finish compile(draft); } };
+    } with { Code::compile(_) => { finish compile(draft); } };
 }
 flow inspect(request: bool) -> unit ![Error<CompileError>] {
     let selected = choose(^quiet, loud, request);
@@ -589,7 +589,7 @@ import std.compiler.SyntaxBlock;
 import std.compiler.CallableDef;
 import std.io.println;
 import std.io.eprintln;
-agent Worker() -> unit ![Console.stdout_write] {{ perform Console.stdout_write("candidate must not be invoked by compilation"); return; }}
+agent Worker() -> unit ![Console::stdout_write] {{ perform Console::stdout_write("candidate must not be invoked by compilation"); return; }}
 {body}
 "#
     )));

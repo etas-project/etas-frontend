@@ -290,9 +290,9 @@ fn bound_effect_row_is_closed_but_callback_trace_keeps_its_parameter_identity() 
     let (checked, catalog) = prepare(
         "module app;
          flow twice<effect E>(callback: () -> unit ![E]) -> unit ![E] { callback(); callback(); return; }
-         flow emit() -> unit ![Console.stdout_write] { perform Console.stdout_write(\"x\"); return; }
+         flow emit() -> unit ![Console::stdout_write] { perform Console::stdout_write(\"x\"); return; }
          flow inspect() -> unit ![] {
-             let selected: (() -> unit ![Console.stdout_write]) -> unit ![Console.stdout_write] = twice;
+             let selected: (() -> unit ![Console::stdout_write]) -> unit ![Console::stdout_write] = twice;
              let definition = ^selected; return;
          }",
         "twice",
@@ -482,7 +482,7 @@ fn equivalent_effect_row_bindings_reuse_the_same_native_source_view() {
         "module app;
          flow accept<effect E>(callback: () -> unit ![E]) -> unit ![E] { callback(); return; }
          flow inspect() -> unit ![] {
-             let selected: (() -> unit ![Console.stdout_write, Console.stderr_write]) -> unit ![Console.stdout_write, Console.stderr_write] = accept;
+             let selected: (() -> unit ![Console::stdout_write, Console::stderr_write]) -> unit ![Console::stdout_write, Console::stderr_write] = accept;
              let definition = ^selected; return;
          }",
         "accept",

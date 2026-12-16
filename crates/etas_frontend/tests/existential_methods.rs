@@ -1,16 +1,16 @@
 use etas_frontend::{Frontend, ProjectInput, SourceInput};
 
 const SOURCE: &str = r#"
-spec Named { flow name(self) -> string ![Console.stdout_write]; }
+spec Named { flow name(self) -> string ![Console::stdout_write]; }
 type Label = string;
 impl Label ~ Named {
-    flow name(self) -> string ![Console.stdout_write] {
-        perform Console.stdout_write("method\n");
+    flow name(self) -> string ![Console::stdout_write] {
+        perform Console::stdout_write("method\n");
         return "label";
     }
 }
-flow read(value: ? ~ Named) -> string ![Console.stdout_write] { return value.name(); }
-flow main() -> usize ![Console.stdout_write] {
+flow read(value: ? ~ Named) -> string ![Console::stdout_write] { return value.name(); }
+flow main() -> usize ![Console::stdout_write] {
     let value: ? ~ Named = Label("example");
     return read(value).len();
 }

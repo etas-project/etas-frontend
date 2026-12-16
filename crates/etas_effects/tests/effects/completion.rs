@@ -8,12 +8,12 @@ module app;
 effect Gate { action check() -> unit; action send() -> unit; }
 effect Audit { action note() -> unit; }
 flow complete() -> unit {
-    handle { perform Gate.check(); perform Gate.check(); perform Gate.send(); } with {
-        Gate.check() => {
-            handle { perform Audit.note(); } with { Audit.note() => { resume (); } };
+    handle { perform Gate::check(); perform Gate::check(); perform Gate::send(); } with {
+        Gate::check() => {
+            handle { perform Audit::note(); } with { Audit::note() => { resume (); } };
             resume ();
         }
-        Gate.send() => { resume (); }
+        Gate::send() => { resume (); }
     };
     return;
 }
@@ -71,7 +71,7 @@ fn exhaustive_total_resuming_handlers_complete_owned_perform_outcomes() {
         "let value = helper(); resume value;",
     ] {
         let source = format!(
-            "module app; effect Gate {{ action check() -> unit; }} flow helper() -> unit {{ return; }} flow complete(flag: bool) -> unit {{ handle {{ perform Gate.check(); }} with {{ Gate.check() => {{ {arm} }} }}; return; }}"
+            "module app; effect Gate {{ action check() -> unit; }} flow helper() -> unit {{ return; }} flow complete(flag: bool) -> unit {{ handle {{ perform Gate::check(); }} with {{ Gate::check() => {{ {arm} }} }}; return; }}"
         );
         let parsed = etas_syntax::parse_program(etas_core::SourceFile::anonymous(source));
         assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
@@ -96,7 +96,7 @@ fn exhaustive_total_resuming_handlers_complete_owned_perform_outcomes() {
 #[test]
 fn immutable_handler_bindings_preserve_total_resumption_evidence() {
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::anonymous(
-        "module app; effect Gate { action check() -> unit; } flow complete() -> unit { let selected = handler { Gate.check() => { let value = (); resume value; } }; handle { perform Gate.check(); perform Gate.check(); } with selected; return; }",
+        "module app; effect Gate { action check() -> unit; } flow complete() -> unit { let selected = handler { Gate::check() => { let value = (); resume value; } }; handle { perform Gate::check(); perform Gate::check(); } with selected; return; }",
     ));
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
     let hir = lower_program(&parsed.value);
@@ -117,39 +117,39 @@ fn resumption_completion_does_not_discharge_unproved_or_foreign_control() {
     for (case, body) in [
         (
             "finish",
-            "handle { perform Gate.check(true); } with { Gate.check(_) => { finish (); } };",
+            "handle { perform Gate::check(true); } with { Gate::check(_) => { finish (); } };",
         ),
         (
             "partial pattern",
-            "handle { perform Gate.check(true); } with { Gate.check(true) => { resume (); } };",
+            "handle { perform Gate::check(true); } with { Gate::check(true) => { resume (); } };",
         ),
         (
             "earlier finish arm",
-            "handle { perform Gate.check(true); } with { Gate.check(true) => { finish (); } Gate.check(_) => { resume (); } };",
+            "handle { perform Gate::check(true); } with { Gate::check(true) => { finish (); } Gate::check(_) => { resume (); } };",
         ),
         (
             "unproved arm",
-            "handle { perform Gate.check(true); } with { Gate.check(_) => { let next = 1 + 2; resume (); } };",
+            "handle { perform Gate::check(true); } with { Gate::check(_) => { let next = 1 + 2; resume (); } };",
         ),
         (
             "arm action",
-            "handle { perform Gate.check(true); } with { Gate.check(_) => { perform Gate.extra(); resume (); } };",
+            "handle { perform Gate::check(true); } with { Gate::check(_) => { perform Gate::extra(); resume (); } };",
         ),
         (
             "prior request",
-            "perform Gate.check(true); handle { perform Gate.check(true); } with { Gate.check(_) => { resume (); } };",
+            "perform Gate::check(true); handle { perform Gate::check(true); } with { Gate::check(_) => { resume (); } };",
         ),
         (
             "unknown callee",
-            "handle { helper(); perform Gate.check(true); } with { Gate.check(_) => { resume (); } };",
+            "handle { helper(); perform Gate::check(true); } with { Gate::check(_) => { resume (); } };",
         ),
         (
             "nested finish",
-            "handle { handle { perform Gate.check(true); } with { Gate.check(_) => { finish (); } }; } with { Gate.check(_) => { resume (); } };",
+            "handle { handle { perform Gate::check(true); } with { Gate::check(_) => { finish (); } }; } with { Gate::check(_) => { resume (); } };",
         ),
     ] {
         let source = format!(
-            "module app; effect Gate {{ action check(value: bool) -> unit; action extra() -> unit; }} flow helper() -> unit ![Gate.extra] {{ perform Gate.extra(); return; }} flow uncertain() -> unit ![Gate.check, Gate.extra] {{ {body} return; }}"
+            "module app; effect Gate {{ action check(value: bool) -> unit; action extra() -> unit; }} flow helper() -> unit ![Gate::extra] {{ perform Gate::extra(); return; }} flow uncertain() -> unit ![Gate::check, Gate::extra] {{ {body} return; }}"
         );
         let parsed = etas_syntax::parse_program(etas_core::SourceFile::anonymous(source));
         assert!(
@@ -285,8 +285,8 @@ fn looped_forwarded_callbacks_keep_regular_completion_prefixes() {
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::anonymous(
         r#"
 module app;
-flow invoke(f: () -> unit ![Console.stdout_write]) -> unit ![Console.stdout_write] { f(); return; }
-flow repeated(n: i32, f: () -> unit ![Console.stdout_write]) -> unit ![Console.stdout_write] {
+flow invoke(f: () -> unit ![Console::stdout_write]) -> unit ![Console::stdout_write] { f(); return; }
+flow repeated(n: i32, f: () -> unit ![Console::stdout_write]) -> unit ![Console::stdout_write] {
     var i = 0;
     while i < n { var j = 0; while j < n { invoke(f); j = j + 1; } i = i + 1; }
     return;
@@ -446,7 +446,7 @@ fn generic_iteration_element_does_not_prove_callable_absence() {
 #[test]
 fn while_condition_action_is_not_misrepresented_as_a_single_request() {
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::anonymous(
-        "module app; effect Gate { action ask() -> bool; } flow looped() -> unit ![Gate.ask] { while perform Gate.ask() { } return; }",
+        "module app; effect Gate { action ask() -> bool; } flow looped() -> unit ![Gate::ask] { while perform Gate::ask() { } return; }",
     ));
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
     let hir = lower_program(&parsed.value);

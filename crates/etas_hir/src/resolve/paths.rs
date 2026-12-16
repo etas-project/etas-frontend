@@ -84,6 +84,7 @@ impl ResolvedPath {
         match &self.authored_path {
             Some(path) => path.as_ref().clone(),
             None => ast::Path {
+                member: false,
                 segments: self
                     .segments
                     .iter()

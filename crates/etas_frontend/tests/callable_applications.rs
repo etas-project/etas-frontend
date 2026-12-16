@@ -100,7 +100,7 @@ impl ConditionalJobs {
     }
 }
 flow prepare_conditional_fields() -> (i32, bool) ![] {
-    let jobs = ConditionalJobs.select(true);
+    let jobs = ConditionalJobs::select(true);
     return ((jobs.first)(), (jobs.second)());
 }
 flow prepare_returned_fields() -> (i32, bool) ![] {
@@ -135,7 +135,7 @@ type Counter = { value: i32 };
 impl Counter {
     flow update(var self) -> unit ![] { self.value = generic_read(self.value); }
     flow update_operation(var self) -> unit ![] {
-        let operation: Operation<i32> = Operation.new();
+        let operation: Operation<i32> = Operation::new();
         self.value = operation.apply(self.value);
     }
 }
@@ -169,14 +169,14 @@ impl usize ~ OffsetIndex {
 flow array_callback(values: NativeArray<() -> i32 ![]>) -> i32 ![Error<IndexError>] {
     let index: usize = 0;
     return match values.lookup_source(index) {
-        CallbackLookup.Available(callback) => callback(), CallbackLookup.Empty => 0,
+        CallbackLookup::Available(callback) => callback(), CallbackLookup::Empty => 0,
     };
 }
 flow prepare_deferred_callback() -> i32 ![] {
     let values: NativeArray<() -> i32 ![]> = [() => 7];
     let load = values.lookup_later();
     return match load() {
-        CallbackLookup.Available(callback) => callback(), CallbackLookup.Empty => 0,
+        CallbackLookup::Available(callback) => callback(), CallbackLookup::Empty => 0,
     };
 }
 
@@ -196,11 +196,11 @@ impl NativeArray<T> {
         };
     }
 }
-public flow observe() -> unit ![Console.stdout_write] { perform Console.stdout_write("ready"); }
-flow relay() -> unit ![Console.stdout_write] { observe(); }
+public flow observe() -> unit ![Console::stdout_write] { perform Console::stdout_write("ready"); }
+flow relay() -> unit ![Console::stdout_write] { observe(); }
 flow default_handled() -> unit ![] { println("ready")?; }
-flow factory() -> (() -> unit ![Console.stdout_write]) ![] {
-    return () => { perform Console.stdout_write("later"); };
+flow factory() -> (() -> unit ![Console::stdout_write]) ![] {
+    return () => { perform Console::stdout_write("later"); };
 }
 "#;
     let checked = check(source);
@@ -647,10 +647,10 @@ fn applied_region_behavior_matches_normal_call_specialization_without_wildcards(
         import std.effects.Fs;
         import std.fs.{IOError, Region, WorkspacePath, read_bytes};
         type Root; impl Root ~ Region;
-        flow load<R ~ Region>(path: WorkspacePath<R>) -> bytes ![Fs.read<R>, Error<IOError>] {
+        flow load<R ~ Region>(path: WorkspacePath<R>) -> bytes ![Fs::read<R>, Error<IOError>] {
             return read_bytes(path);
         }
-        flow prepare(path: WorkspacePath<Root>) -> bytes ![Fs.read<Root>, Error<IOError>] {
+        flow prepare(path: WorkspacePath<Root>) -> bytes ![Fs::read<Root>, Error<IOError>] {
             return load<Root>(path);
         }",
     );
@@ -921,7 +921,7 @@ fn a_recursive_nominal_argument_uses_checked_identity_and_respects_projection_li
     let checked = check("module app;
         enum Tree<T> { Leaf(T), Pair(Tree<T>, Tree<T>), }
         flow keep<T>(value: T) -> T ![] { return value; }
-        flow prepare() -> Tree<bool> ![] { return keep(Tree.Pair(Tree.Leaf(true), Tree.Leaf(false))); }");
+        flow prepare() -> Tree<bool> ![] { return keep(Tree::Pair(Tree::Leaf(true), Tree::Leaf(false))); }");
     let owner = item(&checked, "keep");
     let Some(etas_types::ItemSignature::Flow(prepare)) = checked
         .types
@@ -1025,11 +1025,11 @@ fn application_identity_is_independent_of_local_type_id_order_and_rejects_foreig
 fn equivalent_effect_argument_sets_have_the_same_instance_identity() {
     let checked = check(
         r#"module app;
-        flow writes() -> unit ![Console.stdout_write, Console.stderr_write] {
-            perform Console.stdout_write("out"); perform Console.stderr_write("err"); return;
+        flow writes() -> unit ![Console::stdout_write, Console::stderr_write] {
+            perform Console::stdout_write("out"); perform Console::stderr_write("err"); return;
         }
         flow accept<effect E>(callback: () -> unit ![E]) -> unit ![E] { callback(); }
-        flow prepare() -> unit ![Console.stdout_write, Console.stderr_write] { accept<![Console.stdout_write, Console.stderr_write]>(writes); return; }"#,
+        flow prepare() -> unit ![Console::stdout_write, Console::stderr_write] { accept<![Console::stdout_write, Console::stderr_write]>(writes); return; }"#,
     );
     let owner = item(&checked, "accept");
     let row = EffectRowRef {
@@ -1116,18 +1116,18 @@ effect Gate { action tick() -> unit; }
 public flow execute<T, effect E>(body: () -> T ![E]) -> T ![E] {
     return body();
 }
-flow choose(flag: bool) -> i32 ![Gate.tick] {
+flow choose(flag: bool) -> i32 ![Gate::tick] {
     let work = execute(() => {
         return if flag { () => 41 } else {
-            () => { perform Gate.tick(); return 42; }
+            () => { perform Gate::tick(); return 42; }
         };
     });
     return work();
 }
-flow main() -> i32 ![Gate.tick] {
+flow main() -> i32 ![Gate::tick] {
     let pure = execute(() => { return () => 42; });
     let action = execute(() => {
-        return () => { perform Gate.tick(); return 42; };
+        return () => { perform Gate::tick(); return 42; };
     });
     return pure() + action() + choose(false);
 }

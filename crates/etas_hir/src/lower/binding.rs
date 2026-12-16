@@ -26,8 +26,9 @@ impl LowerCtx {
             .enumerate()
             .map(|(param_index, param)| {
                 let ty = match &param.ty {
-                    ast::ParamType::Explicit(ty) => self.lower_type(ty, scope, item_id),
-                    ast::ParamType::SelfReceiver { span, .. } if param_index == 0 => receiver_type
+                    ast::ParamType::Inferred => None,
+                    ast::ParamType::Explicit(ty) => Some(self.lower_type(ty, scope, item_id)),
+                    ast::ParamType::SelfReceiver { span, .. } if param_index == 0 => Some(receiver_type
                         .unwrap_or_else(|| {
                             self.diagnostics.push(etas_core::Diagnostic::type_check(
                                 etas_core::TypeDiagnosticCode::InvalidImplTargetKind,
@@ -35,14 +36,14 @@ impl LowerCtx {
                                 "implicit self receiver requires a type or spec method owner",
                             ));
                             self.lower_type(&ast::TypeExpr::Error(*span), scope, item_id)
-                        }),
+                        })),
                     ast::ParamType::SelfReceiver { span, .. } => {
                         self.diagnostics.push(etas_core::Diagnostic::type_check(
                             etas_core::TypeDiagnosticCode::InvalidImplTargetKind,
                             *span,
                             "implicit self receiver must be the first method parameter",
                         ));
-                        self.lower_type(&ast::TypeExpr::Error(*span), scope, item_id)
+                        Some(self.lower_type(&ast::TypeExpr::Error(*span), scope, item_id))
                     }
                 };
                 // Retain a definition-site expression before introducing this
@@ -98,9 +99,9 @@ impl LowerCtx {
                             owner: item_id,
                             param_index: param_index.min(u32::MAX as usize) as u32,
                             pattern: None,
-                            ty: Some(ty),
+                            ty,
                         },
-                        declared_type: Some(ty),
+                        declared_type: ty,
                         definition_span: param.name.span,
                     },
                 );
@@ -349,7 +350,81 @@ impl LowerCtx {
                 .unwrap_or_default();
             self.resolve_name_in_context(name, path.span, scope, report, context)
         };
+        if report && !path.member && path.segments.len() > 1 {
+            let owned = match &resolution {
+                ResolveResult::Resolved(id) => self.symbols.get(*id).is_some_and(|symbol| {
+                    matches!(
+                        symbol.kind,
+                        SymbolKind::EnumVariant | SymbolKind::EffectAction
+                    )
+                }),
+                ResolveResult::PartiallyResolved(partial) => partial
+                    .resolved_prefix
+                    .is_some_and(|id| self.is_member_owner(id)),
+                _ => false,
+            };
+            if owned {
+                self.require_member_separator(path.span);
+            }
+        }
         ResolvedPath::new(&path, crate::path_segments(path), resolution, path.span)
+    }
+
+    pub(super) fn is_value_path(&self, path: &ResolvedPath) -> bool {
+        let id = match &path.resolution {
+            ResolveResult::Resolved(id) => Some(*id),
+            ResolveResult::PartiallyResolved(p) => p.resolved_prefix,
+            _ => None,
+        };
+        id.and_then(|id| self.symbols.get(id))
+            .is_some_and(|symbol| {
+                matches!(
+                    symbol.kind,
+                    SymbolKind::Param
+                        | SymbolKind::Local
+                        | SymbolKind::TopLevelLet
+                        | SymbolKind::Field
+                        | SymbolKind::EnumVariant
+                )
+            })
+    }
+
+    pub(super) fn is_member_owner(&self, id: SymbolId) -> bool {
+        let id = self
+            .hir
+            .source_import_targets
+            .get(&id)
+            .copied()
+            .unwrap_or(id);
+        let Some(symbol) = self.symbols.get(id) else {
+            return false;
+        };
+        if let SymbolDef::ImportAlias { path, .. } = &symbol.def {
+            return self.std_registry.lookup_qualified(path).is_some_and(|s| {
+                matches!(
+                    s.kind.namespace(),
+                    etas_std::StdNamespace::Type | etas_std::StdNamespace::Effect
+                )
+            });
+        }
+        matches!(
+            symbol.kind,
+            SymbolKind::Type
+                | SymbolKind::TypeAlias
+                | SymbolKind::Enum
+                | SymbolKind::Agent
+                | SymbolKind::Effect
+                | SymbolKind::TypeParam
+                | SymbolKind::Spec
+        )
+    }
+
+    pub(super) fn require_member_separator(&mut self, span: Span) {
+        self.diagnostics.push(etas_core::Diagnostic::syntax(
+            etas_core::SyntaxDiagnosticCode::InvalidExpression,
+            span,
+            "use `::` to select a member of a type, spec, agent or effect",
+        ));
     }
 
     pub(super) fn resolve_import_path(

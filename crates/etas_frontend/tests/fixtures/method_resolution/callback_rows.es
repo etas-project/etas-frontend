@@ -8,8 +8,8 @@ impl Worker ~ Runner {
         callback();
     }
 }
-flow main() -> unit ![Console.stdout_write] {
+flow main() -> unit ![Console::stdout_write] {
     let worker = Worker { id = 1 };
-    let f = () => { perform Console.stdout_write("callback"); return; };
-    worker.run<![Console.stdout_write]>(f);
+    let f = () => { perform Console::stdout_write("callback"); return; };
+    worker.run<![Console::stdout_write]>(f);
 }

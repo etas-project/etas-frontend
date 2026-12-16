@@ -143,7 +143,11 @@ impl Parser<'_> {
             span = span.cover(segment.span);
             segments.push(segment);
         }
-        Path { segments, span }
+        Path {
+            member: false,
+            segments,
+            span,
+        }
     }
 
     fn import_item(&mut self) -> ImportItem {
@@ -186,7 +190,7 @@ impl Parser<'_> {
                     self.diagnostics.push(Diagnostic::syntax(
                         SyntaxDiagnosticCode::MissingToken,
                         action.span,
-                        "expected a qualified action reference `Effect.action` in `@inject`",
+                        "expected a qualified action reference `Effect::action` in `@inject`",
                     ));
                 }
                 let generic_args = self.generic_args();
@@ -751,6 +755,7 @@ impl Parser<'_> {
                     }
                     TypeExpr::Path {
                         path: Path {
+                            member: false,
                             segments: vec![name.clone()],
                             span: name.span,
                         },
@@ -1411,6 +1416,7 @@ fn inherent_impl_target_from_type(ty: TypeExpr) -> Option<(Path, Vec<TypeExpr>, 
         TypeExpr::Path { path, args, span } => Some((path, args, span)),
         TypeExpr::Primitive { kind, span } => Some((
             Path {
+                member: false,
                 segments: ["std", "core", kind.as_str()]
                     .into_iter()
                     .map(|text| Name {

@@ -253,11 +253,11 @@ fn restoration_preserves_block_expression_and_trailing_handler_source_forms() {
         ("{ return helper(); }", F::BlockContents),
         ("= helper();", F::Expression),
         (
-            "{ return helper(); } with { Error<i32>.raise(_) => { finish 0; } }",
+            "{ return helper(); } with { Error<i32>::raise(_) => { finish 0; } }",
             F::HandledBlock,
         ),
         (
-            "= helper(); with { Error<i32>.raise(_) => { finish 0; } }",
+            "= helper(); with { Error<i32>::raise(_) => { finish 0; } }",
             F::HandledExpression,
         ),
     ] {

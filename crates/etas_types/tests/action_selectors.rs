@@ -15,8 +15,8 @@ fn action_specialization_preserves_applied_types_and_nested_schema_payloads() {
 enum Tree<T> { Leaf(T), Branch(Tree<T>, Tree<T>), }
 effect Query { action choose<Output>(schema: Schema<Output>) -> Output; }
 flow selected(schema: Schema<Tree<string>>) -> Tree<string> {
-    return perform Query.choose<Tree<string>>(schema) with {
-        Query.choose<Tree<string>>(_) => { resume Tree.Leaf("checked"); }
+    return perform Query::choose<Tree<string>>(schema) with {
+        Query::choose<Tree<string>>(_) => { resume Tree::Leaf("checked"); }
     };
 }
 "#,
@@ -44,8 +44,8 @@ fn action_specialization_rejects_a_different_applied_resume_payload() {
 enum Tree<T> { Leaf(T), }
 effect Query { action choose<Output>(schema: Schema<Output>) -> Output; }
 flow selected(schema: Schema<Tree<string>>) -> Tree<string> {
-    return perform Query.choose<Tree<string>>(schema) with {
-        Query.choose<Tree<string>>(_) => { resume Tree.Leaf(true); }
+    return perform Query::choose<Tree<string>>(schema) with {
+        Query::choose<Tree<string>>(_) => { resume Tree::Leaf(true); }
     };
 }
 "#,

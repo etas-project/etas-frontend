@@ -9,12 +9,12 @@ fn semicolon_discards_generic_callback_output_before_handler_answer_inference() 
     let output = check(
         r#"
 module app.main;
-flow shield<T>(callback: () -> T ![Console.stdout_write]) -> unit {
-    handle { callback(); } with { Console.stdout_write(_) => { finish (); } };
+flow shield<T>(callback: () -> T ![Console::stdout_write]) -> unit {
+    handle { callback(); } with { Console::stdout_write(_) => { finish (); } };
     return;
 }
 flow main() -> unit {
-    shield(() => { perform Console.stdout_write("handled"); return 7; });
+    shield(() => { perform Console::stdout_write("handled"); return 7; });
 }
 "#,
     );

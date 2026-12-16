@@ -8,11 +8,11 @@ module app.main;
 effect Probe {{ action ask() -> bool; }}
 type Value = {{ number: i32 }};
 flow controller() -> Result<Value, string> ![Probe] {{
-    let selected = perform Probe.ask();
+    let selected = perform Probe::ask();
     if selected {{ Ok(Value {{ number = 7 }}) }} else {{ Err("controller") }}
 }}
 flow main(args: Array<string>) -> i32 {{
-    let value = controller() with {{ Probe.ask() => {{ {completion} }} }};
+    let value = controller() with {{ Probe::ask() => {{ {completion} }} }};
     return match value {{ Ok(value) => value.number, Err(_) => 0 }};
 }}
 "#

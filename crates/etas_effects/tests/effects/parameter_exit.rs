@@ -5,10 +5,10 @@ fn parameter_exit_keeps_nested_handler_sources_in_unwind_order() {
     let source = r#"
 effect Inner { action ping() -> unit; }
 effect Outer { action pong() -> unit; }
-flow relay(f: () -> unit ![Inner.ping, Outer.pong]) -> unit ![] {
+flow relay(f: () -> unit ![Inner::ping, Outer::pong]) -> unit ![] {
     handle {
-        handle { f(); } with { Inner.ping() => { resume; } };
-    } with { Outer.pong() => { resume; } };
+        handle { f(); } with { Inner::ping() => { resume; } };
+    } with { Outer::pong() => { resume; } };
     return;
 }
 
@@ -48,12 +48,12 @@ fn parameter_exit_carries_handler_scope_across_forwarding_call() {
     let source = r#"
 effect Inner { action ping() -> unit; }
 effect Outer { action pong() -> unit; }
-flow invoke(f: () -> unit ![Inner.ping, Outer.pong]) -> unit ![Outer.pong] {
-    handle { f(); } with { Inner.ping() => { resume; } };
+flow invoke(f: () -> unit ![Inner::ping, Outer::pong]) -> unit ![Outer::pong] {
+    handle { f(); } with { Inner::ping() => { resume; } };
     return;
 }
-flow relay(f: () -> unit ![Inner.ping, Outer.pong]) -> unit ![] {
-    handle { invoke(f); } with { Outer.pong() => { resume; } };
+flow relay(f: () -> unit ![Inner::ping, Outer::pong]) -> unit ![] {
+    handle { invoke(f); } with { Outer::pong() => { resume; } };
     return;
 }
 "#;
@@ -91,9 +91,9 @@ flow relay(f: () -> unit ![Inner.ping, Outer.pong]) -> unit ![] {
 fn recursive_forwarding_with_a_handler_converges_without_forging_a_scope() {
     let source = r#"
 effect Inner { action ping() -> unit; }
-flow recurse(f: () -> unit ![Inner.ping], stop: bool) -> unit ![Inner.ping] {
+flow recurse(f: () -> unit ![Inner::ping], stop: bool) -> unit ![Inner::ping] {
     if stop { f(); return; }
-    handle { recurse(f, true); } with { Inner.ping() => { resume; } };
+    handle { recurse(f, true); } with { Inner::ping() => { resume; } };
     return;
 }
 "#;
@@ -120,7 +120,7 @@ fn callback_requests_handled_by_local_handler_do_not_become_default_actions() {
     let source = r#"
 import std.io.println;
 flow invoke(f: () -> unit ![]) -> unit ![] {
-    handle { f(); } with { Console.stdout_write(_) => { resume; } };
+    handle { f(); } with { Console::stdout_write(_) => { resume; } };
     return;
 }
 flow write() -> unit ![] {
@@ -166,7 +166,7 @@ fn immutable_handler_value_intercepts_callback_default_action() {
     let source = r#"
 import std.io.println;
 flow invoke(f: () -> unit ![]) -> unit ![] {
-    let local_handler = handler { Console.stdout_write(_) => { resume; } };
+    let local_handler = handler { Console::stdout_write(_) => { resume; } };
     handle { f(); } with local_handler;
     return;
 }
@@ -200,7 +200,7 @@ fn refutable_callback_handler_keeps_possible_default_action() {
     let source = r#"
 import std.io.println;
 flow invoke(f: () -> unit ![]) -> unit ![] {
-    handle { f(); } with { Console.stdout_write("other") => { resume; } };
+    handle { f(); } with { Console::stdout_write("other") => { resume; } };
     return;
 }
 flow write() -> unit ![] { println("hello")?; return; }
@@ -242,7 +242,7 @@ fn callback_outside_handler_keeps_possible_default_action() {
 import std.io.println;
 flow invoke(f: () -> unit ![], handle_it: bool) -> unit ![] {
     if handle_it {
-        handle { f(); } with { Console.stdout_write(_) => { resume; } };
+        handle { f(); } with { Console::stdout_write(_) => { resume; } };
     } else {
         f();
     }
@@ -447,7 +447,7 @@ fn parameter_exit_does_not_treat_a_captured_write_as_unchanged() {
 
 #[test]
 fn callback_effects_do_not_become_independent_body_determinism() {
-    let source = "flow relay(f: () -> unit ![Console.stdout_write]) -> unit ![Console.stdout_write] { f(); return; } flow own(f: () -> unit ![Console.stdout_write]) -> unit ![Console.stdout_write] { f(); perform Console.stdout_write(\"own\"); return; }";
+    let source = "flow relay(f: () -> unit ![Console::stdout_write]) -> unit ![Console::stdout_write] { f(); return; } flow own(f: () -> unit ![Console::stdout_write]) -> unit ![Console::stdout_write] { f(); perform Console::stdout_write(\"own\"); return; }";
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::anonymous(source));
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
     let hir = lower_program(&parsed.value);
@@ -473,7 +473,7 @@ fn callback_effects_do_not_become_independent_body_determinism() {
 
 #[test]
 fn effectful_callback_facts_record_local_handler_scope() {
-    let source = "flow plain(f: () -> unit ![Console.stdout_write]) -> unit ![Console.stdout_write] { f(); return; } flow wrapped(f: () -> unit ![Console.stdout_write]) -> unit ![] { handle { f(); } with { Console.stdout_write(_) => { resume; } }; return; }";
+    let source = "flow plain(f: () -> unit ![Console::stdout_write]) -> unit ![Console::stdout_write] { f(); return; } flow wrapped(f: () -> unit ![Console::stdout_write]) -> unit ![] { handle { f(); } with { Console::stdout_write(_) => { resume; } }; return; }";
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::anonymous(source));
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
     let hir = lower_program(&parsed.value);
@@ -495,7 +495,7 @@ fn effectful_callback_facts_record_local_handler_scope() {
 
 #[test]
 fn effectful_callback_facts_record_disjoint_handler_row() {
-    let source = "flow wrapped(f: () -> unit ![Console.stdout_write]) -> unit ![Console.stdout_write] { handle { f(); } with { Error<i32>.raise(_) => { finish (); } }; return; }";
+    let source = "flow wrapped(f: () -> unit ![Console::stdout_write]) -> unit ![Console::stdout_write] { handle { f(); } with { Error<i32>::raise(_) => { finish (); } }; return; }";
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::anonymous(source));
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
     let hir = lower_program(&parsed.value);
@@ -522,7 +522,7 @@ fn effectful_callback_facts_record_disjoint_handler_row() {
 
 #[test]
 fn implicit_unit_return_retains_handler_gap_evidence() {
-    let source = "flow wrapped(f: () -> unit ![Console.stdout_write]) -> unit ![Console.stdout_write] { handle { f(); } with { Error<i32>.raise(_) => { finish (); } }; }";
+    let source = "flow wrapped(f: () -> unit ![Console::stdout_write]) -> unit ![Console::stdout_write] { handle { f(); } with { Error<i32>::raise(_) => { finish (); } }; }";
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::anonymous(source));
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
     let hir = lower_program(&parsed.value);
@@ -545,7 +545,7 @@ fn implicit_unit_return_retains_handler_gap_evidence() {
 
 #[test]
 fn helper_preserves_forwarded_callback_outcome_and_handler_evidence() {
-    let source = "flow helper(f: () -> unit ![Console.stdout_write]) -> unit ![Console.stdout_write] { handle { f(); } with { Error<i32>.raise(_) => { finish (); } }; } flow wrapper(f: () -> unit ![Console.stdout_write]) -> unit ![Console.stdout_write] { perform Console.stdout_write(\"before\"); helper(f); }";
+    let source = "flow helper(f: () -> unit ![Console::stdout_write]) -> unit ![Console::stdout_write] { handle { f(); } with { Error<i32>::raise(_) => { finish (); } }; } flow wrapper(f: () -> unit ![Console::stdout_write]) -> unit ![Console::stdout_write] { perform Console::stdout_write(\"before\"); helper(f); }";
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::anonymous(source));
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
     let hir = lower_program(&parsed.value);
@@ -625,7 +625,7 @@ fn forwarded_callback_arguments_preserve_checked_values_and_unknowns() {
 
 #[test]
 fn handler_arm_outcomes_distinguish_resume_and_finish_with_trace() {
-    let source = "effect Gate { action ask() -> bool; action signal() -> unit; } flow resume_bool() -> bool ![Console.stdout_write] { return handle { perform Gate.ask() } with { Gate.ask() => { perform Console.stdout_write(\"arm\"); resume true; } }; } flow resume_unit() -> unit ![] { handle { perform Gate.signal(); } with { Gate.signal() => { resume; } }; } flow finish_bool() -> bool ![] { return handle { perform Gate.ask() } with { Gate.ask() => { finish false; } }; }";
+    let source = "effect Gate { action ask() -> bool; action signal() -> unit; } flow resume_bool() -> bool ![Console::stdout_write] { return handle { perform Gate::ask() } with { Gate::ask() => { perform Console::stdout_write(\"arm\"); resume true; } }; } flow resume_unit() -> unit ![] { handle { perform Gate::signal(); } with { Gate::signal() => { resume; } }; } flow finish_bool() -> bool ![] { return handle { perform Gate::ask() } with { Gate::ask() => { finish false; } }; }";
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::anonymous(source));
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
     let hir = lower_program(&parsed.value);
@@ -701,14 +701,14 @@ fn handler_arm_outcomes_distinguish_resume_and_finish_with_trace() {
 fn handler_factory_effect_precedes_handled_body_in_callable_trace() {
     let source = r#"
 effect Gate { action ask() -> bool; }
-let gate: ![Gate => []] = handler { Gate.ask() => { resume true; } };
-flow choose(h: ![Gate => []]) -> ![Gate => []] ![Console.stdout_write] {
-    perform Console.stdout_write("factory");
+let gate: ![Gate => []] = handler { Gate::ask() => { resume true; } };
+flow choose(h: ![Gate => []]) -> ![Gate => []] ![Console::stdout_write] {
+    perform Console::stdout_write("factory");
     return h;
 }
-flow run() -> bool ![Console.stdout_write] {
-    perform Console.stdout_write("before");
-    return handle { perform Gate.ask() } with choose(gate);
+flow run() -> bool ![Console::stdout_write] {
+    perform Console::stdout_write("before");
+    return handle { perform Gate::ask() } with choose(gate);
 }
 "#;
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::anonymous(source));
@@ -759,7 +759,7 @@ flow run() -> bool ![Console.stdout_write] {
 
 #[test]
 fn handler_resume_preserves_callable_source_identity() {
-    let source = "effect Gate { action select() -> (() -> i32 ![]); } flow value() -> i32 ![] { return 1; } flow run() -> (() -> i32 ![]) ![] { return handle { perform Gate.select() } with { Gate.select() => { resume value; } }; }";
+    let source = "effect Gate { action select() -> (() -> i32 ![]); } flow value() -> i32 ![] { return 1; } flow run() -> (() -> i32 ![]) ![] { return handle { perform Gate::select() } with { Gate::select() => { resume value; } }; }";
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::anonymous(source));
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
     let hir = lower_program(&parsed.value);

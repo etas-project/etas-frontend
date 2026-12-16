@@ -199,7 +199,7 @@ flow main() -> i32 {
     return run((scheduler: Scheduler) => {
         let task = start(() => { return 7; });
         return handle { await(task) } with {
-            Async.await(waited) as k => { park(scheduler, waited, k); }
+            Async::await(waited) as k => { park(scheduler, waited, k); }
         };
     });
 }
@@ -729,7 +729,7 @@ effect Payment extends Network {
 }
 
 flow main() -> unit ![Network, Error<IndexError>] {
-  perform Payment.charge();
+  perform Payment::charge();
   return;
 }
 "#,
@@ -796,10 +796,10 @@ fn check_program_records_precise_agentic_infer_action_without_escaping() {
 module app.main;
 
 @limits([Tokens(128)])
-agent Writer(input: string) -> string { return perform infer<string>(Prompt.new()); }
+agent Writer(input: string) -> string { return perform infer<string>(Prompt::new()); }
 
 flow main(input: string) -> string ![] {
-  return Writer.run(input);
+  return Writer::run(input);
 }
 "#,
     ));
@@ -893,7 +893,7 @@ flow main(input: string) -> string ![] {
                     if action.action.tag == AGENTIC_TAG
                         && action.action.action == AGENTIC_INFER_ACTION
             )),
-        "Agentic.infer should not escape a normal agent call: {summary:?}"
+        "Agentic::infer should not escape a normal agent call: {summary:?}"
     );
     assert!(
         !summary
@@ -925,7 +925,7 @@ agent Writer() -> string ![Error<IOError>] {
 }
 
 flow main() -> string ![Error<IOError>] {
-  return Writer.run();
+  return Writer::run();
 }
 "#,
     ));
@@ -969,7 +969,7 @@ flow main() -> string ![Error<IOError>] {
     );
     assert!(
         !has_agentic_escape(&summary.escaping_effects),
-        "Agentic.infer must not escape through agent body action propagation: {summary:?}"
+        "Agentic::infer must not escape through agent body action propagation: {summary:?}"
     );
 }
 
@@ -985,7 +985,7 @@ effect Payment extends Network {
 
 flow main() -> unit ![] {
   let later = () => {
-    perform Payment.ping();
+    perform Payment::ping();
     return;
   };
   return;
@@ -1039,7 +1039,7 @@ effect Payment extends Network {
 
 flow main() -> unit ![Network, Error<IndexError>] {
   let later = () => {
-    perform Payment.ping();
+    perform Payment::ping();
     return;
   };
   later();
@@ -1089,7 +1089,7 @@ effect Payment extends Network {
 flow main() -> unit ![Network, Error<IndexError>] {
   let callbacks = [
     () => {
-      perform Payment.ping();
+      perform Payment::ping();
       return;
     }
   ];
@@ -1177,7 +1177,7 @@ effect Payment extends Network {
 
 flow main() -> unit ![Network, Error<IndexError>] {
   let later: unit -> unit ![Network] = () => {
-    perform Payment.ping();
+    perform Payment::ping();
     return;
   };
   let callbacks: Array<unit -> unit ![Network]> = [later];
@@ -1251,7 +1251,7 @@ alias Callbacks = {
 flow main() -> unit ![Network] {
   let callbacks = Callbacks {
     run = () => {
-      perform Payment.ping();
+      perform Payment::ping();
       return;
     }
   };
@@ -1303,7 +1303,7 @@ effect Payment extends Network {
 flow main() -> unit ![Network] {
   let callbacks = {
     "run" => () => {
-      perform Payment.ping();
+      perform Payment::ping();
       return;
     }
   };
@@ -1356,7 +1356,7 @@ effect Payment extends Network {
 
 flow main() -> unit ![Network] {
   let later = () => {
-    perform Payment.ping();
+    perform Payment::ping();
     return;
   };
   let wrapped: Option<unit -> unit> = Some(later);
@@ -1410,7 +1410,7 @@ effect Payment extends Network {
 
 flow main() -> unit ![Network] {
   let later = () => {
-    perform Payment.ping();
+    perform Payment::ping();
     return;
   };
   let wrapped: Result<unit -> unit, string> = Ok(later);
@@ -1462,7 +1462,7 @@ effect Payment extends Network {
 
 flow main() -> unit ![] {
   let later: unit -> unit ![] = () => {
-    perform Payment.ping();
+    perform Payment::ping();
     return;
   };
   return;
@@ -1598,7 +1598,7 @@ flow apply(callback: unit -> unit) -> unit {
 
 flow main() -> unit ![Network] {
   let later = () => {
-    perform Payment.ping();
+    perform Payment::ping();
     return;
   };
   apply(later);
@@ -1655,7 +1655,7 @@ flow apply(callback: unit -> unit) -> unit {
 
 flow main() -> unit ![Network] {
   let later = () => {
-    perform Payment.ping();
+    perform Payment::ping();
     return;
   };
   apply(later);
@@ -1714,7 +1714,7 @@ flow apply(callback: unit -> unit) -> unit {
 
 flow solved() -> unit ![Network] {
   let later = () => {
-    perform Payment.ping();
+    perform Payment::ping();
     return;
   };
   apply(later);
@@ -1859,7 +1859,7 @@ effect Payment extends Network {
 }
 
 flow helper() -> unit ![Network] {
-  perform Payment.ping();
+  perform Payment::ping();
   return;
 }
 
@@ -1915,7 +1915,7 @@ effect Payment extends Network {
 }
 
 flow helper() -> unit ![Payment] {
-  perform Payment.ping();
+  perform Payment::ping();
   return;
 }
 
@@ -1988,7 +1988,7 @@ flow wrap(callback: unit -> unit) -> unit -> unit {
 
 flow main() -> unit ![Network] {
   let later = () => {
-    perform Payment.ping();
+    perform Payment::ping();
     return;
   };
   let wrapped = wrap(later);
@@ -2072,7 +2072,7 @@ effect Payment extends Network {
 }
 
 flow ping(value: i32) -> i32 {
-  perform Payment.ping();
+  perform Payment::ping();
   return value;
 }
 
@@ -2116,7 +2116,7 @@ effect Payment extends Network {
 }
 
 let Later: unit -> unit ![Network] = () => {
-  perform Payment.ping();
+  perform Payment::ping();
   return;
 };
 
@@ -2166,7 +2166,7 @@ effect Payment extends Network {
 }
 
 let Later: unit -> unit ![Network] = () => {
-  perform Payment.ping();
+  perform Payment::ping();
   return;
 };
 "#,
@@ -2223,7 +2223,7 @@ effect Payment extends Network {
 }
 
 let Later: unit -> unit ![] = () => {
-  perform Payment.ping();
+  perform Payment::ping();
   return;
 };
 
@@ -2586,7 +2586,7 @@ effect Payment extends Network {
 
 public tool emit() -> unit ![Network]
 {
-    perform Payment.ping();
+    perform Payment::ping();
     return;
 }
 "#,
@@ -2656,7 +2656,7 @@ effect Payment extends Network {
 
 tool emit() -> unit
 {
-    perform Payment.ping();
+    perform Payment::ping();
     return;
 }
 "#,
@@ -2690,7 +2690,7 @@ effect Payment extends Network {
 }
 
 public let Later: unit -> unit ![Network] = () => {
-  perform Payment.ping();
+  perform Payment::ping();
   return;
 };
 
@@ -2733,11 +2733,11 @@ effect Approval {
   action request() -> unit;
 }
 
-public flow main() -> unit ![Approval.request] {
+public flow main() -> unit ![Approval::request] {
   handle {
-    perform Approval.request();
+    perform Approval::request();
   } with {
-    Approval.request() => {
+    Approval::request() => {
       resume;
     }
   };
@@ -2794,7 +2794,7 @@ effect Payment extends Network {
 
 public let Later: Array<unit -> unit ![Network]> = [
   () => {
-    perform Payment.ping();
+    perform Payment::ping();
     return;
   }
 ];
@@ -2841,7 +2841,7 @@ effect Payment extends Network {
 }
 
 let later: unit -> unit ![Network] = () => {
-  perform Payment.ping();
+  perform Payment::ping();
   return;
 };
 
@@ -2926,7 +2926,7 @@ effect Approval {
 }
 
 public let AutoApproval: ![Approval => []] = handler {
-  Approval.request() => {
+  Approval::request() => {
     resume;
   }
 };
@@ -3074,7 +3074,7 @@ effect Shell extends Command {
 }
 
 public flow main() -> unit {
-  perform Shell.run();
+  perform Shell::run();
   return;
 }
 "#,
@@ -3310,7 +3310,7 @@ fn check_program_materializes_standard_error_raise_action() {
         None,
         r#"
 flow main(err: ValidationError) -> never ![Error<ValidationError>] {
-    perform Error<ValidationError>.raise(err);
+    perform Error<ValidationError>::raise(err);
 }
 "#,
     ));
@@ -3492,9 +3492,9 @@ let ProjectMemory =
     store = "project-main"
   );
 
-flow main() -> unit ![Memory.read<ProjectMemory>]
+flow main() -> unit ![Memory::read<ProjectMemory>]
 {
-  let existing = ProjectMemory.Papers.get("paper-1");
+  let existing = ProjectMemory::Papers.get("paper-1");
   return;
 }
 "#,
@@ -3579,9 +3579,9 @@ let ProjectMemory =
     store = "project-main"
   );
 
-flow main() -> unit ![Memory.read<ProjectMemory>]
+flow main() -> unit ![Memory::read<ProjectMemory>]
 {
-  let selected = ProjectMemory.Papers.select("topic").limit(Tokens(1));
+  let selected = ProjectMemory::Papers.select("topic").limit(Tokens(1));
   return;
 }
 "#,
@@ -3638,9 +3638,9 @@ let ProjectMemory =
     store = "project-main"
   );
 
-flow main() -> unit ![Memory.read<ProjectMemory>, Memory.write<ProjectMemory>]
+flow main() -> unit ![Memory::read<ProjectMemory>, Memory::write<ProjectMemory>]
 {
-  ProjectMemory.Papers.upsert("paper-1", "draft");
+  ProjectMemory::Papers.upsert("paper-1", "draft");
   return;
 }
 "#,
@@ -3729,9 +3729,9 @@ let ProjectMemory =
     store = "project-main"
   );
 
-flow main() -> unit ![Memory.read<ProjectMemory>]
+flow main() -> unit ![Memory::read<ProjectMemory>]
 {
-  let existing = ProjectMemory.Papers.get("paper-1");
+  let existing = ProjectMemory::Papers.get("paper-1");
   return;
 }
 "#,
@@ -3796,9 +3796,9 @@ let ProjectMemory =
     store = "project-main"
   );
 
-flow main() -> unit ![Memory.read<ProjectMemory>]
+flow main() -> unit ![Memory::read<ProjectMemory>]
 {
-  let existing = ProjectMemory.Papers.get("paper-1");
+  let existing = ProjectMemory::Papers.get("paper-1");
   return;
 }
 "#,
@@ -3868,7 +3868,7 @@ let ProjectMemory =
     store = "project-main"
   );
 
-flow main() -> unit ![Memory.read<ProjectMemory>]
+flow main() -> unit ![Memory::read<ProjectMemory>]
 {
   let existing = get();
   return;
@@ -3937,9 +3937,9 @@ let ProjectMemory =
     store = "project-main"
   );
 
-flow main() -> unit ![Memory.read<ProjectMemory>]
+flow main() -> unit ![Memory::read<ProjectMemory>]
 {
-  let existing = get(ProjectMemory.Papers, "paper-1");
+  let existing = get(ProjectMemory::Papers, "paper-1");
   return;
 }
 "#,
@@ -4023,7 +4023,7 @@ flow main() -> unit ![] {
     return;
   };
   let reusable: ![Approval => []] = handler {
-    Approval.request() => {
+    Approval::request() => {
       resume;
     }
   };
@@ -4190,7 +4190,7 @@ effect Payment extends Network {
 }
 
 flow helper() -> unit ![Network] {
-  perform Payment.ping();
+  perform Payment::ping();
   return;
 }
 
@@ -4320,7 +4320,7 @@ type Request = {
 };
 
 flow dispatch(request: Request) -> unit ![Transport] {
-  perform Transport.request(request.method, request.host);
+  perform Transport::request(request.method, request.host);
   return;
 }
 
@@ -4424,7 +4424,7 @@ flow normalize_request(request: Request) -> Request {
 
 flow dispatch(request: Request) -> unit ![Transport] {
   let normalized = normalize_request(request);
-  perform Transport.request(normalized.method, normalized.url.host);
+  perform Transport::request(normalized.method, normalized.url.host);
   return;
 }
 
@@ -4738,7 +4738,7 @@ effect Payment extends Network {
 effect Wire extends Payment;
 
 flow main() -> unit ![Wire] {
-  perform Payment.ping();
+  perform Payment::ping();
   return;
 }
 "#,
@@ -4765,7 +4765,7 @@ fn check_program_uses_standard_console_extends_file_io() {
         r#"
 alias IOError = string;
 
-flow write_line() -> unit ![Console.stdout_write, Error<IOError>] {
+flow write_line() -> unit ![Console::stdout_write, Error<IOError>] {
   return;
 }
 
@@ -4860,8 +4860,8 @@ effect Audit {
 }
 
 flow main() -> unit ![Audit] {
-    perform Audit.first();
-    perform Audit.second();
+    perform Audit::first();
+    perform Audit::second();
     return;
 }
 "#,
@@ -4906,9 +4906,9 @@ effect Audit {
 
 flow main(flag: bool) -> unit ![Audit] {
     if flag {
-        perform Audit.first();
+        perform Audit::first();
     } else {
-        perform Audit.second();
+        perform Audit::second();
     }
     return;
 }
@@ -5026,7 +5026,7 @@ fn check_program_accepts_command_tool_with_sandbox_action_parameter() {
         etas_core::SourceId(0),
         None,
         r#"
-		public tool shell(cmd: string) -> string ![Command.run<DefaultCommandSandbox>] {
+		public tool shell(cmd: string) -> string ![Command::run<DefaultCommandSandbox>] {
 		    return cmd;
 		}
 "#,
@@ -5077,7 +5077,7 @@ fn check_program_materializes_std_command_wrapper_sandbox_action_parameter() {
         r#"
 import std.host.command.{Command, CommandResult, run};
 
-flow main(cmd: Command) -> CommandResult ![Command.run<DefaultCommandSandbox>]
+flow main(cmd: Command) -> CommandResult ![Command::run<DefaultCommandSandbox>]
 {
     return run(cmd, DefaultCommandSandbox);
 }
@@ -5122,7 +5122,7 @@ fn check_program_rejects_runtime_sandbox_selector_in_declared_effect_row() {
         r#"
 import std.host.command.{Command, CommandResult, run};
 
-flow main(cmd: Command, sandbox: SandboxProfile) -> CommandResult ![Command.run<sandbox>]
+flow main(cmd: Command, sandbox: SandboxProfile) -> CommandResult ![Command::run<sandbox>]
 {
     return run(cmd, sandbox);
 }
@@ -5154,9 +5154,9 @@ effect Workspace {
     action read<R>(path: string) -> string;
 }
 
-flow main(path: string) -> string ![Workspace.read<_>]
+flow main(path: string) -> string ![Workspace::read<_>]
 {
-    return perform Workspace.read<_>(path);
+    return perform Workspace::read<_>(path);
 }
 "#,
     ));
@@ -5327,7 +5327,7 @@ fn trace_spec_deny_rejects_requested_console_action() {
 module app.main;
 import std.io.{println};
 
-spec Safe: trace = -Console.stdout_write;
+spec Safe: trace = -Console::stdout_write;
 
 flow main() -> unit ![Error<IOError>] ~ Safe
 {
@@ -5350,7 +5350,7 @@ flow main() -> unit ![Error<IOError>] ~ Safe
                     .message
                     .contains("trace spec deny clause rejects")
         }),
-        "trace spec deny should reject Console.stdout_write requested by println: {:#?}",
+        "trace spec deny should reject Console::stdout_write requested by println: {:#?}",
         output.diagnostics
     );
 }
@@ -5363,7 +5363,7 @@ type ReportsRoot;
 spec Region;
 spec Within<T>;
 effect Fs { action read<R>() -> unit; }
-spec Reports: trace = +Fs.read<R ~ Region + Within<ReportsRoot>>;
+spec Reports: trace = +Fs::read<R ~ Region + Within<ReportsRoot>>;
 flow main() -> unit ![] ~ Reports { return; }
 "#;
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
@@ -5431,7 +5431,7 @@ fn trace_before_operands_are_local_permissions_without_widening_alternatives() {
 module app.main;
 effect Gate {{ action check() -> unit; action send() -> unit; action extra() -> unit; }}
 spec Safe: trace = {spec};
-flow main() -> unit ![Gate.check, Gate.send, Gate.extra] ~ Safe {{ {body} }}
+flow main() -> unit ![Gate::check, Gate::send, Gate::extra] ~ Safe {{ {body} }}
 "#
         );
         let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
@@ -5452,7 +5452,7 @@ flow main() -> unit ![Gate.check, Gate.send, Gate.extra] ~ Safe {{ {body} }}
     };
     let valid = analyze(
         "+Gate.extra & (Gate.check >> Gate.send)",
-        "perform Gate.check(); perform Gate.send(); perform Gate.extra();",
+        "perform Gate::check(); perform Gate::send(); perform Gate::extra();",
     );
     assert!(
         !has_allow_violation(&valid),
@@ -5466,7 +5466,7 @@ flow main() -> unit ![Gate.check, Gate.send, Gate.extra] ~ Safe {{ {body} }}
     );
     let wrong_order = analyze(
         "+Gate.extra & (Gate.check >> Gate.send)",
-        "perform Gate.send(); perform Gate.check(); perform Gate.extra();",
+        "perform Gate::send(); perform Gate::check(); perform Gate::extra();",
     );
     assert!(
         wrong_order.iter().any(|diagnostic| diagnostic.code
@@ -5475,7 +5475,7 @@ flow main() -> unit ![Gate.check, Gate.send, Gate.extra] ~ Safe {{ {body} }}
     );
     let unrelated = analyze(
         "Gate.check >> Gate.send",
-        "perform Gate.check(); perform Gate.send(); perform Gate.extra();",
+        "perform Gate::check(); perform Gate::send(); perform Gate::extra();",
     );
     assert!(
         has_allow_violation(&unrelated),
@@ -5483,7 +5483,7 @@ flow main() -> unit ![Gate.check, Gate.send, Gate.extra] ~ Safe {{ {body} }}
     );
     let alternatives = analyze(
         "(+Gate.extra & (Gate.check >> Gate.send)) | (+Gate.check & +Gate.extra)",
-        "perform Gate.check(); perform Gate.send(); perform Gate.extra();",
+        "perform Gate::check(); perform Gate::send(); perform Gate::extra();",
     );
     assert!(
         !has_allow_violation(&alternatives),
@@ -5491,7 +5491,7 @@ flow main() -> unit ![Gate.check, Gate.send, Gate.extra] ~ Safe {{ {body} }}
     );
     let cross_branch = analyze(
         "(+Gate.check & +Gate.extra) | (+Gate.send & +Gate.extra)",
-        "perform Gate.check(); perform Gate.send(); perform Gate.extra();",
+        "perform Gate::check(); perform Gate::send(); perform Gate::extra();",
     );
     assert!(
         has_allow_violation(&cross_branch),
@@ -5507,7 +5507,7 @@ fn trace_after_spelling_requires_prior_evidence_without_requiring_target() {
 module app.main;
 effect Gate {{ action check() -> unit; action send() -> unit; action extra() -> unit; }}
 spec Safe: trace = {spec};
-flow main() -> unit ![Gate.check, Gate.send, Gate.extra] ~ Safe {{ {body} }}
+flow main() -> unit ![Gate::check, Gate::send, Gate::extra] ~ Safe {{ {body} }}
 "#
         );
         let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
@@ -5523,18 +5523,18 @@ flow main() -> unit ![Gate.check, Gate.send, Gate.extra] ~ Safe {{ {body} }}
     }
 
     let spec = "+Gate.check & +Gate.send & (Gate.send << Gate.check)";
-    let without_target = analyze(spec, "perform Gate.check();");
+    let without_target = analyze(spec, "perform Gate::check();");
     assert!(
         without_target.is_empty(),
         "a prior action does not make the later action mandatory: {without_target:#?}"
     );
-    let wrong_order = analyze(spec, "perform Gate.send(); perform Gate.check();");
+    let wrong_order = analyze(spec, "perform Gate::send(); perform Gate::check();");
     assert!(
         wrong_order.iter().any(|diagnostic| diagnostic.code
             == DiagnosticCode::Effect(EffectDiagnosticCode::TraceSpecRequirementNotDominating)),
         "the target before its prerequisite must fail: {wrong_order:#?}"
     );
-    let ordered = analyze(spec, "perform Gate.check(); perform Gate.send();");
+    let ordered = analyze(spec, "perform Gate::check(); perform Gate::send();");
     assert!(
         ordered.iter().any(|diagnostic| diagnostic.code
             == DiagnosticCode::Effect(EffectDiagnosticCode::IncompleteEffectFacts)),
@@ -5542,13 +5542,13 @@ flow main() -> unit ![Gate.check, Gate.send, Gate.extra] ~ Safe {{ {body} }}
     );
     let implicit_permission = analyze(
         "+Gate.extra & (Gate.send << Gate.check)",
-        "perform Gate.check();",
+        "perform Gate::check();",
     );
     assert!(
         implicit_permission.is_empty(),
         "the << spelling must grant its local operand permissions: {implicit_permission:#?}"
     );
-    let unrelated = analyze("Gate.send << Gate.check", "perform Gate.extra();");
+    let unrelated = analyze("Gate.send << Gate.check", "perform Gate::extra();");
     assert!(
         unrelated.iter().any(|diagnostic| diagnostic.code
             == DiagnosticCode::Effect(EffectDiagnosticCode::TraceSpecAllowViolation)),
@@ -5565,7 +5565,7 @@ fn inline_trace_spec_deny_rejects_requested_console_action() {
 module app.main;
 import std.io.{println};
 
-flow main() -> unit ![Error<IOError>] ~ (-Console.stdout_write)
+flow main() -> unit ![Error<IOError>] ~ (-Console::stdout_write)
 {
     println("x");
 }
@@ -5585,7 +5585,7 @@ flow main() -> unit ![Error<IOError>] ~ (-Console.stdout_write)
                     .message
                     .contains("trace spec deny clause rejects")
         }),
-        "inline trace spec deny should reject Console.stdout_write requested by println: {:#?}",
+        "inline trace spec deny should reject Console::stdout_write requested by println: {:#?}",
         output.diagnostics
     );
 }
@@ -5599,7 +5599,7 @@ fn trace_spec_disjunction_accepts_satisfied_alternative() {
 module app.main;
 import std.io.{println};
 
-spec Safe: trace = -Console.stdout_write | +Console.stdout_write;
+spec Safe: trace = -Console::stdout_write | +Console::stdout_write;
 
 flow main() -> unit ![Error<IOError>] ~ Safe
 {
@@ -5634,7 +5634,7 @@ fn trace_spec_disjunction_rejects_when_all_alternatives_fail() {
 module app.main;
 import std.io.{println};
 
-spec Safe: trace = -Console.stdout_write | -Console;
+spec Safe: trace = -Console::stdout_write | -Console;
 
 flow main() -> unit ![Error<IOError>] ~ Safe
 {
@@ -5668,7 +5668,7 @@ fn trace_spec_specializes_known_callback_requested_actions() {
             r#"
 module app.main;
 import std.io.println;
-spec Safe: trace = -Console.stdout_write;
+spec Safe: trace = -Console::stdout_write;
 flow relay(callback: () -> unit ![]) -> unit ![] {{ callback(); }}
 flow quiet() -> unit ![] {{ return; }}
 flow noisy() -> unit ![] {{ println("called")?; return; }}
@@ -5739,7 +5739,7 @@ flow invoke(callback: () -> unit ![]) -> unit ![] ~ Safe {{ callback(); }}
 fn trace_spec_does_not_require_action_facts_for_uncalled_callback() {
     let source = r#"
 module app.main;
-spec Safe: trace = -Console.stdout_write;
+spec Safe: trace = -Console::stdout_write;
 flow invoke(callback: () -> unit ![]) -> unit ![] ~ Safe { return; }
 "#;
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
@@ -5804,7 +5804,7 @@ module app.main;
 type Restricted;
 effect Gate {{ action request<T>() -> unit; }}
 spec Safe: trace = {expression};
-flow main() -> unit ![Gate.request<_>] ~ Safe {{ perform Gate.request(); }}
+flow main() -> unit ![Gate::request<_>] ~ Safe {{ perform Gate::request(); }}
 "#
         );
         let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
@@ -5850,7 +5850,7 @@ module app.main;
 type Restricted;
 effect Gate {{ action request<T>() -> unit; action inspect<T>() -> unit; }}
 spec Safe: trace = {expression};
-flow main() -> unit ![Gate.request<_>] ~ Safe {{ perform Gate.request(); }}
+flow main() -> unit ![Gate::request<_>] ~ Safe {{ perform Gate::request(); }}
 "#
         );
         let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
@@ -5887,9 +5887,9 @@ fn trace_spec_allow_reports_unknown_selector_as_incomplete() {
 module app.main;
 type Restricted;
 effect Gate { action request<T>() -> unit; }
-spec Safe: trace = +Gate.request<Restricted>;
-flow main() -> unit ![Gate.request<_>] ~ Safe {
-    perform Gate.request();
+spec Safe: trace = +Gate::request<Restricted>;
+flow main() -> unit ![Gate::request<_>] ~ Safe {
+    perform Gate::request();
 }
 "#;
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
@@ -5925,9 +5925,9 @@ module app.main;
 type Restricted;
 type Public;
 effect Gate { action request<T>() -> unit; }
-spec Safe: trace = +Gate.request<Restricted>;
-flow main() -> unit ![Gate.request<Public>] ~ Safe {
-    perform Gate.request<Public>();
+spec Safe: trace = +Gate::request<Restricted>;
+flow main() -> unit ![Gate::request<Public>] ~ Safe {
+    perform Gate::request<Public>();
 }
 "#;
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
@@ -5955,9 +5955,9 @@ fn trace_spec_deny_does_not_treat_unknown_selector_as_disjoint() {
 module app.main;
 type Restricted;
 effect Gate { action request<T>() -> unit; }
-spec Safe: trace = -Gate.request<Restricted>;
-flow main() -> unit ![Gate.request<_>] ~ Safe {
-    perform Gate.request();
+spec Safe: trace = -Gate::request<Restricted>;
+flow main() -> unit ![Gate::request<_>] ~ Safe {
+    perform Gate::request();
 }
 "#;
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
@@ -5985,9 +5985,9 @@ fn trace_spec_deny_distinguishes_actions_of_the_same_effect() {
 module app.main;
 type Restricted;
 effect Gate { action request<T>() -> unit; action inspect<T>() -> unit; }
-spec Safe: trace = -Gate.request<Restricted>;
-flow main() -> unit ![Gate.inspect<_>] ~ Safe {
-    perform Gate.inspect();
+spec Safe: trace = -Gate::request<Restricted>;
+flow main() -> unit ![Gate::inspect<_>] ~ Safe {
+    perform Gate::inspect();
 }
 "#;
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
@@ -6010,9 +6010,9 @@ module app.main;
 type Restricted;
 type Public;
 effect Gate { action request<T>() -> unit; }
-spec Safe: trace = -Gate.request<Restricted>;
-flow main() -> unit ![Gate.request<Public>] ~ Safe {
-    perform Gate.request<Public>();
+spec Safe: trace = -Gate::request<Restricted>;
+flow main() -> unit ![Gate::request<Public>] ~ Safe {
+    perform Gate::request<Public>();
 }
 "#;
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
@@ -6032,7 +6032,7 @@ flow main() -> unit ![Gate.request<Public>] ~ Safe {
 fn trace_spec_conjunction_and_alternatives_preserve_original_structural_sites() {
     let source = r#"module app.main;
 effect Gate { action a() -> unit; action b() -> unit; action c() -> unit; }
-spec Safe: trace = (+Gate.a | +Gate.b) & -Gate.c;
+spec Safe: trace = (+Gate::a | +Gate::b) & -Gate::c;
 flow main() -> unit ![] ~ Safe { return; }
 "#;
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
@@ -6100,19 +6100,19 @@ fn trace_spec_structural_site_depth_exhaustion_is_diagnostic() {
 fn ordered_loop_specs_distinguish_a_missing_guard_from_missing_outcome_evidence() {
     for (body, expected) in [
         (
-            "while ready { perform Gate.approve(); } perform Gate.request();",
+            "while ready { perform Gate::approve(); } perform Gate::request();",
             EffectDiagnosticCode::TraceSpecRequirementNotDominating,
         ),
         (
-            "while ready { perform Gate.approve(); perform Gate.request(); }",
+            "while ready { perform Gate::approve(); perform Gate::request(); }",
             EffectDiagnosticCode::IncompleteEffectFacts,
         ),
     ] {
         let source = format!(
             r#"module app.main;
 effect Gate {{ action approve() -> unit; action request() -> unit; }}
-spec Safe: trace = Gate.approve >> Gate.request;
-flow main(ready: bool) -> unit ![Gate.approve, Gate.request] ~ Safe {{ {body} }}
+spec Safe: trace = Gate::approve >> Gate::request;
+flow main(ready: bool) -> unit ![Gate::approve, Gate::request] ~ Safe {{ {body} }}
 "#
         );
         let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
@@ -6142,9 +6142,9 @@ fn trace_spec_prior_action_does_not_ignore_unknown_target_selector() {
 module app.main;
 type Restricted;
 effect Gate { action approve<T>() -> unit; action request<T>() -> unit; }
-spec Safe: trace = +Gate.request<_> & (Gate.approve<Restricted> >> Gate.request<Restricted>);
-flow main() -> unit ![Gate.request<_>] ~ Safe {
-    perform Gate.request();
+spec Safe: trace = +Gate::request<_> & (Gate::approve<Restricted> >> Gate::request<Restricted>);
+flow main() -> unit ![Gate::request<_>] ~ Safe {
+    perform Gate::request();
 }
 "#;
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
@@ -6172,10 +6172,10 @@ fn trace_spec_prior_action_does_not_assume_unknown_guard_is_absent() {
 module app.main;
 type Restricted;
 effect Gate { action approve<T>() -> unit; action request<T>() -> unit; }
-spec Safe: trace = +Gate.approve<_> & (Gate.approve<Restricted> >> Gate.request<Restricted>);
-flow main() -> unit ![Gate.approve<_>, Gate.request<Restricted>] ~ Safe {
-    perform Gate.approve();
-    perform Gate.request<Restricted>();
+spec Safe: trace = +Gate::approve<_> & (Gate::approve<Restricted> >> Gate::request<Restricted>);
+flow main() -> unit ![Gate::approve<_>, Gate::request<Restricted>] ~ Safe {
+    perform Gate::approve();
+    perform Gate::request<Restricted>();
 }
 "#;
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
@@ -6219,11 +6219,11 @@ effect Gate {
 
 let RuntimeScope = "not-a-type";
 
-spec Safe: trace = +Gate.request<RuntimeScope>;
+spec Safe: trace = +Gate::request<RuntimeScope>;
 
-flow main() -> unit ![Gate.request<_>] ~ Safe
+flow main() -> unit ![Gate::request<_>] ~ Safe
 {
-    perform Gate.request();
+    perform Gate::request();
 }
 "#,
     ));
@@ -6337,7 +6337,7 @@ flow main(stream: TcpStream) -> StreamRead ![Error<StreamError>]
         })
         .expect("Stream.read should have a concrete selector");
     let etas_types::EffectArgRef::Type(selector_ty) = selector else {
-        panic!("Stream.read selector should be a checked type: {selector:?}");
+        panic!("Stream::read selector should be a checked type: {selector:?}");
     };
     assert!(
         matches!(
@@ -6345,7 +6345,7 @@ flow main(stream: TcpStream) -> StreamRead ![Error<StreamError>]
             Some(etas_types::Type::Nominal(nominal))
                 if nominal.name == "std.net.tcp.TcpStream"
         ),
-        "unexpected checked Stream.read selector type: {:?}",
+        "unexpected checked Stream::read selector type: {:?}",
         types.store.get(*selector_ty)
     );
 }
@@ -6393,12 +6393,12 @@ import std.fs.{IOError, Region, WorkspacePath, read_bytes};
 type ProjectRoot;
 impl ProjectRoot ~ Region;
 
-flow load<R ~ Region>(path: WorkspacePath<R>) -> bytes ![Fs.read<R>, Error<IOError>]
+flow load<R ~ Region>(path: WorkspacePath<R>) -> bytes ![Fs::read<R>, Error<IOError>]
 {
     return read_bytes(path);
 }
 
-flow main(path: WorkspacePath<ProjectRoot>) -> bytes ![Fs.read<ProjectRoot>, Error<IOError>]
+flow main(path: WorkspacePath<ProjectRoot>) -> bytes ![Fs::read<ProjectRoot>, Error<IOError>]
 {
     return load<ProjectRoot>(path);
 }
@@ -6431,7 +6431,7 @@ flow main(path: WorkspacePath<ProjectRoot>) -> bytes ![Fs.read<ProjectRoot>, Err
         })
         .expect("Fs.read should retain the concrete region selector");
     let etas_types::EffectArgRef::Type(selector) = selector else {
-        panic!("Fs.read selector should be a checked type: {selector:?}");
+        panic!("Fs::read selector should be a checked type: {selector:?}");
     };
     assert!(
         matches!(
@@ -6523,7 +6523,7 @@ effect EdkHttp extends Network {
 }
 
 let H: ![EdkHttp => Error<NetworkError> for string] = handler {
-  EdkHttp.request(host, port, options) => {
+  EdkHttp::request(host, port, options) => {
     let _stream = tcp_connect(host, port, options);
     finish "ok";
   }
@@ -6531,7 +6531,7 @@ let H: ![EdkHttp => Error<NetworkError> for string] = handler {
 
 flow main(host: Host, port: Port, options: TcpOptions) -> unit ![Error<NetworkError>]
 {
-  let _value = perform EdkHttp.request(host, port, options) with H;
+  let _value = perform EdkHttp::request(host, port, options) with H;
   return;
 }
 "#,
@@ -6569,9 +6569,9 @@ fn direct_perform_std_action_is_not_default_handled() {
         r#"
 module app.main;
 
-flow main() -> unit ![Console.stdout_write]
+flow main() -> unit ![Console::stdout_write]
 {
-    perform Console.stdout_write("hello");
+    perform Console::stdout_write("hello");
 }
 "#,
     ));
@@ -6616,12 +6616,12 @@ flow accepts_row<effect E>(f: () -> unit ![E]) -> unit ![E] {
     f();
 }
 
-flow write_console() -> unit ![Console.stdout_write] {
-    perform Console.stdout_write("test");
+flow write_console() -> unit ![Console::stdout_write] {
+    perform Console::stdout_write("test");
 }
 
-flow main() -> unit ![Console.stdout_write] {
-    accepts_row<![Console.stdout_write]>(write_console);
+flow main() -> unit ![Console::stdout_write] {
+    accepts_row<![Console::stdout_write]>(write_console);
 }
 "#,
     ));
@@ -6664,9 +6664,9 @@ flow twice<effect E>(f: () -> unit ![E]) -> unit ![E] {
     f();
 }
 
-flow main() -> unit ![Console.stdout_write] {
+flow main() -> unit ![Console::stdout_write] {
     twice(() => {
-        perform Console.stdout_write("test");
+        perform Console::stdout_write("test");
     });
 }
 "#,
@@ -6894,14 +6894,14 @@ fn rebound_projected_callback_retains_symbolic_behavior_beside_a_known_branch() 
         etas_core::SourceId(0),
         None,
         r#"
-type Callbacks = { next: () -> unit ![Console.stdout_write] };
+type Callbacks = { next: () -> unit ![Console::stdout_write] };
 flow invoke(condition: bool, unknown: Callbacks) -> unit {
-    var selected: () -> unit ![Console.stdout_write] = () => { return; };
+    var selected: () -> unit ![Console::stdout_write] = () => { return; };
     if condition { selected = unknown.next; }
     selected();
 }
-flow main() -> unit ![Console.stdout_write] {
-    let callbacks = Callbacks { next = () => { perform Console.stdout_write("visible"); } };
+flow main() -> unit ![Console::stdout_write] {
+    let callbacks = Callbacks { next = () => { perform Console::stdout_write("visible"); } };
     invoke(true, callbacks);
 }
 "#,
@@ -6940,10 +6940,10 @@ flow both<effect E>(
     g();
 }
 
-flow main() -> unit ![Console.stdout_write] {
+flow main() -> unit ![Console::stdout_write] {
     both(
-        () => { perform Console.stdout_write("first"); },
-        () => { perform Console.stdout_write("second"); },
+        () => { perform Console::stdout_write("first"); },
+        () => { perform Console::stdout_write("second"); },
     );
 }
 "#,
@@ -7034,10 +7034,10 @@ flow both<effect E>(
     g();
 }
 
-flow main() -> unit ![Console.stdout_write, Error<i32>] {
+flow main() -> unit ![Console::stdout_write, Error<i32>] {
     both(
-        () => { perform Console.stdout_write("first"); },
-        () => { perform Error<i32>.raise(1); },
+        () => { perform Console::stdout_write("first"); },
+        () => { perform Error<i32>::raise(1); },
     );
 }
 "#,
@@ -7073,11 +7073,11 @@ fn explicit_effect_binding_can_overlap_the_callback_fixed_row() {
         etas_core::SourceId(0),
         None,
         r#"
-flow both<effect E>(f: () -> unit ![Console.stdout_write, E], g: () -> unit ![E]) -> unit ![Console.stdout_write, E] { f(); g(); }
-flow main() -> unit ![Console.stdout_write] {
-    both<![Console.stdout_write]>(
-        () => { perform Console.stdout_write("first"); },
-        () => { perform Console.stdout_write("second"); },
+flow both<effect E>(f: () -> unit ![Console::stdout_write, E], g: () -> unit ![E]) -> unit ![Console::stdout_write, E] { f(); g(); }
+flow main() -> unit ![Console::stdout_write] {
+    both<![Console::stdout_write]>(
+        () => { perform Console::stdout_write("first"); },
+        () => { perform Console::stdout_write("second"); },
     );
 }
 "#,
@@ -7104,12 +7104,12 @@ fn latent_sources_can_use_different_subsets_of_a_fixed_row_upper_bound() {
         etas_core::SourceId(0),
         None,
         r#"
-flow both<effect E>(f: () -> unit ![Console.stdout_write, E], g: () -> unit ![E]) -> unit ![Console.stdout_write, E] {
+flow both<effect E>(f: () -> unit ![Console::stdout_write, E], g: () -> unit ![E]) -> unit ![Console::stdout_write, E] {
     f(); g();
 }
-flow write() -> unit ![Console.stdout_write] { perform Console.stdout_write("first"); }
-flow main() -> unit ![Console.stdout_write, Error<i32>] {
-    both(write, () => { perform Error<i32>.raise(1); });
+flow write() -> unit ![Console::stdout_write] { perform Console::stdout_write("first"); }
+flow main() -> unit ![Console::stdout_write, Error<i32>] {
+    both(write, () => { perform Error<i32>::raise(1); });
 }
 "#,
     ));
@@ -7145,12 +7145,12 @@ fn latent_source_can_refine_an_ambiguous_fixed_row_binding() {
         etas_core::SourceId(0),
         None,
         r#"
-flow both<effect E>(f: () -> unit ![Console.stdout_write, E], g: () -> unit ![E]) -> unit ![Console.stdout_write, E] {
+flow both<effect E>(f: () -> unit ![Console::stdout_write, E], g: () -> unit ![E]) -> unit ![Console::stdout_write, E] {
     f(); g();
 }
-flow write() -> unit ![Console.stdout_write] { perform Console.stdout_write("first"); }
-flow main() -> unit ![Console.stdout_write] {
-    both(write, () => { perform Console.stdout_write("second"); });
+flow write() -> unit ![Console::stdout_write] { perform Console::stdout_write("first"); }
+flow main() -> unit ![Console::stdout_write] {
+    both(write, () => { perform Console::stdout_write("second"); });
 }
 "#,
     ));
@@ -7169,11 +7169,11 @@ fn deferred_row_inference_subtracts_fixed_actions_from_each_callback() {
         etas_core::SourceId(0),
         None,
         r#"
-flow both<effect E>(f: () -> unit ![Console.stdout_write, E], g: () -> unit ![E]) -> unit ![Console.stdout_write, E] {
+flow both<effect E>(f: () -> unit ![Console::stdout_write, E], g: () -> unit ![E]) -> unit ![Console::stdout_write, E] {
     f(); g();
 }
-flow main() -> unit ![Console.stdout_write] {
-    both(() => { perform Console.stdout_write("first"); }, () => { return; });
+flow main() -> unit ![Console::stdout_write] {
+    both(() => { perform Console::stdout_write("first"); }, () => { return; });
 }
 "#,
     ));
@@ -7202,10 +7202,10 @@ fn inferred_concrete_row_accepts_a_later_pure_latent_source() {
 flow both<effect E>(f: () -> unit ![E], g: () -> unit ![E]) -> unit ![E] {
     f(); g();
 }
-flow write() -> unit ![Console.stdout_write] {
-    perform Console.stdout_write("first");
+flow write() -> unit ![Console::stdout_write] {
+    perform Console::stdout_write("first");
 }
-flow main() -> unit ![Console.stdout_write] {
+flow main() -> unit ![Console::stdout_write] {
     both(write, () => { return; });
 }
 "#,
@@ -7239,10 +7239,10 @@ flow apply<T, effect E>(f: () -> unit ![Error<T>, E]) -> unit ![Error<T>, E] {
     f();
 }
 
-flow main() -> unit ![Error<i32>, Console.stdout_write] {
+flow main() -> unit ![Error<i32>, Console::stdout_write] {
     apply<i32>(() => {
-        perform Console.stdout_write("test");
-        perform Error<i32>.raise(1);
+        perform Console::stdout_write("test");
+        perform Error<i32>::raise(1);
     });
 }
 "#,
@@ -7304,7 +7304,7 @@ effect Approval {
 
 flow read_line(values: Array<string>) -> string ![Approval, Error<IndexError>]
 {
-    perform Approval.request();
+    perform Approval::request();
     return values[0];
 }
 
@@ -7385,7 +7385,7 @@ effect Gate {
 
 flow read_value(values: Array<string>) -> string ![Gate, Error<IndexError>]
 {
-    perform Gate.request();
+    perform Gate::request();
     return values[0];
 }
 
@@ -7515,7 +7515,7 @@ alias ParseError = i32;
 flow read_value(values: Array<string>) -> string ![Error<IndexError>, Error<ParseError>]
 {
     let value = values[0];
-    perform Error<ParseError>.raise(1);
+    perform Error<ParseError>::raise(1);
     return value;
 }
 
@@ -7831,7 +7831,7 @@ fn check_program_treats_registry_declared_prompt_builder_methods_as_pure_support
 import std.agent.prompt.Prompt;
 
 flow main(input: string) -> Prompt ![] {
-    return Prompt.new().system(Trusted("review")).user(Public(input));
+    return Prompt::new().system(Trusted("review")).user(Public(input));
 }
 "#,
     ));
@@ -7873,7 +7873,7 @@ import std.agent.prompt.Prompt;
 
 flow main(input: string) -> Prompt ![] {
     let trusted: Trusted<string> = Trusted(input);
-    return Prompt.new().system(trusted).data(Sanitized(input));
+    return Prompt::new().system(trusted).data(Sanitized(input));
 }
 "#,
     ));
@@ -7904,7 +7904,7 @@ fn check_program_treats_registry_declared_message_methods_as_pure_support() {
 import std.agent.message.Message;
 
 flow main(input: string) -> Option<Message<string>> ![] {
-    let message = Message.new(input);
+    let message = Message::new(input);
     return message.cast<string>();
 }
 "#,
@@ -8022,7 +8022,7 @@ fn check_program_treats_session_config_continue_or_new_as_pure_support() {
         None,
         r#"
 flow main(ticket: string) -> SessionConfig ![] {
-    return SessionConfig.continue_or_new(ticket);
+    return SessionConfig::continue_or_new(ticket);
 }
 "#,
     ));
@@ -8060,9 +8060,9 @@ fn check_program_records_conversation_load_memory_read_action() {
         etas_core::SourceId(0),
         None,
         r#"
-flow main(ticket: string) -> Conversation ![Memory.read<SessionId>] {
-    let session = SessionConfig.continue_or_new(ticket);
-    return Conversation.load(session);
+flow main(ticket: string) -> Conversation ![Memory::read<SessionId>] {
+    let session = SessionConfig::continue_or_new(ticket);
+    return Conversation::load(session);
 }
 "#,
     ));
@@ -8247,7 +8247,7 @@ agent Reviewer(input: Prompt) -> string {
 }
 
 flow main(input: Prompt) -> string {
-    return Reviewer.run(input);
+    return Reviewer::run(input);
 }
 "#,
     ));
@@ -8335,7 +8335,7 @@ agent Reviewer(input: Prompt) -> string {
 }
 
 flow main(input: Prompt) -> string {
-    return Reviewer.run(input);
+    return Reviewer::run(input);
 }
 "#,
     ));
@@ -8428,7 +8428,7 @@ agent Reviewer(input: Prompt) -> string {
 }
 
 flow main(input: Prompt) -> string {
-    return Reviewer.run(input);
+    return Reviewer::run(input);
 }
 "#,
     ));
@@ -8479,7 +8479,7 @@ agent Reviewer(input: Prompt) -> string {
 }
 
 flow main(input: Prompt) -> string {
-    return Reviewer.run(input);
+    return Reviewer::run(input);
 }
 "#,
     ));
@@ -8640,7 +8640,7 @@ effect Payment {
 flow main() -> unit ![Approval]
 
 {
-    perform Payment.ping();
+    perform Payment::ping();
     return;
 }
 "#,
@@ -8788,7 +8788,7 @@ effect Approval {
 }
 
 flow main() -> unit {
-    perform Approval.request();
+    perform Approval::request();
     return;
 }
 "#,
@@ -8839,7 +8839,7 @@ effect Approval {
 }
 
 flow main() -> unit {
-    perform Approval.request("ship");
+    perform Approval::request("ship");
     return;
 }
 "#,
@@ -8893,7 +8893,7 @@ flow main() -> unit {
                 tag: APPROVAL_TAG,
                 action: APPROVAL_REQUEST_ACTION,
             })),
-        "source Approval.request perform must not be marked as default-handled: {:?}",
+        "source Approval::request perform must not be marked as default-handled: {:?}",
         fact.summary
     );
     assert!(matches!(
@@ -8920,7 +8920,7 @@ effect Approval {
 }
 
 flow main() -> unit {
-    perform Approval.request();
+    perform Approval::request();
     return;
 }
 "#,
@@ -8971,7 +8971,7 @@ flow main() -> unit {
     handle {
         return;
     } with {
-        Approval.request() => {
+        Approval::request() => {
             resume;
         }
     };
@@ -9020,8 +9020,8 @@ effect Memory {
     action read<Scope>(value: i32) -> unit;
 }
 
-flow main() -> unit ![Memory.read<_>] {
-    perform Memory.read<_>(1 + 2);
+flow main() -> unit ![Memory::read<_>] {
+    perform Memory::read<_>(1 + 2);
     return;
 }
 "#,
@@ -9063,8 +9063,8 @@ effect Memory {
     action read<Scope>(value: i32) -> unit;
 }
 
-flow main() -> unit ![Memory.read<_>] {
-    perform Memory.read(1 + 2);
+flow main() -> unit ![Memory::read<_>] {
+    perform Memory::read(1 + 2);
     return;
 }
 "#,
@@ -9106,8 +9106,8 @@ effect EdkHttp extends Network {
 
 type ExampleScope;
 
-flow main() -> string ![EdkHttp.request<ExampleScope>] {
-    return perform EdkHttp.request<ExampleScope>("GET", "example.com", 0);
+flow main() -> string ![EdkHttp::request<ExampleScope>] {
+    return perform EdkHttp::request<ExampleScope>("GET", "example.com", 0);
 }
 "#,
     ));
@@ -9154,8 +9154,8 @@ effect Workspace {
 
 spec ReadablePath<R>;
 
-flow main<R>(path: string) -> string ![Workspace.read<R>] {
-    return perform Workspace.read<R>(path);
+flow main<R>(path: string) -> string ![Workspace::read<R>] {
+    return perform Workspace::read<R>(path);
 }
 "#,
     ));
@@ -9186,7 +9186,7 @@ flow main<R>(path: string) -> string ![Workspace.read<R>] {
                     ))
             )
         }),
-        "Workspace.read<R> must preserve the flow type-param selector: {summary:?}"
+        "Workspace::read<R> must preserve the flow type-param selector: {summary:?}"
     );
 }
 
@@ -9209,8 +9209,8 @@ effect Workspace {
     action read<R ~ WorkspaceRegion, P ~ ReadablePath<R>>(path: P) -> string;
 }
 
-flow main<R ~ WorkspaceRegion, P ~ ReadablePath<R>>(path: P) -> string ![Workspace.read<R, P>] {
-    return perform Workspace.read<R, P>(path);
+flow main<R ~ WorkspaceRegion, P ~ ReadablePath<R>>(path: P) -> string ![Workspace::read<R, P>] {
+    return perform Workspace::read<R, P>(path);
 }
 "#,
     ));
@@ -9264,8 +9264,8 @@ effect EdkHttp extends Network {
     action request<Scope>(method: string, host: string, request_id: i32) -> string;
 }
 
-flow main(method: string, host: string) -> string ![EdkHttp.request<_>] {
-    return perform EdkHttp.request<_>(method, host, 0);
+flow main(method: string, host: string) -> string ![EdkHttp::request<_>] {
+    return perform EdkHttp::request<_>(method, host, 0);
 }
 "#,
     ));
@@ -9306,8 +9306,8 @@ effect EdkHttp extends Network {
     action request<Scope>(method: string, host: string, request_id: i32) -> string;
 }
 
-flow main(method: string, host: string) -> string ![EdkHttp.request<_>] {
-    return perform EdkHttp.request(method, host, 0);
+flow main(method: string, host: string) -> string ![EdkHttp::request<_>] {
+    return perform EdkHttp::request(method, host, 0);
 }
 "#,
     ));
@@ -9348,7 +9348,7 @@ effect Failure<E> {
 }
 
 flow main() -> unit ![Failure<IOError>] {
-    perform Failure<IOError>.raise();
+    perform Failure<IOError>::raise();
     return;
 }
 "#,
@@ -9415,9 +9415,9 @@ effect Failure<E> {
 
 flow main() -> unit ![Failure<IOError>] {
     handle {
-        perform Failure<IOError>.raise();
+        perform Failure<IOError>::raise();
     } with {
-        Failure<IOError>.raise() => {
+        Failure<IOError>::raise() => {
             resume;
         }
     };
@@ -9467,7 +9467,7 @@ effect Approval {
 }
 
 flow main() -> unit {
-    perform Approval.request();
+    perform Approval::request();
     return;
 }
 "#,
@@ -9497,7 +9497,7 @@ fn check_program_does_not_resolve_undeclared_web_search_from_std() {
         None,
         r#"
 flow main(q: string) -> unit {
-    perform Web.search(q);
+    perform Web::search(q);
     return;
 }
 "#,
@@ -9530,8 +9530,8 @@ effect Web extends Network {
     action search(q: string) -> unit;
 }
 
-flow main(q: string) -> unit ![Web.search] {
-    perform Web.search(q);
+flow main(q: string) -> unit ![Web::search] {
+    perform Web::search(q);
     return;
 }
 "#,
@@ -9701,10 +9701,10 @@ effect Payment extends Network {
 
 flow main() -> unit {
     handle {
-        perform Approval.request();
+        perform Approval::request();
     } with {
-        Approval.request() => {
-            perform Payment.ping();
+        Approval::request() => {
+            perform Payment::ping();
             resume;
         }
     };
@@ -9801,10 +9801,10 @@ effect Payment extends Network {
 
 flow main() -> unit {
     handle {
-        perform Approval.request();
+        perform Approval::request();
     } with {
-        Approval.request() => {
-            perform Payment.ping();
+        Approval::request() => {
+            perform Payment::ping();
             resume;
         }
     };
@@ -9864,9 +9864,9 @@ effect Approval {
 
 flow main() -> unit {
     handle {
-        perform Approval.request();
+        perform Approval::request();
     } with {
-        Approval.request() => {
+        Approval::request() => {
             resume;
         }
     };
@@ -9962,7 +9962,7 @@ effect Approval {
 
 flow main() -> unit {
     let reusable: ![Approval => []] = handler {
-        Approval.request() => {
+        Approval::request() => {
             resume;
         }
     };
@@ -10008,7 +10008,7 @@ effect Approval {
 }
 
 let AutoApproval: ![Approval => []] = handler {
-    Approval.request(message) => {
+    Approval::request(message) => {
         resume true;
     }
 };
@@ -10064,9 +10064,9 @@ effect Approval {
 
 flow main() -> unit {
     handle {
-        perform Approval.request();
+        perform Approval::request();
     } with {
-        Approval.request() => {
+        Approval::request() => {
             resume;
         }
     };
@@ -10118,7 +10118,7 @@ effect Approval {
 }
 
 let AutoApproval: ![Approval => []] = handler {
-    Approval.request(message) => {
+    Approval::request(message) => {
         resume true;
     }
 };
@@ -10129,7 +10129,7 @@ flow choose(approval_handler: ![Approval => []]) -> ![Approval => []] {
 
 flow main() -> bool {
     let selected = choose(AutoApproval);
-    return handle perform Approval.request("ship") with selected;
+    return handle perform Approval::request("ship") with selected;
 }
 "#,
     ));
@@ -10177,8 +10177,8 @@ effect Payment extends Network {
 
 flow main() -> unit {
     let reusable: ![Approval => []] = handler {
-        Approval.request() => {
-            perform Payment.ping();
+        Approval::request() => {
+            perform Payment::ping();
             resume;
         }
     };
@@ -10219,7 +10219,7 @@ flow main() -> unit {
     handle {
         return;
     } with {
-        Approval.request() => {
+        Approval::request() => {
             resume;
         }
     };
@@ -10313,9 +10313,9 @@ effect Approval {
 
 flow main() -> unit {
     handle {
-        perform Approval.request();
+        perform Approval::request();
     } with {
-        Approval.request() => {
+        Approval::request() => {
             resume;
             resume;
         }
@@ -10374,9 +10374,9 @@ effect Approval {
 
 flow main() -> unit {
     handle {
-        perform Approval.request();
+        perform Approval::request();
     } with {
-        Approval.request() => {
+        Approval::request() => {
             let later = () => {
                 resume;
             };
@@ -10440,9 +10440,9 @@ effect Error {
 
 flow main() -> unit {
     handle {
-        perform Error.stop();
+        perform Error::stop();
     } with {
-        Error.stop() => {
+        Error::stop() => {
             resume;
         }
     };
@@ -10523,7 +10523,7 @@ flow main() -> unit {
 flow later() -> unit ![Network]
 
 {
-    perform Payment.ping();
+    perform Payment::ping();
     return;
 }
 "#,
@@ -10573,7 +10573,7 @@ effect Payment extends Network {
 flow second() -> unit ![Network]
 
 {
-    perform Payment.ping();
+    perform Payment::ping();
     first();
     return;
 }

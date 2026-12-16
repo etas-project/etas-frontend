@@ -607,6 +607,7 @@ pub struct Param {
 
 #[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
 pub enum ParamType {
+    Inferred,
     Explicit(Box<TypeExpr>),
     SelfReceiver { updating: bool, span: Span },
 }

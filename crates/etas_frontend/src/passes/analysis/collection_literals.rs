@@ -113,6 +113,7 @@ pub(super) fn reify(output: &mut HirOutput, types: &mut TypeOutput) -> Result<bo
         };
         aliases.insert((module, owner), symbol);
         let syntax = etas_syntax::ast::Path {
+            member: false,
             segments: vec![etas_syntax::ast::Name {
                 text: name.into(),
                 span,

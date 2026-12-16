@@ -778,6 +778,7 @@ impl LowerCtx {
         let mut segments = prefix.segments.clone();
         segments.push(item.name.clone());
         let target_path = ast::Path {
+            member: false,
             span: prefix.span.cover(item.name.span),
             segments,
         };

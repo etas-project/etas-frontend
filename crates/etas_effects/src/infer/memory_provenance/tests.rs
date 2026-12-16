@@ -46,7 +46,7 @@ flow choose(first: Store<string, string>, second: Store<string, string>, flag: b
     return prepare_put(second, "key", "value", Any);
 }}
 flow main() -> MemoryWriteIntent<string, string> {{
-    let copied = choose(Region.Items, Region.{other}, true);
+    let copied = choose(Region::Items, Region.{other}, true);
     return copied;
 }}
 "#
@@ -102,7 +102,7 @@ flow prepare(store: Store<string, string>) -> MemoryWriteIntent<string, string> 
 }
 flow wrap(store: Store<string, string>) -> MemoryWriteIntent<string, string> { return prepare(store); }
 flow main() -> MemoryWriteIntent<string, string> {
-    let intent = wrap(Region.Items);
+    let intent = wrap(Region::Items);
     let copied = intent;
     return copied;
 }

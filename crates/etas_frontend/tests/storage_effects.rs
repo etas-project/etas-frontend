@@ -56,8 +56,8 @@ flow main() -> unit {{
 #[test]
 fn memory_selector_survives_local_alias_and_source_wrappers() {
     for expression in [
-        "let selected = Memory.Papers; read_store(selected, \"key\");",
-        "let selected = identity(Memory.Papers); read_store(selected, \"key\");",
+        "let selected = Memory::Papers; read_store(selected, \"key\");",
+        "let selected = identity(Memory::Papers); read_store(selected, \"key\");",
         "read_store(identity(Memory.Papers), \"key\");",
         "read_wrapper(Memory.Papers);",
     ] {
@@ -118,7 +118,7 @@ flow choose(first: Store<string, string>, second: Store<string, string>, flag: b
     return second;
 }
 flow main() -> unit {
-    let selected = choose(Memory.Papers, Memory.Notes, true);
+    let selected = choose(Memory::Papers, Memory::Notes, true);
     get_entry(selected, "key");
 }
 "#;

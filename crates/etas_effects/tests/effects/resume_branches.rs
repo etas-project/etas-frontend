@@ -10,7 +10,7 @@ fn mutually_exclusive_resume_branches_are_single_use() {
         "if cached { if other { resume 1; } else { resume 2; } } else { resume 3; }",
         "match cached { true => { resume 1; }, false => { resume 2; } }",
         "if cached { resume 1; } else { finish 2; }",
-        "let nested = handler { Solver.ask() => { resume 9; } }; resume 1;",
+        "let nested = handler { Solver::ask() => { resume 9; } }; resume 1;",
         "if cached { resume 1; } resume 2;",
         "if cached { finish 1; } resume 2;",
         "while cached { resume 1; } resume 2;",
@@ -22,7 +22,7 @@ fn mutually_exclusive_resume_branches_are_single_use() {
 module app;
 effect Solver {{ action ask() -> i32; }}
 flow main(cached: bool, other: bool) -> i32 {{
-    return perform Solver.ask() with {{ Solver.ask() => {{ {control} }} }};
+    return perform Solver::ask() with {{ Solver::ask() => {{ {control} }} }};
 }}
 "#
         )));
@@ -72,7 +72,7 @@ fn handler_control_rejects_missing_completion_and_wrong_tail_types() {
 module app;
 effect Solver {{ action ask() -> i32; }}
 flow main(cached: bool) -> i32 {{
-    return perform Solver.ask() with {{ Solver.ask() => {{ {control} }} }};
+    return perform Solver::ask() with {{ Solver::ask() => {{ {control} }} }};
 }}
 "#
         )));

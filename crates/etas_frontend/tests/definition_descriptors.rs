@@ -57,7 +57,7 @@ fn analyzed_trace_projection_rejects_changed_imported_spec_snapshot() {
         "module app; import lib.safe.Safe as S; flow main() -> unit ![] ~ S { return; }",
     );
     let mut lib =
-        SourceInput::anonymous("module lib.safe; public spec Safe: trace = -Console.stdout_write;");
+        SourceInput::anonymous("module lib.safe; public spec Safe: trace = -Console::stdout_write;");
     lib.id = etas_core::SourceId(1);
     let mut input = ProjectInput::single_source(app);
     input.options.entry_policy = etas_frontend::EntryPolicy::Optional;
@@ -216,7 +216,7 @@ fn analyzed_trace_projection_rejects_changed_imported_spec_snapshot() {
         .find(|file| file.id == etas_core::SourceId(1))
         .unwrap()
         .text =
-        std::sync::Arc::from("module lib.safe; public spec Safe: trace = +Console.stdout_write;");
+        std::sync::Arc::from("module lib.safe; public spec Safe: trace = +Console::stdout_write;");
     assert!(matches!(
         project(&altered, source_limits),
         Err(TraceTemplateProjectionError::SourceLink(
@@ -1334,10 +1334,10 @@ fn checked_trace_template_uses_canonical_actions_and_complete_alternatives() {
 module app;
 effect Gate { action a<T>(value: T) -> unit; action b<T>(value: T) -> unit; }
 effect Child extends Gate { action c(value: i32) -> unit; }
-spec Rule<R>: trace = (+Gate.a<R> | -Gate.b<R>) & (Gate.a<R> >> Gate.b<R>);
+spec Rule<R>: trace = (+Gate::a<R> | -Gate::b<R>) & (Gate::a<R> >> Gate::b<R>);
 spec Family: trace = -Gate;
-spec AnyA: trace = -Gate.a;
-spec Reverse: trace = Gate.b<i32> << Gate.a<i32>;
+spec AnyA: trace = -Gate::a;
+spec Reverse: trace = Gate::b<i32> << Gate::a<i32>;
 flow main() -> unit ![] ~ Rule<i32> { return; }
 flow broad() -> unit ![] ~ Family { return; }
 flow any_a() -> unit ![] ~ AnyA { return; }
@@ -1867,12 +1867,12 @@ flow directory(value: Directory) -> Directory { return value; }
 fn shared_action_traces_remain_a_dag_in_definition_descriptions() {
     let mut source = String::from(
         "module app; effect Audit { action tick() -> unit; }\n\
-         flow f0() -> unit ![Audit.tick] { perform Audit.tick(); }\n",
+         flow f0() -> unit ![Audit::tick] { perform Audit::tick(); }\n",
     );
     for level in 1..=18 {
         let previous = level - 1;
         source.push_str(&format!(
-            "flow f{level}() -> unit ![Audit.tick] {{ f{previous}(); f{previous}(); }}\n",
+            "flow f{level}() -> unit ![Audit::tick] {{ f{previous}(); f{previous}(); }}\n",
         ));
     }
     let mut checked = checked(&source);

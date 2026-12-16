@@ -8,16 +8,16 @@ import std.agent.message.Message;
 import std.json.JsonValue;
 import std.crypto.sha256;
 flow main(raw: bytes) -> Option<Message<JsonValue>> {
-    return Message.new(raw).cast<JsonValue>();
+    return Message::new(raw).cast<JsonValue>();
 }
 flow identity(raw: bytes) -> Option<Message<bytes>> {
-    return Message.new(raw).cast<bytes>();
+    return Message::new(raw).cast<bytes>();
 }
 flow hashed(raw: bytes) -> Option<Message<bytes>> {
-    return Message.new(sha256(raw)).cast<bytes>();
+    return Message::new(sha256(raw)).cast<bytes>();
 }
 flow local(text: string) -> Option<Message<i32>> {
-    let result = Message.new(text).cast<i32>();
+    let result = Message::new(text).cast<i32>();
     return result;
 }
 "#,

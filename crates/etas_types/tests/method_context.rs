@@ -16,7 +16,7 @@ fn method_context_keeps_inferred_constructor_payload_separate_from_explicit_cast
 import std.agent.message.Message;
 import std.json.JsonValue;
 flow main(raw: {input}) -> Option<Message<{target}>> {{
-    return Message.new(raw).cast<{target}>();
+    return Message::new(raw).cast<{target}>();
 }}
 "#
             ),
@@ -58,13 +58,13 @@ import std.agent.message.Message;
 import std.json.JsonValue;
 import std.crypto.sha256;
 flow generic<T>(raw: T) -> Option<Message<bytes>> {
-    return Message.new(raw).cast<bytes>();
+    return Message::new(raw).cast<bytes>();
 }
 flow hashed(raw: bytes) -> Option<Message<bytes>> {
-    return Message.new(sha256(raw)).cast<bytes>();
+    return Message::new(sha256(raw)).cast<bytes>();
 }
 flow repeated(raw: bytes, text: string) -> (Option<Message<JsonValue>>, Option<Message<i32>>) {
-    return (Message.new(raw).cast<JsonValue>(), Message.new(text).cast<i32>());
+    return (Message::new(raw).cast<JsonValue>(), Message::new(text).cast<i32>());
 }
 "#,
     ));
@@ -92,11 +92,11 @@ flow repeated(raw: bytes, text: string) -> (Option<Message<JsonValue>>, Option<M
 #[test]
 fn method_context_does_not_relax_cast_arity_or_result_type_checks() {
     for source in [
-        "flow main(raw: bytes) -> Option<Message<i32>> { return Message.new(raw).cast<string>(); }",
-        "flow main(raw: bytes) -> Option<Message<i32>> { return Message.new(raw).cast<i32>(1); }",
-        "flow main(raw: bytes) -> Option<Message<i32>> { return Message.new(raw).cast<i32, string>(); }",
+        "flow main(raw: bytes) -> Option<Message<i32>> { return Message::new(raw).cast<string>(); }",
+        "flow main(raw: bytes) -> Option<Message<i32>> { return Message::new(raw).cast<i32>(1); }",
+        "flow main(raw: bytes) -> Option<Message<i32>> { return Message::new(raw).cast<i32, string>(); }",
         "flow main(raw: bytes) -> Option<Message<i32>> { return raw.cast<i32>(); }",
-        "flow main(raw: bytes) -> Option<Message<string>> { return Message.new<i32>(raw).cast<string>(); }",
+        "flow main(raw: bytes) -> Option<Message<string>> { return Message::new<i32>(raw).cast<string>(); }",
     ] {
         let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
             etas_core::SourceId(9),

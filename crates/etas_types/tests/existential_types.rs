@@ -19,7 +19,7 @@ fn existential_method_lookup_uses_declared_and_inherited_evidence_without_a_conc
 spec Named { flow name(self) -> string ![]; }
 spec Printable ~ Named;
 flow read(value: ? ~ Printable) -> string ![] { return value.name(); }
-flow selected(value: ? ~ Printable) -> string ![] { return value::Named.name(); }
+flow selected(value: ? ~ Printable) -> string ![] { return value::Named::name(); }
 "#,
     );
     assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);
@@ -118,7 +118,7 @@ impl Scope {
 }
 type Other = {};
 impl Other { flow enter(value: i32) -> i32 ![] { return value; } }
-flow main() -> string ![] { return Scope.enter(Label("example"), "!"); }
+flow main() -> string ![] { return Scope::enter(Label("example"), "!"); }
 "#,
     );
     assert!(checked.diagnostics.is_empty(), "{:?}", checked.diagnostics);

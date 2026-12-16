@@ -8,9 +8,6 @@ impl Parser<'_> {
     }
 
     fn type_expr_inner(&mut self) -> TypeExpr {
-        if self.cursor.at_punct(Punct::Bang) {
-            return self.handler_type();
-        }
         let input = self.primary_type();
         self.type_expr_after_primary(input)
     }
@@ -19,6 +16,15 @@ impl Parser<'_> {
         if self.cursor.eat_punct(Punct::Arrow).is_some() {
             let output = self.type_expr();
             let effect = self.effect_suffix();
+            // A second row at this depth cannot describe an enclosing flow.
+            // Parentheses end the inner type before its caller reads a row.
+            if effect.is_some() && self.cursor.at_punct(Punct::Bang) {
+                self.diagnostics.push(crate::Diagnostic::syntax(
+                    SyntaxDiagnosticCode::InvalidType,
+                    self.cursor.peek().span,
+                    "group the returned arrow type before declaring an outer effect row",
+                ));
+            }
             let span = effect
                 .as_ref()
                 .map_or(input.span().cover(output.span()), |effect| {
@@ -59,13 +65,21 @@ impl Parser<'_> {
         if self.eat_open_punct(Punct::LBrace).is_some() {
             return self.record_type();
         }
-        if self.eat_open_punct(Punct::LParen).is_some() {
-            let elems = self.comma_list(Punct::RParen, |this| this.type_expr());
+        if let Some(open) = self.eat_open_punct(Punct::LParen) {
+            let mut elems = Vec::new();
+            let mut tuple = true;
+            if !self.cursor.at_punct(Punct::RParen) {
+                elems.push(self.type_expr());
+                tuple = self.cursor.eat_punct(Punct::Comma).is_some();
+                if tuple {
+                    elems.extend(self.comma_list(Punct::RParen, |this| this.type_expr()));
+                }
+            }
             let end = self.expect_punct(Punct::RParen, "expected `)` after tuple type");
-            return if elems.len() == 1 {
+            return if !tuple {
                 elems.into_iter().next().unwrap()
             } else {
-                let start = end;
+                let start = open.span;
                 TypeExpr::Tuple {
                     elems,
                     span: start.cover(end),
@@ -73,8 +87,11 @@ impl Parser<'_> {
             };
         }
         if self.cursor.at_ident_like() {
-            let path = self.path();
+            let mut path = self.path();
             let args = self.type_args();
+            if self.cursor.at_punct(Punct::ColonColon) {
+                self.member_name(&mut path);
+            }
             return self.path_type(path, args);
         }
         let span = self.cursor.peek().span;
@@ -296,8 +313,12 @@ impl Parser<'_> {
     }
 
     pub(crate) fn effect_ref(&mut self) -> EffectRef {
-        let path = self.path();
-        let args = self.effect_args();
+        let mut path = self.path();
+        let mut args = self.effect_args();
+        if self.cursor.at_punct(Punct::ColonColon) {
+            self.member_name(&mut path);
+            args.extend(self.effect_args());
+        }
         let span = args.last().map_or(path.span, EffectArg::span);
         EffectRef {
             span: path.span.cover(span),
@@ -307,9 +328,21 @@ impl Parser<'_> {
     }
 
     pub(crate) fn trace_effect_pattern(&mut self) -> EffectRef {
-        let path = self.path();
-        let args = if self.cursor.at_punct(Punct::Lt)
-            && self.cursor.nth(1).kind != TokenKind::Punct(Punct::Lt)
+        let mut path = self.path();
+        let mut args = self.trace_pattern_args();
+        if self.cursor.at_punct(Punct::ColonColon) {
+            self.member_name(&mut path);
+            args.extend(self.trace_pattern_args());
+        }
+        let span = args.last().map_or(path.span, EffectArg::span);
+        EffectRef {
+            span: path.span.cover(span),
+            path,
+            args,
+        }
+    }
+    fn trace_pattern_args(&mut self) -> Vec<EffectArg> {
+        if self.cursor.at_punct(Punct::Lt) && self.cursor.nth(1).kind != TokenKind::Punct(Punct::Lt)
         {
             self.cursor.bump();
             let args = self.comma_list(Punct::Gt, |this| this.trace_effect_pattern_arg());
@@ -317,12 +350,6 @@ impl Parser<'_> {
             args
         } else {
             Vec::new()
-        };
-        let span = args.last().map_or(path.span, EffectArg::span);
-        EffectRef {
-            span: path.span.cover(span),
-            path,
-            args,
         }
     }
 

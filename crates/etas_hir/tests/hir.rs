@@ -68,7 +68,7 @@ fn std_namespace_normalization_preserves_lexical_receivers_and_type_methods() {
     let hir = lower(
         r#"
 flow main(std: { text: string }) -> string {
-    let prompt = Prompt.new();
+    let prompt = Prompt::new();
     return std.text.trim();
 }
 "#,
@@ -169,7 +169,7 @@ spec PromptEncode {
 }
 
 flow main(prompt: Prompt) -> unit {
-  prompt::PromptEncode.encode();
+  prompt::PromptEncode::encode();
   return;
 }
 "#,
@@ -347,7 +347,7 @@ agent Writer(input: string) -> string {
 }
 
 let reusable = handler {
-  Approval.request() => {
+  Approval::request() => {
     resume;
   }
 };
@@ -360,9 +360,9 @@ flow main(input: string) -> string {
   }
 
   handle {
-    perform Approval.request();
+    perform Approval::request();
   } with {
-    Approval.request() => {
+    Approval::request() => {
       resume;
     }
   };
@@ -533,7 +533,7 @@ type WorkspaceRoot;
 type ReportsRoot;
 
 spec PromptEncode<T ~ Schema + ResponseDecode, effect E> ~ ByteStream {
-  flow encode(input: T) -> string ![Console.stdout_write, E];
+  flow encode(input: T) -> string ![Console::stdout_write, E];
 }
 
 impl TlsStream ~ ByteStream;
@@ -613,7 +613,7 @@ impl ReportsRoot ~ Region + Within<ReportsRoot> + RegionWithin<ReportsRoot, Work
 #[test]
 fn lowers_trace_selector_binding_and_all_bounds() {
     let hir = lower(
-        "type ReportsRoot; spec Region; spec Within<T>; effect Fs { action read<R>() -> unit; } spec Reports: trace = +Fs.read<R ~ Region + Within<ReportsRoot>>;",
+        "type ReportsRoot; spec Region; spec Within<T>; effect Fs { action read<R>() -> unit; } spec Reports: trace = +Fs::read<R ~ Region + Within<ReportsRoot>>;",
     );
     assert!(hir.diagnostics.is_empty(), "{:#?}", hir.diagnostics);
     let spec = hir
@@ -654,9 +654,9 @@ effect CompanyEmail {
   action send<Account>() -> unit;
 }
 spec SafeEmail: trace =
-  +Approval.request
-  & -CompanyEmail.send<PersonalAccount>
-  & (Approval.request >> CompanyEmail.send<WorkAccount>);
+  +Approval::request
+  & -CompanyEmail::send<PersonalAccount>
+  & (Approval::request >> CompanyEmail::send<WorkAccount>);
 "#,
     );
 
@@ -685,7 +685,7 @@ fn lowers_effect_row_generic_arguments() {
     let hir = lower(
         r#"
 flow wrap<effect E>() -> unit ![E] {
-  f<![Console.stdout_write, E]>();
+  f<![Console::stdout_write, E]>();
   return;
 }
 
@@ -743,7 +743,7 @@ fn lowers_effect_ref_argument_kinds_without_type_fallback() {
         r#"
 type ProjectMemory = string;
 
-flow main() -> unit ![Memory.read<ProjectMemory>, Console.stdout_write<_>, Console.stdout_write<"/tmp/a">, Console.stdout_write<42>, Error<IOError>] {
+flow main() -> unit ![Memory::read<ProjectMemory>, Console::stdout_write<_>, Console::stdout_write<"/tmp/a">, Console::stdout_write<42>, Error<IOError>] {
   return;
 }
 "#,
@@ -1186,9 +1186,9 @@ flow main(input: string) -> string {
   }
 
   handle {
-    perform Approval.request();
+    perform Approval::request();
   } with {
-    Approval.request() => {
+    Approval::request() => {
       resume;
     }
   };
@@ -1245,9 +1245,9 @@ flow main(input: string) -> string {
   }
 
   handle {
-    perform Approval.request<string>(input);
+    perform Approval::request<string>(input);
   } with {
-    Approval.request<string>(handled) => {
+    Approval::request<string>(handled) => {
       resume handled;
     }
   };
@@ -1320,7 +1320,7 @@ import host.fs as fs;
 flow main(input: string) -> unit {
   let module_member = fs.missing;
   let package_path = std.io.fs.read;
-  let unsupported_path = Unknown.Shape.Deep.More;
+  let unsupported_path = Unknown::Shape.Deep::More;
   return;
 }
 "#,
@@ -1417,7 +1417,7 @@ effect Approval {
 }
 
 flow main() -> unit {
-  let action = Approval.request;
+  let action = Approval::request;
   return;
 }
 "#,
@@ -1523,7 +1523,7 @@ fn qualified_path_reports_unresolved_when_no_prefix_or_package_rule_applies() {
     let hir = lower(
         r#"
 flow main() -> unit {
-  let missing = Unknown.Member;
+  let missing = Unknown::Member;
   return;
 }
 "#,
@@ -1567,7 +1567,7 @@ effect Approval {
 }
 
 flow main() -> unit {
-  let action = Approval.request;
+  let action = Approval::request;
   return;
 }
 "#,
@@ -1788,19 +1788,19 @@ effect Approval {
 
 flow main() -> unit {
   let reusable = handler {
-    Approval.request() => {
+    Approval::request() => {
       resume;
     }
   };
 
   handle {
-    perform Approval.request();
+    perform Approval::request();
   } with reusable;
 
   handle {
-    perform Approval.request();
+    perform Approval::request();
   } with {
-    Approval.request() => finish "fallback";
+    Approval::request() => finish "fallback";
   };
 }
 "#,
@@ -1852,8 +1852,8 @@ effect Async {
 }
 
 flow main() -> i32 {
-  handle { perform Async.await(1) } with {
-    Async.await(task) as k => {
+  handle { perform Async::await(1) } with {
+    Async::await(task) as k => {
       let retained = k;
       finish task;
     }
@@ -1894,9 +1894,9 @@ effect Approval {
 }
 
 flow main() -> string {
-  perform Approval.request();
+  perform Approval::request();
 } with {
-  Approval.request() => finish "fallback";
+  Approval::request() => finish "fallback";
 }
 "#,
     );
@@ -1914,7 +1914,7 @@ flow main() -> string {
 #[test]
 fn expression_flow_trailing_handler_keeps_its_original_body_block_attached() {
     let hir = lower(
-        "effect Probe { action request() -> i32; } flow main() -> i32 = perform Probe.request(); with { Probe.request() => finish 3; }",
+        "effect Probe { action request() -> i32; } flow main() -> i32 = perform Probe::request(); with { Probe::request() => finish 3; }",
     );
     assert!(hir.diagnostics.is_empty(), "{:?}", hir.diagnostics);
     HirTreeView::try_new(&hir)
@@ -1945,14 +1945,14 @@ effect Approval {
 }
 
 let reusable = handler {
-  Approval.request() => {
+  Approval::request() => {
     resume;
   }
 };
 
 flow main() -> unit {
   handle {
-    perform Approval.request();
+    perform Approval::request();
   } with reusable;
   return;
 }
@@ -2203,7 +2203,7 @@ effect Approval {
 }
 
 flow main() -> unit {
-  perform Approval.request();
+  perform Approval::request();
   return;
 }
 "#,

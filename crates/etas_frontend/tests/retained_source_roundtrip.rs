@@ -24,7 +24,7 @@ fn retained_source_reexport_preserves_original_unit_range_form_and_content() {
     for declaration in [
         "flow main() -> i32 { /* retained block */ return 42; }",
         "flow main() -> i32 = 42;",
-        "flow main() -> i32 { return perform Probe.read(); } with { Probe.read() => { resume 42; } }",
+        "flow main() -> i32 { return perform Probe::read(); } with { Probe::read() => { resume 42; } }",
     ] {
         let source = Arc::new(SourceFile::new(
             SourceId(2),

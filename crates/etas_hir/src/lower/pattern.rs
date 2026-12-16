@@ -10,8 +10,41 @@ impl LowerCtx {
         item_id: HirItemId,
     ) -> HirPatId {
         let span = pat.span();
+        let (first, rest) = match pat {
+            Pattern::ListCons { head, tail, .. } => (head.as_ref(), Some(tail)),
+            _ => (pat, None),
+        };
+        if let Pattern::Variant(v) = first
+            && v.path.member
+            && v.path.segments.len() == 2
+            && v.patterns.is_empty()
+        {
+            let head = &v.path.segments[0];
+            let id = self.resolve_name(&head.text, head.span, scope, false);
+            if !matches!(id,ResolveResult::Resolved(id) if self.is_member_owner(id)) {
+                let second = Pattern::Ident(v.path.segments[1].clone());
+                let tail = match rest {
+                    Some(rest) => Pattern::ListCons {
+                        span: second.span().cover(rest.span()),
+                        head: Box::new(second),
+                        tail: rest.clone(),
+                    },
+                    None => second,
+                };
+                return self.lower_pattern(
+                    &Pattern::ListCons {
+                        head: Box::new(Pattern::Ident(head.clone())),
+                        tail: Box::new(tail),
+                        span,
+                    },
+                    scope,
+                    item_id,
+                );
+            }
+        }
         if let Pattern::Ident(name) = pat {
             let syntax_path = Path {
+                member: false,
                 segments: vec![name.clone()],
                 span,
             };
@@ -164,6 +197,7 @@ impl LowerCtx {
                 return false;
             };
             let syntax = etas_syntax::ast::Path {
+                member: false,
                 segments: path
                     .iter()
                     .map(|text| etas_syntax::ast::Name {

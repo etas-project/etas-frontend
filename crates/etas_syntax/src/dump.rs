@@ -832,6 +832,7 @@ impl AstDump for ast::Param {
                 annotation.dump(f);
             }
             match &self.ty {
+                ast::ParamType::Inferred => {}
                 ast::ParamType::Explicit(ty) => ty.dump(f),
                 ast::ParamType::SelfReceiver { updating, span } => {
                     let kind = if *updating {

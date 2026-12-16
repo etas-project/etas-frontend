@@ -83,6 +83,7 @@ mod tests {
         }
         let span = Span::new(SourceId(1), TextRange::new(TextSize(0), TextSize(6)));
         let syntax = ast::Path {
+            member: false,
             segments: vec![ast::Name {
                 text: "widget".into(),
                 span,

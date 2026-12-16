@@ -2,8 +2,8 @@ module main;
 
 effect Probe { action hit<T>() -> unit; }
 
-flow emit<T>(value: T) -> unit ![Probe.hit<T>] {
-    perform Probe.hit<T>();
+flow emit<T>(value: T) -> unit ![Probe::hit<T>] {
+    perform Probe::hit<T>();
     return;
 }
 

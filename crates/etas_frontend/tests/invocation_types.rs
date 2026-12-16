@@ -11,7 +11,7 @@ flow main() -> i32 {
     return run((scheduler: Scheduler) => {
         let task = start(() => { return 7; });
         return handle { await(task) } with {
-            Async.await(waited) as k => { park(scheduler, waited, k); }
+            Async::await(waited) as k => { park(scheduler, waited, k); }
         };
     });
 }
@@ -35,9 +35,9 @@ fn deferred_row_equations_preserve_instantiated_nominal_type_arguments() {
         r#"
 type DomainError = i32;
 flow both<T, effect E>(f: () -> unit ![Error<T>, E], g: () -> unit ![E]) -> unit ![Error<T>, E] { f(); g(); }
-flow fail() -> unit ![Error<DomainError>] { perform Error<DomainError>.raise(DomainError(1)); }
+flow fail() -> unit ![Error<DomainError>] { perform Error<DomainError>::raise(DomainError(1)); }
 flow main() -> unit ![Error<DomainError>] {
-    both<DomainError>(fail, () => { perform Error<DomainError>.raise(DomainError(2)); });
+    both<DomainError>(fail, () => { perform Error<DomainError>::raise(DomainError(2)); });
 }
 "#,
     )));
@@ -77,9 +77,9 @@ fn checked_project_finalizes_row_equations_across_concrete_and_latent_callbacks(
     ] {
         let source = format!(
             r#"
-flow both<effect E>(f: () -> unit ![Console.stdout_write, E], g: () -> unit ![E]) -> unit ![Console.stdout_write, E] {{ f(); g(); }}
-flow write() -> unit ![Console.stdout_write] {{ perform Console.stdout_write("first"); }}
-flow main() -> unit ![Console.stdout_write, Error<i32>] {{ both(write, () => {{ perform {effect}; }}); }}
+flow both<effect E>(f: () -> unit ![Console::stdout_write, E], g: () -> unit ![E]) -> unit ![Console::stdout_write, E] {{ f(); g(); }}
+flow write() -> unit ![Console::stdout_write] {{ perform Console::stdout_write("first"); }}
+flow main() -> unit ![Console::stdout_write, Error<i32>] {{ both(write, () => {{ perform {effect}; }}); }}
 "#
         );
         let output =
@@ -120,7 +120,7 @@ flow main() -> unit ![Console.stdout_write, Error<i32>] {{ both(write, () => {{ 
 fn solved_implicit_rows_are_present_in_published_checked_generic_facts() {
     let output = Frontend.check_project(ProjectInput::single_source(SourceInput::anonymous(r#"
 flow twice<effect E>(f: () -> unit ![E]) -> unit ![E] { f(); f(); }
-flow main() -> unit ![Console.stdout_write] { twice(() => { perform Console.stdout_write("checked callback"); return; }); }
+flow main() -> unit ![Console::stdout_write] { twice(() => { perform Console::stdout_write("checked callback"); return; }); }
 "#)));
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let checked = output.checked.unwrap();

@@ -6,11 +6,11 @@ fn recursive_source_functions_keep_a_finite_ordered_trace_equation() {
         r#"
 module app;
 effect Audit { action begin() -> unit; action end() -> unit; }
-flow nested(n: i32) -> unit ![Audit.begin, Audit.end] {
+flow nested(n: i32) -> unit ![Audit::begin, Audit::end] {
     if n == 0 { return; }
-    perform Audit.begin();
+    perform Audit::begin();
     nested(n - 1);
-    perform Audit.end();
+    perform Audit::end();
     return;
 }
 "#,
@@ -38,7 +38,7 @@ fn trace_analysis_rejects_forged_source_spec_instances() {
     let source = r#"
 module app;
 effect Probe { action read<T>(value: T) -> unit; }
-spec Safe<R>: trace = +Probe.read<R>;
+spec Safe<R>: trace = +Probe::read<R>;
 flow main() -> unit ~ Safe<i32> { return; }
 flow other() -> unit ~ Safe<bool> { return; }
 "#;
@@ -205,8 +205,8 @@ fn attached_trace_specs_are_conjoined_without_flattening_their_internal_alternat
             r#"
 module app;
 import std.io.println;
-spec Blocked: trace = -Console.stdout_write;
-spec Permitted: trace = +Console.stdout_write;
+spec Blocked: trace = -Console::stdout_write;
+spec Permitted: trace = +Console::stdout_write;
 flow main() -> unit ~ {conformance} {{ println("handled")?; return; }}
 "#
         );
@@ -232,7 +232,7 @@ fn closed_row_callback_requests_cannot_bypass_a_trace_spec() {
         r#"
 module app;
 import std.io.println;
-spec Quiet: trace = -Console.stdout_write;
+spec Quiet: trace = -Console::stdout_write;
 flow twice(f: () -> unit ![]) -> unit { f(); f(); }
 flow relay(g: () -> unit ![]) -> unit { twice(g); }
 flow main() -> unit ~ Quiet {
@@ -274,8 +274,8 @@ fn a_proven_nonreturning_callee_does_not_execute_the_following_trace() {
         r#"
 module app;
 import std.io.println;
-spec Quiet: trace = -Console.stdout_write;
-flow failure() -> i32 ![Error<string>] { return perform Error<string>.raise("stop"); }
+spec Quiet: trace = -Console::stdout_write;
+flow failure() -> i32 ![Error<string>] { return perform Error<string>::raise("stop"); }
 flow main() -> i32 ![Error<string>] ~ Quiet {
     failure();
     println("unreachable")?;
@@ -320,7 +320,7 @@ fn missing_checked_trace_conformance_cannot_remove_the_declared_constraint() {
         r#"
 module app;
 import std.io.println;
-spec Safe: trace = -Console.stdout_write;
+spec Safe: trace = -Console::stdout_write;
 flow main() -> unit ![Error<IOError>] ~ Safe { println("forbidden"); return; }
 "#,
     ));

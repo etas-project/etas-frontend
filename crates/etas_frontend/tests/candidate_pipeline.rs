@@ -319,7 +319,7 @@ fn candidate_resolves_import_aliases_in_the_frozen_module_part() {
     let syntax = NativeCodeSyntaxOperations::default();
     let analysis = analyze(
         frozen,
-        "let selected = C.Yes(value); return match selected { C.Yes(number) => number, C.No => 0, };",
+        "let selected = C::Yes(value); return match selected { C::Yes(number) => number, C::No => 0, };",
         &syntax,
     );
     assert!(
@@ -431,7 +431,7 @@ fn candidate_body_passes_through_existing_trace_spec_validation() {
         "agent Worker; impl agent Worker ~ Quiet + Permitted { flow run() -> i32 { return 1; } }",
     ] {
         let (_, frozen) = freeze(&format!(
-            "module app; import std.io.println; spec Quiet: trace = -Console.stdout_write; spec Permitted: trace = +Console.stdout_write; {declaration} flow inspect() -> unit {{ let d = ^Worker; return; }}"
+            "module app; import std.io.println; spec Quiet: trace = -Console::stdout_write; spec Permitted: trace = +Console::stdout_write; {declaration} flow inspect() -> unit {{ let d = ^Worker; return; }}"
         ));
         let syntax = NativeCodeSyntaxOperations::default();
         let analysis = analyze(frozen, "println(\"forbidden\")?; return 2;", &syntax);
@@ -452,12 +452,12 @@ fn candidate_body_passes_through_existing_trace_spec_validation() {
 #[test]
 fn generic_trace_spec_instantiates_its_checked_type_arguments() {
     let (_, frozen) = freeze(
-        "module app; effect Probe { action read<T>(value: T) -> unit; } spec NoProbe<R>: trace = -Probe.read<R>; agent Worker; impl agent Worker ~ NoProbe<i32> { flow run() -> i32 { return 1; } } flow inspect() -> unit { let d = ^Worker; return; }",
+        "module app; effect Probe { action read<T>(value: T) -> unit; } spec NoProbe<R>: trace = -Probe::read<R>; agent Worker; impl agent Worker ~ NoProbe<i32> { flow run() -> i32 { return 1; } } flow inspect() -> unit { let d = ^Worker; return; }",
     );
     let syntax = NativeCodeSyntaxOperations::default();
     for (argument, rejected) in [("i32>(42", true), ("string>(\"allowed\"", false)] {
         let body = format!(
-            "handle {{ perform Probe.read<{argument}); }} with {{ Probe.read<_>(_) => resume; }}; return 2;"
+            "handle {{ perform Probe::read<{argument}); }} with {{ Probe::read<_>(_) => resume; }}; return 2;"
         );
         let analysis = analyze(frozen.clone(), &body, &syntax);
         let denied = analysis.output().diagnostics.iter().any(|diagnostic| {

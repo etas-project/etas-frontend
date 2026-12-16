@@ -3,10 +3,10 @@ use etas_frontend::{Frontend, ProjectInput, SourceInput};
 #[test]
 fn behavioral_spec_method_bounds_cover_escaping_effects_not_internal_requests() {
     for (bound, body, accepted) in [
-        ("![]", "perform Console.stdout_write(\"outside\");", false),
+        ("![]", "perform Console::stdout_write(\"outside\");", false),
         (
-            "![Console.stdout_write]",
-            "perform Console.stdout_write(\"inside\");",
+            "![Console::stdout_write]",
+            "perform Console::stdout_write(\"inside\");",
             true,
         ),
         ("![]", "println(\"handled\")?;", true),

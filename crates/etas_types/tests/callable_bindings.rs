@@ -53,8 +53,8 @@ fn effect_arguments_do_not_rebind_the_callers_same_named_open_row() {
     let output = check(
         r#"
 flow factory<effect E>() -> (() -> unit ![E]) ![] { return () => { return; }; }
-flow outer<effect E>() -> (() -> unit ![Console.stdout_write, E]) ![] {
-    return factory<![Console.stdout_write, E]>();
+flow outer<effect E>() -> (() -> unit ![Console::stdout_write, E]) ![] {
+    return factory<![Console::stdout_write, E]>();
 }
 "#,
     );
@@ -96,9 +96,9 @@ fn top_level_annotations_reject_incompatible_initializers() {
 fn a_known_callable_result_row_is_not_replaced_by_its_contextual_hint() {
     let output = check(
         r#"
-flow source() -> (() -> unit ![Console.stdout_write]) ![] { return () => { perform Console.stdout_write("source"); return; }; }
+flow source() -> (() -> unit ![Console::stdout_write]) ![] { return () => { perform Console::stdout_write("source"); return; }; }
 flow wrap<effect E>(callback: () -> unit ![E]) -> (() -> unit ![E]) ![] { return () => { callback(); return; }; }
-flow main() -> (() -> unit ![Console.stdout_write]) ![] { return wrap(source()); }
+flow main() -> (() -> unit ![Console::stdout_write]) ![] { return wrap(source()); }
 "#,
     );
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);

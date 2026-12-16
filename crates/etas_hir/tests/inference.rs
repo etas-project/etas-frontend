@@ -50,7 +50,7 @@ fn inference_uses_one_canonical_action_even_when_a_user_effect_shadows_its_owner
 effect Agentic { action infer(prompt: Prompt) -> string; }
 agent First(prompt: Prompt) -> string { return perform infer<string>(prompt); }
 agent Second(prompt: Prompt) -> string { return perform infer<string>(prompt); }
-flow custom(prompt: Prompt) -> string { return perform Agentic.infer(prompt); }
+flow custom(prompt: Prompt) -> string { return perform Agentic::infer(prompt); }
 "#,
     ));
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);

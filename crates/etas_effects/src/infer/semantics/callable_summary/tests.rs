@@ -14,10 +14,10 @@ fn with_semantics(
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::anonymous(
         r#"
 module app;
-flow factory(callback: () -> unit ![Console.stdout_write]) -> (() -> unit ![Console.stdout_write]) {
-    return () => { perform Console.stdout_write("wrapper"); callback(); return; };
+flow factory(callback: () -> unit ![Console::stdout_write]) -> (() -> unit ![Console::stdout_write]) {
+    return () => { perform Console::stdout_write("wrapper"); callback(); return; };
 }
-flow base() -> unit ![Console.stdout_write] { perform Console.stdout_write("base"); return; }
+flow base() -> unit ![Console::stdout_write] { perform Console::stdout_write("base"); return; }
 "#,
     ));
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);

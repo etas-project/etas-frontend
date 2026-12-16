@@ -25,7 +25,7 @@ flow ordinary() -> string {
 }
 
 flow selected() -> string {
-    return Seed { value = 7 }.to_output()::Label.label();
+    return Seed { value = 7 }.to_output()::Label::label();
 }
 
 flow generic<T ~ Label>(value: T) -> string {

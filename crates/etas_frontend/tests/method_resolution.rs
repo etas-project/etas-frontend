@@ -24,11 +24,11 @@ fn delayed_method_argument_inference_preserves_the_callback_effect_contract() {
         let effectful = source
             .replace(
                 "flow main() -> i32 ![]",
-                "flow main() -> i32 ![Console.stdout_write]",
+                "flow main() -> i32 ![Console::stdout_write]",
             )
             .replace(
                 "return item.read_value();",
-                "perform Console.stdout_write(\"not pure\"); return item.read_value();",
+                "perform Console::stdout_write(\"not pure\"); return item.read_value();",
             );
         let output = etas_frontend::Frontend.check_project(ProjectInput::single_source(
             SourceInput::anonymous(effectful),

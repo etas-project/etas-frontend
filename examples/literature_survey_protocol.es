@@ -15,10 +15,10 @@ agent Extractor = {};
 
 impl Extractor {
     public flow run(self, request: SurveyRequest) -> Message<List<Claim>> {
-        let claims: List<Claim> = perform infer(Prompt.new()
+        let claims: List<Claim> = perform infer(Prompt::new()
             .system(Trusted("Extract evidence-carrying claims up to the supplied paper count."))
             .data(request.topic).data(request.max_papers));
-        return Message.new(claims);
+        return Message::new(claims);
     }
 }
 
@@ -27,7 +27,7 @@ agent Synthesizer = {};
 
 impl Synthesizer {
     public flow run(self, claims: Message<List<Claim>>, review: Option<Message<Critique>>) -> Message<Survey> {
-        var prompt = Prompt.new()
+        var prompt = Prompt::new()
             .system(Trusted("Synthesize the cited claims into a survey, addressing review notes."));
         prompt = match review {
             Some(critique) => prompt.data(critique.content.notes),
@@ -38,7 +38,7 @@ impl Synthesizer {
                 .data(claim.citation.url).data(claim.citation.year);
         }
         let survey: Survey = perform infer(prompt);
-        return Message.new(survey);
+        return Message::new(survey);
     }
 }
 
@@ -47,7 +47,7 @@ agent Critic = {};
 
 impl Critic {
     public flow run(self, survey: Message<Survey>) -> Message<Critique> {
-        var prompt = Prompt.new()
+        var prompt = Prompt::new()
             .system(Trusted("Check for unsupported claims and missing citations."))
             .data(survey.content.gaps);
         for claim in survey.content.claims {
@@ -55,7 +55,7 @@ impl Critic {
                 .data(claim.citation.url).data(claim.citation.year);
         }
         let critique: Critique = perform infer(prompt);
-        return Message.new(critique);
+        return Message::new(critique);
     }
 }
 

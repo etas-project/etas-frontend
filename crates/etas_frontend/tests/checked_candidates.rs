@@ -238,10 +238,10 @@ fn never_is_not_evidence_that_raised_errors_and_other_termination_are_interchang
     for (source, replacement) in [
         (
             "module app; agent Worker() -> i32 ![Error<string>] { return abort(\"old\"); } flow inspect() -> unit { let d = ^Worker; return; }",
-            "return perform Error<string>.raise(\"different exit\");",
+            "return perform Error<string>::raise(\"different exit\");",
         ),
         (
-            "module app; flow stop() -> never ![Error<string>] { return perform Error<string>.raise(\"old\"); } agent Worker() -> i32 ![Error<string>] { return stop(); } flow inspect() -> unit { let d = ^Worker; return; }",
+            "module app; flow stop() -> never ![Error<string>] { return perform Error<string>::raise(\"old\"); } agent Worker() -> i32 ![Error<string>] { return stop(); } flow inspect() -> unit { let d = ^Worker; return; }",
             "return abort(\"different exit\");",
         ),
     ] {

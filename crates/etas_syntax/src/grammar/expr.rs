@@ -66,7 +66,27 @@ impl Parser<'_> {
 
         if self.cursor.at_punct(Punct::LParen) && self.looks_like_lambda_param_list() {
             let start = self.cursor.peek().span;
-            let params = self.param_list();
+            self.expect_punct(Punct::LParen, "expected lambda parameter list");
+            let params = self.comma_list(Punct::RParen, |this| {
+                if this.cursor.at_ident_like()
+                    && matches!(
+                        this.cursor.nth(1).kind,
+                        TokenKind::Punct(Punct::Comma | Punct::RParen)
+                    )
+                {
+                    let name = this.name("expected lambda parameter");
+                    Param {
+                        span: name.span,
+                        name,
+                        ty: ParamType::Inferred,
+                        default: None,
+                        annotations: vec![],
+                    }
+                } else {
+                    this.param(false)
+                }
+            });
+            self.expect_punct(Punct::RParen, "expected `)` after lambda parameters");
             for param in &params {
                 for annotation in &param.annotations {
                     self.diagnostics.push(Diagnostic::syntax(
@@ -96,8 +116,14 @@ impl Parser<'_> {
         self.pipeline_expr()
     }
 
+    fn braced_body_is_block(&self) -> bool {
+        self.cursor.at_punct(Punct::LBrace)
+            && (self.cursor.nth(1).kind == TokenKind::Punct(Punct::RBrace)
+                || !self.looks_like_brace_literal_body())
+    }
+
     pub(crate) fn lambda_body(&mut self) -> LambdaBody {
-        if self.cursor.at_punct(Punct::LBrace) {
+        if self.braced_body_is_block() {
             LambdaBody::Block(self.block())
         } else {
             LambdaBody::Expr(Box::new(self.expr()))
@@ -163,7 +189,11 @@ impl Parser<'_> {
             span: first_span,
         }];
         while self.cursor.eat_punct(Punct::Pipe).is_some() {
-            stages.push(self.pipeline_stage());
+            let expr = self.binary_expr(0);
+            stages.push(PipelineStage {
+                span: expr.span(),
+                expr: Box::new(expr),
+            });
         }
         let span = stages
             .first()
@@ -323,8 +353,40 @@ impl Parser<'_> {
     }
 
     pub(crate) fn path_or_record_expr(&mut self) -> Expr {
-        let path = self.expr_path();
-        let generic_args = if self.record_expr_enabled
+        let mut path = self.expr_path();
+        let mut owner_args = if self.cursor.at_punct(Punct::Lt)
+            && self.bracket_group_followed_by(Punct::ColonColon)
+        {
+            self.generic_args()
+        } else {
+            vec![]
+        };
+        if self.cursor.at_punct(Punct::ColonColon)
+            && self.cursor.nth(1).kind.is_ident_like()
+            && !self.looks_like_spec_method_selection()
+        {
+            if !owner_args.is_empty() && self.call_follows_generic_arguments(2) {
+                self.cursor.bump();
+                let method = self.name("expected associated method");
+                owner_args.extend(self.generic_args());
+                let args = self.arg_list();
+                let span = path.span.cover(self.previous_span());
+                return Expr::MethodCall(MethodCallExpr {
+                    receiver: Box::new(Expr::Path(path)),
+                    associated: true,
+                    method,
+                    generic_args: owner_args,
+                    args,
+                    span,
+                });
+            }
+            if !self.call_follows_generic_arguments(2) {
+                self.member_name(&mut path);
+            }
+        }
+        let generic_args = if !owner_args.is_empty() {
+            owner_args
+        } else if self.record_expr_enabled
             && self.cursor.at_punct(Punct::Lt)
             && self.bracket_group_followed_by(Punct::LBrace)
         {
@@ -356,7 +418,11 @@ impl Parser<'_> {
             span = span.cover(segment.span);
             segments.push(segment);
         }
-        Path { segments, span }
+        Path {
+            member: false,
+            segments,
+            span,
+        }
     }
 
     pub(crate) fn record_expr(
@@ -434,7 +500,9 @@ impl Parser<'_> {
     }
 
     pub(crate) fn looks_like_brace_literal_body(&self) -> bool {
-        if self.looks_like_handler_arm_block_body() {
+        if self.cursor.nth(1).kind.is_ident_like()
+            && self.cursor.nth(2).kind == TokenKind::Punct(Punct::RBrace)
+        {
             return false;
         }
         self.looks_like_record_expr_body() || self.looks_like_map_expr_body()
@@ -442,9 +510,6 @@ impl Parser<'_> {
 
     pub(crate) fn looks_like_map_expr_body(&self) -> bool {
         if !self.cursor.at_punct(Punct::LBrace) {
-            return false;
-        }
-        if self.looks_like_handler_arm_block_body() {
             return false;
         }
         if matches!(
@@ -479,43 +544,6 @@ impl Parser<'_> {
                     }
                     depth -= 1;
                 }
-                _ => {}
-            }
-            idx += 1;
-        }
-    }
-
-    pub(crate) fn looks_like_handler_arm_block_body(&self) -> bool {
-        if !self.cursor.at_punct(Punct::LBrace) {
-            return false;
-        }
-        let mut idx = 1usize;
-        if !self.cursor.nth(idx).kind.is_ident_like() {
-            return false;
-        }
-        idx += 1;
-        let mut saw_dot = false;
-        while self.cursor.nth(idx).kind == TokenKind::Punct(Punct::Dot) {
-            if !self.cursor.nth(idx + 1).kind.is_ident_like() {
-                return false;
-            }
-            saw_dot = true;
-            idx += 2;
-        }
-        if !saw_dot || self.cursor.nth(idx).kind != TokenKind::Punct(Punct::LParen) {
-            return false;
-        }
-        let mut depth = 0usize;
-        loop {
-            match self.cursor.nth(idx).kind {
-                TokenKind::Punct(Punct::LParen) => depth += 1,
-                TokenKind::Punct(Punct::RParen) => {
-                    depth = depth.saturating_sub(1);
-                    if depth == 0 {
-                        return self.cursor.nth(idx + 1).kind == TokenKind::Punct(Punct::FatArrow);
-                    }
-                }
-                TokenKind::Eof | TokenKind::Punct(Punct::RBrace) => return false,
                 _ => {}
             }
             idx += 1;
@@ -767,14 +795,6 @@ impl Parser<'_> {
         if self.cursor.at_punct(Punct::LBrace) {
             return HandlerArg::Block(self.handler_block());
         }
-        if self.cursor.at_keyword(Keyword::Handler) {
-            let span = self.cursor.peek().span;
-            self.diagnostics.push(Diagnostic::syntax(
-                SyntaxDiagnosticCode::InvalidExpression,
-                span,
-                "`with handler { ... }` is not valid handler application syntax; use `with { ... }`",
-            ));
-        }
         HandlerArg::Expr(Box::new(
             self.with_body_recursion(Expr::Error, Self::lambda_or_pipeline),
         ))
@@ -809,7 +829,9 @@ impl Parser<'_> {
         if self.cursor.peek().kind == TokenKind::Ident
             && matches!(
                 self.cursor.nth(1).kind,
-                TokenKind::Punct(Punct::Colon | Punct::Comma | Punct::RBrace)
+                TokenKind::Punct(
+                    Punct::Colon | Punct::Comma | Punct::Semi | Punct::FatArrow | Punct::RBrace
+                )
             )
         {
             let name = self.name("expected dependency name");
@@ -817,28 +839,32 @@ impl Parser<'_> {
                 let ty = self.type_expr();
                 self.expect_punct(Punct::FatArrow, "expected `=>` after dependency type");
                 (Some(ty), self.expr(), false)
+            } else if self.cursor.eat_punct(Punct::FatArrow).is_some() {
+                (None, self.expr(), false)
             } else {
                 let value = Expr::Path(Path {
+                    member: false,
                     segments: vec![name.clone()],
                     span: name.span,
                 });
                 (None, value, true)
             };
-            return self.dependency_provider_arm(
-                start,
-                DependencyProviderHead::Named { name, ty },
-                value,
-                shorthand,
-            );
-        }
-        if let Some(ty) = self.try_handler_type_head() {
-            let value = self.expr();
-            return self.dependency_provider_arm(
-                start,
-                DependencyProviderHead::Type(ty),
-                value,
-                false,
-            );
+            let head = if name.text == "_" {
+                match ty {
+                    Some(ty) => DependencyProviderHead::Type(ty),
+                    None => {
+                        self.diagnostics.push(Diagnostic::syntax(
+                            SyntaxDiagnosticCode::InvalidPattern,
+                            name.span,
+                            "a type provider requires `_: Type`",
+                        ));
+                        DependencyProviderHead::Named { name, ty: None }
+                    }
+                }
+            } else {
+                DependencyProviderHead::Named { name, ty }
+            };
+            return self.dependency_provider_arm(start, head, value, shorthand);
         }
         let before = self.cursor.position();
         let (effect, action) = self.effect_action_ref();
@@ -851,7 +877,7 @@ impl Parser<'_> {
             .eat_keyword(Keyword::As)
             .map(|_| self.name("expected continuation binding after `as`"));
         self.expect_punct(Punct::FatArrow, "expected `=>` before handler body");
-        let body = if self.cursor.at_punct(Punct::LBrace) {
+        let body = if self.braced_body_is_block() {
             HandlerArmBody::Block(self.block())
         } else if self.cursor.at_keyword(Keyword::Resume) || self.cursor.at_keyword(Keyword::Finish)
         {

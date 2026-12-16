@@ -99,7 +99,7 @@ fn imported_handler_values_do_not_become_static_annotation_constants() {
     let mut input = ProjectInput::single_source(SourceInput::anonymous(""));
     input.options.entry_policy = EntryPolicy::Optional;
     input.sources = [
-        "module app.lib; public effect Gate { action request() -> i32; } public let H: ![Gate => []] = handler { Gate.request() => { resume 7; } };",
+        "module app.lib; public effect Gate { action request() -> i32; } public let H: ![Gate => []] = handler { Gate::request() => { resume 7; } };",
         "module app.main; import app.lib.H; @custom(H) agent Worker; flow main() -> unit { return; }",
     ].into_iter().enumerate().map(|(index, text)| SourceInput { id: etas_core::SourceId(index as u32 + 17), path: None, text: text.into(), kind: crate::SourceKind::SourceProjectFile }).collect();
     let output = Frontend.check_project(input);

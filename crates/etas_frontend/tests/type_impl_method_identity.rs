@@ -138,8 +138,8 @@ impl Tree<K, V> {
             var stack = pending;
             while true {
                 match tree {
-                    Tree.Empty => { break; },
-                    Tree.Branch(node) => { stack = node :: stack; tree = node.left; },
+                    Tree::Empty => { break; },
+                    Tree::Branch(node) => { stack = node :: stack; tree = node.left; },
                 };
             }
             return match stack {
@@ -157,8 +157,8 @@ impl SortedMap<K, V> {
             var stack: List<Node<K, V>> = [];
             while true {
                 match tree {
-                    Tree.Empty => { break; },
-                    Tree.Branch(node) => { stack = node :: stack; tree = node.left; },
+                    Tree::Empty => { break; },
+                    Tree::Branch(node) => { stack = node :: stack; tree = node.left; },
                 };
             }
             return match stack {
@@ -182,8 +182,8 @@ impl SortedSet<T> {
             var stack: List<Node<T, unit>> = [];
             while true {
                 match tree {
-                    Tree.Empty => { break; },
-                    Tree.Branch(node) => { stack = node :: stack; tree = node.left; },
+                    Tree::Empty => { break; },
+                    Tree::Branch(node) => { stack = node :: stack; tree = node.left; },
                 };
             }
             return match stack {
@@ -400,7 +400,7 @@ fn applied_alias_method_contracts_publish_with_canonical_method_identity() {
 module library.api;
 public spec Encoder { flow encode(self) -> i32 ![]; flow check(self) -> i32 ![]; }
 public spec Pure<I, O> I => O ![];
-public spec ReadOnly: trace = -Console.stdout_write;
+public spec ReadOnly: trace = -Console::stdout_write;
 public type Container<T> = { value: T };
 public alias StringBox = Container<string>;
 impl StringBox ~ Encoder {

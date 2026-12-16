@@ -10,9 +10,9 @@ public spec Encoder {
     flow encode_with(self, amount: i32) -> i32;
     flow update(var self, amount: i32) -> unit ![];
 }
-public flow encode<T ~ Encoder>(value: T) -> i32 { return value::Encoder.encode(); }
+public flow encode<T ~ Encoder>(value: T) -> i32 { return value::Encoder::encode(); }
 public flow captured<T ~ Encoder>(value: T) -> (() -> i32 ![]) ![] {
-    return () => value::Encoder.encode();
+    return () => value::Encoder::encode();
 }
 public flow choose(value: i32) -> i32 ![] { return value; }
 public flow choose(first: i32, second: i32) -> i32 ![] { return first + second; }

@@ -19,5 +19,5 @@ flow direct() -> i32 {
 }
 
 flow selected<T ~ Add>(value: T) -> i32 {
-    return value::Add.add(amount = 5);
+    return value::Add::add(amount = 5);
 }

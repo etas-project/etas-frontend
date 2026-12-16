@@ -40,7 +40,7 @@ fn chained_first_class_calls_use_solved_callable_reference_dependencies() {
         r#"
 module app;
 flow select<T, effect E>(callback: (T) -> T ![E]) -> ((T) -> T ![E]) ![] { return callback; }
-flow fail<T>(value: T) -> T ![Error<T>] { return perform Error<T>.raise(value); }
+flow fail<T>(value: T) -> T ![Error<T>] { return perform Error<T>::raise(value); }
 flow main() -> i32 ![Error<i32>] { return select(fail)(2); }
 "#,
     ));
@@ -66,7 +66,7 @@ fn instantiated_return_sources_preserve_handled_actions_and_trace_multiplicity()
             r#"
 module app;
 import std.io.println;
-spec Quiet: trace = -Console.stdout_write;
+spec Quiet: trace = -Console::stdout_write;
 flow write<T>(value: T) -> T ![] {{ println("callback")?; return value; }}
 flow factory() -> ((i32) -> i32 ![]) {{ return write; }}
 flow main() -> i32 {} {{
@@ -187,7 +187,7 @@ fn a_returned_global_record_preserves_handled_callback_requests_and_trace_multip
             r#"
 module app;
 import std.io.println;
-spec Quiet: trace = -Console.stdout_write;
+spec Quiet: trace = -Console::stdout_write;
 flow write(value: i32) -> i32 ![] {{ println("callback")?; return value; }}
 let action = write;
 type Callbacks = {{ next: (i32) -> i32 ![] }};
@@ -339,7 +339,7 @@ fn a_pipeline_returned_source_callable_cannot_hide_its_handled_trace() {
         r#"
 module app;
 import std.io.println;
-spec Quiet: trace = -Console.stdout_write;
+spec Quiet: trace = -Console::stdout_write;
 flow write(value: i32) -> i32 ![] { println("not quiet")?; return value; }
 flow identity(value: i32) -> i32 ![] { return value; }
 flow choose(flag: bool) -> i32 -> i32 ![] {
@@ -424,7 +424,7 @@ module app;
 import std.io.println;
 flow forward(f: (string) -> unit ![Error<IOError>]) -> (string) -> unit ![Error<IOError>] { return f; }
 flow relay(fail: bool, f: (string) -> unit ![Error<IOError>]) -> ((string) -> unit ![Error<IOError>]) ![Error<i32>] {
-    if fail { perform Error<i32>.raise(7); }
+    if fail { perform Error<i32>::raise(7); }
     let indirect = forward;
     return indirect(f);
 }
@@ -520,7 +520,7 @@ fn trace_spec_rejects_handled_actions_from_a_returned_standard_callable() {
         r#"
 module app;
 import std.io.println;
-spec Quiet: trace = -Console.stdout_write;
+spec Quiet: trace = -Console::stdout_write;
 flow factory() -> (string) -> unit ![Error<IOError>] { return println; }
 flow main() -> unit ~ Quiet { let action = factory(); action("not quiet")?; return; }
 "#,

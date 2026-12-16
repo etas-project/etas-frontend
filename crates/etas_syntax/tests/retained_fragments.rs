@@ -10,13 +10,13 @@ fn retained_fragments_preserve_body_forms_handlers_and_relocatable_spans() {
         (F::Expression, "value + 1", true, false),
         (
             F::HandledBlock,
-            "{ return value; } with { Error<i32>.raise(_) => { finish 0; } }",
+            "{ return value; } with { Error<i32>::raise(_) => { finish 0; } }",
             false,
             true,
         ),
         (
             F::HandledExpression,
-            "value + 1; with { Error<i32>.raise(_) => { finish 0; } }",
+            "value + 1; with { Error<i32>::raise(_) => { finish 0; } }",
             true,
             true,
         ),

@@ -55,6 +55,7 @@ impl LowerCtx {
             );
             self.hir.blocks[block].stmts.push(binding);
             let path = ast::Path {
+                member: false,
                 segments: vec![local],
                 span,
             };
@@ -67,6 +68,7 @@ impl LowerCtx {
             (second, first)
         };
         let path = ast::Path {
+            member: false,
             segments: ["std", "agent", "prompt", "Prompt"]
                 .into_iter()
                 .map(|text| ast::Name {

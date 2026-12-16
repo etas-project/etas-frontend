@@ -227,7 +227,7 @@ fn rejected(run: &Run) -> bool {
     )
 }
 
-const ORDERED: &str = "perform Gate.check(); perform Gate.send();";
+const ORDERED: &str = "perform Gate::check(); perform Gate::send();";
 
 #[test]
 fn ordered_request_without_outcome_evidence_is_an_exact_runtime_obligation() {
@@ -264,7 +264,7 @@ fn definite_violations_missing_identity_and_violated_alternatives_are_not_residu
     let wrong_order = run(
         "Gate.check >> Gate.send",
         "Gate.check, Gate.send",
-        "perform Gate.send(); perform Gate.check();",
+        "perform Gate::send(); perform Gate::check();",
         true,
         None,
     );
@@ -276,7 +276,7 @@ fn definite_violations_missing_identity_and_violated_alternatives_are_not_residu
     let unrelated = run(
         "Gate.check >> Gate.send",
         "Gate.check, Gate.send, Gate.extra",
-        "perform Gate.check(); perform Gate.send(); perform Gate.extra();",
+        "perform Gate::check(); perform Gate::send(); perform Gate::extra();",
         true,
         None,
     );
@@ -287,7 +287,7 @@ fn definite_violations_missing_identity_and_violated_alternatives_are_not_residu
     let mixed = run(
         "(+Gate.extra & (Gate.check >> Gate.send)) | (+Gate.check & +Gate.extra)",
         "Gate.check, Gate.send, Gate.extra",
-        "perform Gate.check(); perform Gate.send(); perform Gate.extra();",
+        "perform Gate::check(); perform Gate::send(); perform Gate::extra();",
         true,
         None,
     );
@@ -382,7 +382,7 @@ fn verified_plan_discharges_only_its_own_conformance_and_is_recorded_in_the_summ
     let violated = super::tests::run(
         "Gate.check >> Gate.send",
         "Gate.check, Gate.send",
-        "perform Gate.send(); perform Gate.check();",
+        "perform Gate::send(); perform Gate::check();",
         true,
         Some(&LabelProjector::default()),
     );

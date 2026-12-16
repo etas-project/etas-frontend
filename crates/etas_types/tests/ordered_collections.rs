@@ -40,7 +40,7 @@ fn ordered_comparisons_reject_wrong_inputs_results_arity_and_effects() {
             "flow compare(a: string, b: string) -> i32 ![] { return 0; }",
             "flow compare(a: i32) -> i32 ![] { return 0; }",
             "flow compare(a: i32, b: i32) -> string ![] { return \"wrong\"; }",
-            "flow compare(a: i32, b: i32) -> i32 ![Console.stdout_write] { return 0; }",
+            "flow compare(a: i32, b: i32) -> i32 ![Console::stdout_write] { return 0; }",
         ] {
             let output = check(&format!(
                 "{signature} flow main() -> unit {{ let collection = {constructor}(compare); return; }}"

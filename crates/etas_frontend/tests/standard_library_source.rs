@@ -298,7 +298,7 @@ public flow literal_label() -> string ![] {
 }
 public flow interval_total() -> usize ![] {
     let interval = std.collections.Range<usize> { start = 1, end = 3, include_start = true, include_end = true };
-    let closed = std.collections.Range.closed(interval.start, interval.end);
+    let closed = std.collections.Range::closed(interval.start, interval.end);
     return closed.start + closed.end;
 }
 public flow read_string<S ~ Read<string>>(value: S) -> string ![] { return value.read(); }
@@ -1019,18 +1019,18 @@ flow pty_known(command: Command, size: PtySize) -> unit ![Error<PtyError>] {
     var session = original;
     let alias = session;
     alias.resize(size);
-    perform std.effects.Command.stop_pty(alias);
+    perform std.effects.Command::stop_pty(alias);
 }
 
 flow pty_handled(command: Command, size: PtySize) -> unit ![Error<PtyError>] {
-    let session = perform std.effects.Command.start_pty(command, Local, size);
+    let session = perform std.effects.Command::start_pty(command, Local, size);
     handle { session.stop(); } with {
-        std.effects.Command.stop_pty<TopAlias>(_) => { resume; }
+        std.effects.Command::stop_pty<TopAlias>(_) => { resume; }
     };
 }
 
 flow pty_unknown(session: PtyHandle) -> unit ![Error<PtyError>] {
-    perform std.effects.Command.stop_pty<TopAlias>(session);
+    perform std.effects.Command::stop_pty<TopAlias>(session);
 }
 "#,
     )

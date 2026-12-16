@@ -36,8 +36,8 @@ module app.main;
 import std.memory.ConfirmedOutcome as Confirmation;
 import std.memory.ReconcileResult as Lookup;
 flow main() -> Lookup<string, i32> {
-    let receipt: Confirmation<string, i32> = Confirmation.Committed("confirmed");
-    return Lookup.Found(receipt);
+    let receipt: Confirmation<string, i32> = Confirmation::Committed("confirmed");
+    return Lookup::Found(receipt);
 }
 "#,
     )));

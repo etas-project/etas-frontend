@@ -24,7 +24,7 @@ agent ProductManager = {};
 
 impl ProductManager {
     public flow run(self, brief: Brief) -> ProductSpec {
-        return perform infer(Prompt.new()
+        return perform infer(Prompt::new()
             .system(Trusted("Turn a brief into product requirements."))
             .data(brief.title).data(brief.goal));
     }
@@ -35,7 +35,7 @@ agent Architect = {};
 
 impl Architect {
     public flow run(self, product: ProductSpec) -> Architecture {
-        return perform infer(Prompt.new()
+        return perform infer(Prompt::new()
             .system(Trusted("Design a pragmatic software architecture."))
             .data(product.requirements).data(product.risks));
     }
@@ -46,7 +46,7 @@ agent Engineer = {};
 
 impl Engineer {
     public flow plan(self, product: ProductSpec, architecture: Architecture, comments: List<string>) -> ImplementationPlan {
-        return perform infer(Prompt.new()
+        return perform infer(Prompt::new()
             .system(Trusted("Create an implementation plan and address the review comments."))
             .data(product.requirements).data(product.risks)
             .data(architecture.components).data(architecture.notes).data(comments));
@@ -58,7 +58,7 @@ agent Reviewer = {};
 
 impl Reviewer {
     public flow run(self, plan: ImplementationPlan) -> ReviewReport {
-        return perform infer(Prompt.new()
+        return perform infer(Prompt::new()
             .system(Trusted("Review plan risk and completeness."))
             .data(plan.tasks).data(plan.files));
     }
@@ -76,9 +76,9 @@ public flow BuildProject(brief: Brief) -> ProjectResult ![Memory, Error<std.memo
             plan = engineer.plan(product, architecture, review.comments);
             review = reviewer.run(plan);
         }
-        CompanyMemory.Specs.put(brief.title, product);
-        CompanyMemory.Architectures.put(brief.title, architecture);
-        CompanyMemory.Plans.put(brief.title, plan);
+        CompanyMemory::Specs.put(brief.title, product);
+        CompanyMemory::Architectures.put(brief.title, architecture);
+        CompanyMemory::Plans.put(brief.title, plan);
         return ProjectResult { requirements = product, architecture = architecture, plan = plan };
     });
 }

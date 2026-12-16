@@ -16,15 +16,15 @@ use etas_frontend::{Frontend, ProjectInput, ProjectOutput, SourceInput};
 const ORDERED: &str = r#"
 module app;
 effect Gate { action check() -> unit; action send() -> unit; action extra() -> unit; }
-spec Safe: trace = Gate.check >> Gate.send;
-flow main() -> unit ![Gate.check, Gate.send] ~ Safe { perform Gate.check(); perform Gate.send(); return; }
+spec Safe: trace = Gate::check >> Gate::send;
+flow main() -> unit ![Gate::check, Gate::send] ~ Safe { perform Gate::check(); perform Gate::send(); return; }
 "#;
 
 const WRONG_ORDER: &str = r#"
 module app;
 effect Gate { action check() -> unit; action send() -> unit; }
-spec Safe: trace = Gate.check >> Gate.send;
-flow main() -> unit ![Gate.check, Gate.send] ~ Safe { perform Gate.send(); perform Gate.check(); return; }
+spec Safe: trace = Gate::check >> Gate::send;
+flow main() -> unit ![Gate::check, Gate::send] ~ Safe { perform Gate::send(); perform Gate::check(); return; }
 "#;
 
 fn supporting_target() -> ResidualTargetCapabilities {
@@ -90,8 +90,8 @@ fn input(
     input
 }
 
-const GUARDED_FLOW_BODY: &str = "handle { perform Gate.check(); perform Gate.send(); } with { Gate.check() => { resume (); } Gate.send() => { resume (); } }; return;";
-const HANDLER_ACTION_FLOW_BODY: &str = "handle { perform Gate.check(); perform Gate.send(); } with { Gate.check() => { handle { perform Audit.note(); } with { Audit.note() => { resume (); } }; resume (); } Gate.send() => { resume (); } }; return;";
+const GUARDED_FLOW_BODY: &str = "handle { perform Gate::check(); perform Gate::send(); } with { Gate::check() => { resume (); } Gate::send() => { resume (); } }; return;";
+const HANDLER_ACTION_FLOW_BODY: &str = "handle { perform Gate::check(); perform Gate::send(); } with { Gate::check() => { handle { perform Audit::note(); } with { Audit::note() => { resume (); } }; resume (); } Gate::send() => { resume (); } }; return;";
 
 fn reflected_guarded_flow_analysis(
     prefix: &str,
@@ -107,7 +107,7 @@ fn reflected_guarded_flow_analysis(
         (GUARDED_FLOW_BODY, "~ Safe", String::new())
     };
     let source = format!(
-        "module app; effect Gate {{ action check() -> unit; action send() -> unit; }} spec Safe: trace = Gate.check >> Gate.send; {callee} flow main() -> unit ![] {conformance} {{ {body} }} flow inspect() -> unit {{ let definition = ^main; return; }}"
+        "module app; effect Gate {{ action check() -> unit; action send() -> unit; }} spec Safe: trace = Gate::check >> Gate::send; {callee} flow main() -> unit ![] {conformance} {{ {body} }} flow inspect() -> unit {{ let definition = ^main; return; }}"
     );
     reflected_source_flow_analysis(
         &source,
@@ -187,7 +187,7 @@ fn edited_flow_proves_handler_action_traces_without_reusing_the_original_body() 
     );
     analysis.into_checked_candidate(Default::default()).unwrap();
 
-    let reordered = "handle { perform Gate.check(); perform Gate.send(); } with { Gate.check() => { resume (); } Gate.send() => { handle { perform Audit.note(); } with { Audit.note() => { resume (); } }; resume (); } }; return;";
+    let reordered = "handle { perform Gate::check(); perform Gate::send(); } with { Gate::check() => { resume (); } Gate::send() => { handle { perform Audit::note(); } with { Audit::note() => { resume (); } }; resume (); } }; return;";
     let analysis = reflected_source_flow_analysis(&source, Some(reordered));
     let report = analysis.check_report(Default::default()).unwrap();
     assert_eq!(report.status, CheckStatus::Rejected);
@@ -214,7 +214,7 @@ fn guarded_flow_and_trace_spec_share_the_applied_handler_action_trace() {
     use etas_code::report::CheckStatus;
     let body = HANDLER_ACTION_FLOW_BODY;
     let source = format!(
-        "module app; effect Gate {{ action check() -> unit; action send() -> unit; }} effect Audit {{ action note() -> unit; }} spec Safe: trace = (Gate.check >> Gate.send) & +Audit.note; flow main() -> unit ~ Safe {{ {body} }} flow inspect() -> unit {{ let definition = ^main; return; }}"
+        "module app; effect Gate {{ action check() -> unit; action send() -> unit; }} effect Audit {{ action note() -> unit; }} spec Safe: trace = (Gate::check >> Gate::send) & +Audit::note; flow main() -> unit ~ Safe {{ {body} }} flow inspect() -> unit {{ let definition = ^main; return; }}"
     );
     let analysis =
         reflected_source_flow_analysis(&source, Some(&format!("let edited = true; {body}")));
@@ -339,7 +339,7 @@ fn transitive_guarded_call_is_reported_and_bound_to_its_own_revision() {
 #[test]
 fn verified_runtime_plan_never_accepts_a_known_bad_edited_action_order() {
     let analysis = reflected_guarded_flow_analysis(
-        "handle { perform Gate.send(); } with { Gate.send() => { resume (); } };",
+        "handle { perform Gate::send(); } with { Gate::send() => { resume (); } };",
         false,
     );
     let report = analysis.check_report(Default::default()).unwrap();
@@ -622,7 +622,7 @@ fn programs_without_residual_obligations_carry_no_plans() {
     let source = r#"
 module app;
 effect Gate { action check() -> unit; action send() -> unit; }
-flow main() -> unit ![Gate.check, Gate.send] { perform Gate.check(); perform Gate.send(); return; }
+flow main() -> unit ![Gate::check, Gate::send] { perform Gate::check(); perform Gate::send(); return; }
 "#;
     let output = check(source, true, Some(supporting_target()));
     assert!(output.diagnostics.is_empty(), "{:#?}", output.diagnostics);

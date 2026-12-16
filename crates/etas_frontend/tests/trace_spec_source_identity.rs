@@ -66,7 +66,7 @@ fn materialized_clauses_retain_revalidatable_source_sites() {
         &["src".into(), "main.es".into()],
     )
     .unwrap();
-    let text = "module app; effect Gate { action a() -> unit; action b() -> unit; action c() -> unit; } spec Safe: trace = (+Gate.a | +Gate.b) & -Gate.c; flow main() -> unit ![] ~ Safe { return; }";
+    let text = "module app; effect Gate { action a() -> unit; action b() -> unit; action c() -> unit; } spec Safe: trace = (+Gate::a | +Gate::b) & -Gate::c; flow main() -> unit ![] ~ Safe { return; }";
     let output = checked(SourceId(0), text, Some(key));
     let mut effects = etas_effects::EffectOutput::default();
     let snapshots = [etas_effects::EffectSourceSnapshot {
@@ -398,7 +398,7 @@ fn materialized_clauses_retain_revalidatable_source_sites() {
 
 #[test]
 fn trace_source_index_preserves_missing_source_identity() {
-    let text = "module app; effect Gate { action a() -> unit; } spec Safe: trace = -Gate.a; flow main() -> unit ![] ~ Safe { return; }";
+    let text = "module app; effect Gate { action a() -> unit; } spec Safe: trace = -Gate::a; flow main() -> unit ![] ~ Safe { return; }";
     let output = checked(SourceId(0), text, None);
     let hir = &output.hir.as_ref().unwrap().hir;
     let types = output.types.as_ref().unwrap();
@@ -503,7 +503,7 @@ fn checked_trace_owner_is_stable_across_sessions_and_bound_to_source_revision() 
         &["src".into(), "other.es".into()],
     )
     .unwrap();
-    let source = "module app; spec Quiet: trace = -Console.stdout_write; flow f() -> i32 ![] ~ Quiet { return 1; }";
+    let source = "module app; spec Quiet: trace = -Console::stdout_write; flow f() -> i32 ![] ~ Quiet { return 1; }";
     let edited = source.replace("return 1", "return 2");
     let first = owner(SourceId(0), key, source);
     let same = owner(SourceId(37), key, source);
@@ -524,7 +524,7 @@ fn checked_clause_facts_are_bound_to_real_analysis_and_source_alternatives() {
         &["src".into(), "main.es".into()],
     )
     .unwrap();
-    let text = "module app; effect Gate { action a() -> unit; action b() -> unit; action c() -> unit; } spec Safe: trace = ((+Gate.a & +Gate.a) | +Gate.b) & -Gate.c & (Gate.a >> Gate.b) & +Gate.a; flow main() -> unit ![] ~ Safe { return; }";
+    let text = "module app; effect Gate { action a() -> unit; action b() -> unit; action c() -> unit; } spec Safe: trace = ((+Gate::a & +Gate::a) | +Gate::b) & -Gate::c & (Gate::a >> Gate::b) & +Gate::a; flow main() -> unit ![] ~ Safe { return; }";
     let output = checked(SourceId(0), text, Some(key));
     let hir = &output.hir.as_ref().unwrap().hir;
     let types = output.types.as_ref().unwrap();
@@ -828,7 +828,7 @@ fn checked_clause_fact_preserves_loop_order_and_outcome_uncertainty() {
         &["src".into(), "main.es".into()],
     )
     .unwrap();
-    let text = "module app; effect Gate { action approve() -> unit; action request() -> unit; } spec Safe: trace = Gate.approve >> Gate.request; flow main(ready: bool) -> unit ![Gate.approve, Gate.request] ~ Safe { while ready { perform Gate.approve(); perform Gate.request(); } }";
+    let text = "module app; effect Gate { action approve() -> unit; action request() -> unit; } spec Safe: trace = Gate::approve >> Gate::request; flow main(ready: bool) -> unit ![Gate::approve, Gate::request] ~ Safe { while ready { perform Gate::approve(); perform Gate::request(); } }";
     let mut source = SourceInput::anonymous(text);
     source.id = SourceId(0);
     let mut input = ProjectInput::single_source(source);
@@ -913,7 +913,7 @@ fn checked_permission_facts_keep_or_alternatives_separate() {
         &["src".into(), "main.es".into()],
     )
     .unwrap();
-    let text = "module app; effect Gate { action a() -> unit; action b() -> unit; } spec Safe: trace = +Gate.a | +Gate.b; flow main() -> unit ![Gate.a] ~ Safe { perform Gate.a(); }";
+    let text = "module app; effect Gate { action a() -> unit; action b() -> unit; } spec Safe: trace = +Gate::a | +Gate::b; flow main() -> unit ![Gate::a] ~ Safe { perform Gate::a(); }";
     let output = checked(SourceId(0), text, Some(key));
     let hir = &output.hir.as_ref().unwrap().hir;
     let types = output.types.as_ref().unwrap();
@@ -1022,7 +1022,7 @@ fn checked_permission_fact_retains_unknown_selector() {
         &["src".into(), "main.es".into()],
     )
     .unwrap();
-    let text = "module app; type Restricted; effect Gate { action request<T>() -> unit; action other() -> unit; } spec Safe: trace = +Gate.request<Restricted> | +Gate.other; flow main() -> unit ![Gate.request<_>] ~ Safe { perform Gate.request(); }";
+    let text = "module app; type Restricted; effect Gate { action request<T>() -> unit; action other() -> unit; } spec Safe: trace = +Gate::request<Restricted> | +Gate::other; flow main() -> unit ![Gate::request<_>] ~ Safe { perform Gate::request(); }";
     let mut source = SourceInput::anonymous(text);
     source.id = SourceId(0);
     let mut input = ProjectInput::single_source(source);
@@ -1118,7 +1118,7 @@ fn agent_trace_conformance_preserves_declared_and_callable_owners() {
         "agent Worker() -> i32 ~ Quiet { return 1; } impl agent Worker { flow helper() -> unit { return; } }",
     ] {
         let text = format!(
-            "module app; spec Quiet: trace = -Console.stdout_write; {declaration} flow main() -> unit {{ return; }}"
+            "module app; spec Quiet: trace = -Console::stdout_write; {declaration} flow main() -> unit {{ return; }}"
         );
         let output = checked(SourceId(0), &text, Some(key));
         let hir = &output.hir.as_ref().unwrap().hir;
@@ -1183,7 +1183,7 @@ fn inline_conformance_cannot_discard_its_source_identity() {
         &["src".into(), "main.es".into()],
     )
     .unwrap();
-    let text = "module app; effect Gate { action a() -> unit; } flow main() -> unit ![] ~ (-Gate.a) { return; }";
+    let text = "module app; effect Gate { action a() -> unit; } flow main() -> unit ![] ~ (-Gate::a) { return; }";
     let output = checked(SourceId(0), text, Some(key));
     let snapshots = [etas_effects::EffectSourceSnapshot {
         source: SourceId(0),
@@ -1259,7 +1259,7 @@ fn source_spec_instances_are_stable_and_require_source_identity() {
         &["src".into(), "main.es".into()],
     )
     .unwrap();
-    let text = "module app; effect Gate { action a() -> unit; } spec Safe: trace = +Gate.a; flow main() -> unit ![] ~ Safe { return; }";
+    let text = "module app; effect Gate { action a() -> unit; } spec Safe: trace = +Gate::a; flow main() -> unit ![] ~ Safe { return; }";
     let instance = |source, text: &str, key| {
         checked(source, text, key)
             .effects
@@ -1283,21 +1283,21 @@ fn source_spec_instances_are_stable_and_require_source_identity() {
         instance(SourceId(0), &format!("{text}\n"), Some(key))
     );
     assert_eq!(instance(SourceId(0), text, None), None);
-    let inline = "module app; effect Gate { action a() -> unit; } flow main() -> unit ![] ~ (-Gate.a) { return; }";
+    let inline = "module app; effect Gate { action a() -> unit; } flow main() -> unit ![] ~ (-Gate::a) { return; }";
     assert!(instance(SourceId(0), inline, Some(key)).is_some());
     assert_eq!(
         instance(SourceId(0), inline, Some(key)),
         instance(SourceId(17), inline, Some(key))
     );
-    let generic = "module app; effect Probe { action read<T>(value: T) -> unit; } spec NoProbe<R>: trace = -Probe.read<R>; flow main() -> unit ![] ~ NoProbe<i32> { return; }";
+    let generic = "module app; effect Probe { action read<T>(value: T) -> unit; } spec NoProbe<R>: trace = -Probe::read<R>; flow main() -> unit ![] ~ NoProbe<i32> { return; }";
     let generic_id = instance(SourceId(0), generic, Some(key));
     assert!(generic_id.is_some());
     assert_eq!(generic_id, instance(SourceId(17), generic, Some(key)));
-    let symbolic = "module app; effect Probe { action read<T>(value: T) -> unit; } spec NoProbe<R>: trace = -Probe.read<R>; flow check<T>() -> unit ![] ~ NoProbe<T> { return; } flow main() -> unit { return; }";
+    let symbolic = "module app; effect Probe { action read<T>(value: T) -> unit; } spec NoProbe<R>: trace = -Probe::read<R>; flow check<T>() -> unit ![] ~ NoProbe<T> { return; } flow main() -> unit { return; }";
     let symbolic_id = instance(SourceId(0), symbolic, Some(key));
     assert!(symbolic_id.is_some());
     assert_eq!(symbolic_id, instance(SourceId(17), symbolic, Some(key)));
-    let agent_impl = "module app; effect Probe { action read<T>(value: T) -> unit; } spec NoProbe<R>: trace = -Probe.read<R>; agent Worker; impl agent Worker ~ NoProbe<i32> { flow run() -> i32 { return 1; } } flow main() -> unit { return; }";
+    let agent_impl = "module app; effect Probe { action read<T>(value: T) -> unit; } spec NoProbe<R>: trace = -Probe::read<R>; agent Worker; impl agent Worker ~ NoProbe<i32> { flow run() -> i32 { return 1; } } flow main() -> unit { return; }";
     let impl_id = instance(SourceId(0), agent_impl, Some(key));
     assert!(impl_id.is_some());
     assert_eq!(impl_id, instance(SourceId(17), agent_impl, Some(key)));
@@ -1311,7 +1311,7 @@ fn agent_impl_trace_instances_preserve_distinct_checked_generic_arguments() {
         &["src".into(), "main.es".into()],
     )
     .unwrap();
-    let source = "module app; effect Probe { action read<T>(value: T) -> unit; } spec NoProbe<R>: trace = -Probe.read<R>; agent First; impl agent First ~ NoProbe<i32> { flow run() -> i32 { return 1; } } agent Second; impl agent Second ~ NoProbe<bool> { flow run() -> i32 { return 2; } } agent Third; impl agent Third ~ NoProbe<Array<i32>> { flow run() -> i32 { return 3; } } flow main() -> unit { return; }";
+    let source = "module app; effect Probe { action read<T>(value: T) -> unit; } spec NoProbe<R>: trace = -Probe::read<R>; agent First; impl agent First ~ NoProbe<i32> { flow run() -> i32 { return 1; } } agent Second; impl agent Second ~ NoProbe<bool> { flow run() -> i32 { return 2; } } agent Third; impl agent Third ~ NoProbe<Array<i32>> { flow run() -> i32 { return 3; } } flow main() -> unit { return; }";
     let identities = |source_id| {
         checked(source_id, source, Some(key))
             .effects
@@ -1341,7 +1341,7 @@ fn local_clause_ids_follow_source_identity_not_session_ids_or_expansion_order() 
         &["src".into(), "main.es".into()],
     )
     .unwrap();
-    let text = "module app; effect Gate { action a() -> unit; action b() -> unit; action c() -> unit; } spec Safe: trace = (+Gate.a | +Gate.b) & -Gate.c; flow main() -> unit ![] ~ Safe { return; }";
+    let text = "module app; effect Gate { action a() -> unit; action b() -> unit; action c() -> unit; } spec Safe: trace = (+Gate::a | +Gate::b) & -Gate::c; flow main() -> unit ![] ~ Safe { return; }";
     let first = clauses(SourceId(0), text, Some(key));
     let second = clauses(SourceId(17), text, Some(key));
     assert_eq!(first, second);
@@ -1361,7 +1361,7 @@ fn local_clause_ids_follow_source_identity_not_session_ids_or_expansion_order() 
 #[test]
 fn incremental_check_recomputes_clause_ids_when_source_identity_changes() {
     let mut source = SourceInput::anonymous(
-        "module app; effect Gate { action a() -> unit; } spec Safe: trace = +Gate.a; flow main() -> unit ![] ~ Safe { return; }",
+        "module app; effect Gate { action a() -> unit; } spec Safe: trace = +Gate::a; flow main() -> unit ![] ~ Safe { return; }",
     );
     source.id = SourceId(0);
     let mut input = ProjectInput::single_source(source);
@@ -1443,7 +1443,7 @@ fn generic_spec_instances_preserve_canonical_arguments_and_symbolic_owners() {
         &["src".into(), "main.es".into()],
     )
     .unwrap();
-    let text = "module app; effect Probe { action read<T>(value: T) -> unit; } spec NoProbe<R>: trace = -Probe.read<R>; flow first() -> unit ![] ~ NoProbe<i32> { return; } flow same() -> unit ![] ~ NoProbe<i32> { return; } flow different() -> unit ![] ~ NoProbe<bool> { return; } flow left<T>() -> unit ![] ~ NoProbe<T> { return; } flow right<T>() -> unit ![] ~ NoProbe<T> { return; } flow main() -> unit { return; }";
+    let text = "module app; effect Probe { action read<T>(value: T) -> unit; } spec NoProbe<R>: trace = -Probe::read<R>; flow first() -> unit ![] ~ NoProbe<i32> { return; } flow same() -> unit ![] ~ NoProbe<i32> { return; } flow different() -> unit ![] ~ NoProbe<bool> { return; } flow left<T>() -> unit ![] ~ NoProbe<T> { return; } flow right<T>() -> unit ![] ~ NoProbe<T> { return; } flow main() -> unit { return; }";
     let project = checked(SourceId(0), text, Some(key));
     let hir = &project.hir.as_ref().unwrap().hir;
     let facts = &project
@@ -1587,7 +1587,7 @@ fn generic_spec_instances_preserve_canonical_arguments_and_symbolic_owners() {
 #[test]
 fn imported_source_spec_alias_uses_the_declaration_identity() {
     let app_text = "module app; import lib.safe.Safe as S; import lib.safe.Safe as Direct; flow first() -> unit ![] ~ S { return; } flow main() -> unit ![] ~ Direct { return; }";
-    let lib_text = "module lib.safe; public spec Safe: trace = -Console.stdout_write;";
+    let lib_text = "module lib.safe; public spec Safe: trace = -Console::stdout_write;";
     let app = SourceInput::anonymous(app_text);
     let mut lib = SourceInput::anonymous(lib_text);
     lib.id = SourceId(1);
@@ -1768,7 +1768,7 @@ fn imported_source_spec_alias_uses_the_declaration_identity() {
 #[test]
 fn imported_generic_spec_identity_is_shared_by_flow_and_agent_impl_aliases() {
     let app_text = "module app; import lib.safe.Safe as S; import lib.safe.Safe as Direct; import lib.bridge.Exported as E; flow first() -> unit ![] ~ S<i32> { return; } agent Worker; impl agent Worker ~ Direct<i32> { flow run() -> i32 { return 1; } } flow through() -> unit ![] ~ E<i32> { return; } flow different() -> unit ![] ~ S<bool> { return; } flow main() -> unit { return; }";
-    let lib_text = "module lib.safe; public spec Safe<R>: trace = -Console.stdout_write;";
+    let lib_text = "module lib.safe; public spec Safe<R>: trace = -Console::stdout_write;";
     let bridge_text = "module lib.bridge; public import lib.safe.Safe as Exported;";
     let app = SourceInput::anonymous(app_text);
     let mut lib = SourceInput::anonymous(lib_text);
@@ -1885,7 +1885,7 @@ fn generic_spec_accepts_closed_structural_type_binding_identity() {
         &["src".into(), "main.es".into()],
     )
     .unwrap();
-    let text = "module app; effect Probe { action read<T>(value: T) -> unit; } spec NoProbe<R>: trace = -Probe.read<R>; flow first() -> unit ![] ~ NoProbe<Array<i32>> { return; } flow main() -> unit { return; }";
+    let text = "module app; effect Probe { action read<T>(value: T) -> unit; } spec NoProbe<R>: trace = -Probe::read<R>; flow first() -> unit ![] ~ NoProbe<Array<i32>> { return; } flow main() -> unit { return; }";
     let output = checked(SourceId(0), text, Some(key));
     let hir = &output.hir.as_ref().unwrap().hir;
     let source_arg = hir
@@ -1983,7 +1983,7 @@ fn generic_spec_accepts_closed_structural_type_binding_identity() {
     )
     .unwrap();
     assert_eq!(actual, expected);
-    let unresolved = "module app; effect Probe { action read<T>(value: T) -> unit; } spec NoProbe<R>: trace = -Probe.read<R>; flow check<T>() -> unit ![] ~ NoProbe<Array<T>> { return; } flow main() -> unit { return; }";
+    let unresolved = "module app; effect Probe { action read<T>(value: T) -> unit; } spec NoProbe<R>: trace = -Probe::read<R>; flow check<T>() -> unit ![] ~ NoProbe<Array<T>> { return; } flow main() -> unit { return; }";
     let output = checked(SourceId(0), unresolved, Some(key));
     let effects = output.effects.unwrap();
     let instance = effects

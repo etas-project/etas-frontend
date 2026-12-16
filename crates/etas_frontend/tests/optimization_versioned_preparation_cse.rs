@@ -75,8 +75,8 @@ fn commoned_generic_method_calls_reconcile_checked_call_facts() {
     let checked = compile(
         r#"
 flow main() -> bool {
-    let first: Range<u64> = Range.closed(0, 18446744073709551615);
-    let same: Range<u64> = Range.closed(0, 18446744073709551615);
+    let first: Range<u64> = Range::closed(0, 18446744073709551615);
+    let same: Range<u64> = Range::closed(0, 18446744073709551615);
     return first == same;
 }
 "#,

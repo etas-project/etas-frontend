@@ -16,7 +16,7 @@ impl Frame {
 }
 type Screen = { base: Frame, editor: Frame, status: Frame };
 impl Screen {
-    flow new(base: Frame) -> Screen { return Screen { base, editor = Frame.empty(), status = Frame.empty() }; }
+    flow new(base: Frame) -> Screen { return Screen { base, editor = Frame::empty(), status = Frame::empty() }; }
     flow snapshot(self) -> Frame { return self.base.with_layers(self.editor, self.status); }
 }
 type Range = { indices: Array<usize> };
@@ -35,7 +35,7 @@ impl Selection {
 }
 flow main(args: Array<string>) -> i32 {
     let base = Frame { body = Some(Viewport { source = NativeRows {} }), layers = [] };
-    let screen = Screen.new(base);
+    let screen = Screen::new(base);
     let selection = Selection { retained = Some(Range { indices = [0] }) };
     if selection.present(screen) != "synthetic" { abort("screen source forwarding failed"); }
     return 0;

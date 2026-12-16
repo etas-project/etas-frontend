@@ -213,7 +213,7 @@ fn flow_candidate_with_unknown_trace_selector_is_not_accepted() {
 type Restricted;
 effect Gate {{ action request<T>() -> unit; }}
 spec Safe: trace = {constraint};
-flow normalize() -> unit ![Gate.request<_>] ~ Safe {{ return; }}
+flow normalize() -> unit ![Gate::request<_>] ~ Safe {{ return; }}
 flow inspect() -> unit {{ let definition = ^normalize; return; }}"#,
         ));
         let original = store.reflect_flow(expr).unwrap();
@@ -222,7 +222,7 @@ flow inspect() -> unit {{ let definition = ^normalize; return; }}"#,
                 &original,
                 store
                     .syntax_operations()
-                    .parse_body("perform Gate.request(); return;")
+                    .parse_body("perform Gate::request(); return;")
                     .unwrap(),
             )
             .unwrap();
@@ -252,7 +252,7 @@ flow inspect() -> unit {{ let definition = ^normalize; return; }}"#,
 fn flow_candidate_cannot_hide_callback_requests_behind_an_empty_effect_row() {
     let (store, expr) = definitions_from(
         r#"module app;
-spec Safe: trace = -Console.stdout_write;
+spec Safe: trace = -Console::stdout_write;
 flow normalize(callback: () -> unit ![]) -> unit ![] ~ Safe { return; }
 flow inspect() -> unit { let definition = ^normalize; return; }"#,
     );
@@ -342,11 +342,11 @@ flow inspect() -> unit { let definition = ^normalize; return; }
 
 #[test]
 fn unchanged_flow_with_an_intercepted_callback_can_be_recompiled() {
-    let body = r#"handle { f(); } with { Console.stdout_write(_) => { resume; } }; return;"#;
+    let body = r#"handle { f(); } with { Console::stdout_write(_) => { resume; } }; return;"#;
     let (store, expr) = definitions_from(
         r#"module app;
-flow normalize(f: () -> unit ![Console.stdout_write]) -> unit ![] {
-    handle { f(); } with { Console.stdout_write(_) => { resume; } };
+flow normalize(f: () -> unit ![Console::stdout_write]) -> unit ![] {
+    handle { f(); } with { Console::stdout_write(_) => { resume; } };
     return;
 }
 flow inspect() -> unit { let definition = ^normalize; return; }"#,
@@ -381,7 +381,7 @@ fn callback_with_empty_escaping_row_can_still_be_intercepted_by_handler() {
     let (store, expr) = definitions_from(
         r#"module app;
 flow normalize(f: () -> unit ![]) -> unit ![] {
-    handle { f(); } with { Console.stdout_write(_) => { resume; } };
+    handle { f(); } with { Console::stdout_write(_) => { resume; } };
     return;
 }
 flow inspect() -> unit { let definition = ^normalize; return; }"#,
@@ -393,7 +393,7 @@ flow inspect() -> unit { let definition = ^normalize; return; }"#,
             store
                 .syntax_operations()
                 .parse_body(
-                    "handle { f(); } with { Console.stdout_write(_) => { finish (); } }; return;",
+                    "handle { f(); } with { Console::stdout_write(_) => { finish (); } }; return;",
                 )
                 .unwrap(),
         )
@@ -423,8 +423,8 @@ fn callback_effectful_handler_preserves_arm_trace_order() {
         r#"module app;
 import std.io.{println, eprintln};
 effect Choice { action decide() -> unit; }
-flow normalize(f: () -> unit ![Choice.decide]) -> unit ![] {
-    handle { f(); } with { Choice.decide() => { println("a")?; eprintln("b")?; resume; } };
+flow normalize(f: () -> unit ![Choice::decide]) -> unit ![] {
+    handle { f(); } with { Choice::decide() => { println("a")?; eprintln("b")?; resume; } };
     return;
 }
 flow inspect() -> unit { let definition = ^normalize; return; }"#,
@@ -445,11 +445,11 @@ flow inspect() -> unit { let definition = ^normalize; return; }"#,
             .unwrap()
     };
     let same = report_for(
-        "handle { f(); } with { Choice.decide() => { println(\"a\")?; eprintln(\"b\")?; resume; } }; return;",
+        "handle { f(); } with { Choice::decide() => { println(\"a\")?; eprintln(\"b\")?; resume; } }; return;",
     );
     assert_eq!(same.status, CheckStatus::Accepted, "{same:?}");
     let reordered = report_for(
-        "handle { f(); } with { Choice.decide() => { eprintln(\"b\")?; println(\"a\")?; resume; } }; return;",
+        "handle { f(); } with { Choice::decide() => { eprintln(\"b\")?; println(\"a\")?; resume; } }; return;",
     );
     assert_ne!(reordered.status, CheckStatus::Accepted, "{reordered:?}");
     assert!(
@@ -467,8 +467,8 @@ fn callback_handler_contract_preserves_mixed_resume_and_finish_arms() {
         r#"module app;
 flow normalize(f: () -> unit ![]) -> unit ![] {
     handle { f(); } with {
-        Console.stdout_write(_) => { finish (); }
-        Console.stderr_write(_) => { resume; }
+        Console::stdout_write(_) => { finish (); }
+        Console::stderr_write(_) => { resume; }
     };
     return;
 }
@@ -490,11 +490,11 @@ flow inspect() -> unit { let definition = ^normalize; return; }"#,
             .unwrap()
     };
     let same = report_for(
-        "handle { f(); } with { Console.stdout_write(_) => { finish (); } Console.stderr_write(_) => { resume; } }; return;",
+        "handle { f(); } with { Console::stdout_write(_) => { finish (); } Console::stderr_write(_) => { resume; } }; return;",
     );
     assert_eq!(same.status, CheckStatus::Accepted, "{same:?}");
     let changed = report_for(
-        "handle { f(); } with { Console.stdout_write(_) => { resume; } Console.stderr_write(_) => { finish (); } }; return;",
+        "handle { f(); } with { Console::stdout_write(_) => { resume; } Console::stderr_write(_) => { finish (); } }; return;",
     );
     assert_ne!(changed.status, CheckStatus::Accepted, "{changed:?}");
     assert!(
@@ -512,7 +512,7 @@ fn callback_finish_contract_preserves_control_and_rejects_skipped_continuation()
         r#"module app;
 import std.io.println;
 flow normalize(f: () -> unit ![]) -> unit ![] {
-    handle { f(); } with { Console.stdout_write(_) => { finish (); } };
+    handle { f(); } with { Console::stdout_write(_) => { finish (); } };
     return;
 }
 flow inspect() -> unit { let definition = ^normalize; return; }"#,
@@ -533,10 +533,10 @@ flow inspect() -> unit { let definition = ^normalize; return; }"#,
             .unwrap()
     };
     let unchanged =
-        report_for("handle { f(); } with { Console.stdout_write(_) => { finish (); } }; return;");
+        report_for("handle { f(); } with { Console::stdout_write(_) => { finish (); } }; return;");
     assert_eq!(unchanged.status, CheckStatus::Accepted, "{unchanged:?}");
     let changed =
-        report_for("handle { f(); } with { Console.stdout_write(_) => { resume; } }; return;");
+        report_for("handle { f(); } with { Console::stdout_write(_) => { resume; } }; return;");
     assert_ne!(changed.status, CheckStatus::Accepted, "{changed:?}");
     assert!(
         changed
@@ -546,7 +546,7 @@ flow inspect() -> unit { let definition = ^normalize; return; }"#,
         "{changed:?}"
     );
     let skipped = report_for(
-        "handle { f(); println(\"skipped\")?; } with { Console.stdout_write(_) => { finish (); } }; return;",
+        "handle { f(); println(\"skipped\")?; } with { Console::stdout_write(_) => { finish (); } }; return;",
     );
     assert_ne!(skipped.status, CheckStatus::Accepted, "{skipped:?}");
 }
@@ -556,7 +556,7 @@ fn changing_the_intercepted_action_changes_the_frozen_callback_contract() {
     let (store, expr) = definitions_from(
         r#"module app;
 flow normalize(f: () -> unit ![]) -> unit ![] {
-    handle { f(); } with { Console.stdout_write(_) => { resume; } };
+    handle { f(); } with { Console::stdout_write(_) => { resume; } };
     return;
 }
 flow inspect() -> unit { let definition = ^normalize; return; }"#,
@@ -568,7 +568,7 @@ flow inspect() -> unit { let definition = ^normalize; return; }"#,
             store
                 .syntax_operations()
                 .parse_body(
-                    "handle { f(); } with { Console.stderr_write(_) => { resume; } }; return;",
+                    "handle { f(); } with { Console::stderr_write(_) => { resume; } }; return;",
                 )
                 .unwrap(),
         )
@@ -598,8 +598,8 @@ fn changing_non_unit_resume_value_is_not_treated_as_a_unit_transformer() {
     let (store, expr) = definitions_from(
         r#"module app;
 effect Choice { action decide() -> bool; }
-flow normalize(f: () -> unit ![Choice.decide]) -> unit ![] {
-    handle { f(); } with { Choice.decide() => { resume true; } };
+flow normalize(f: () -> unit ![Choice::decide]) -> unit ![] {
+    handle { f(); } with { Choice::decide() => { resume true; } };
     return;
 }
 flow inspect() -> unit { let definition = ^normalize; return; }"#,
@@ -611,7 +611,7 @@ flow inspect() -> unit { let definition = ^normalize; return; }"#,
             store
                 .syntax_operations()
                 .parse_body(
-                    "handle { f(); } with { Choice.decide() => { resume false; } }; return;",
+                    "handle { f(); } with { Choice::decide() => { resume false; } }; return;",
                 )
                 .unwrap(),
         )
@@ -682,8 +682,8 @@ flow inspect() -> unit { let definition = ^normalize; return; }"#,
 fn branch_before_callback_does_not_discard_unproved_host_outcomes() {
     let (store, expr) = definitions_from(
         r#"module app;
-flow normalize(flag: bool, f: () -> unit ![]) -> unit ![Console.stdout_write, Console.stderr_write] {
-    if flag { perform Console.stdout_write("a"); } else { perform Console.stderr_write("b"); }
+flow normalize(flag: bool, f: () -> unit ![]) -> unit ![Console::stdout_write, Console::stderr_write] {
+    if flag { perform Console::stdout_write("a"); } else { perform Console::stderr_write("b"); }
     f();
     return;
 }
@@ -691,7 +691,7 @@ flow inspect() -> unit { let definition = ^normalize; return; }"#,
     );
     let original = store.reflect_flow(expr).unwrap();
     let body = store.syntax_operations().parse_body(
-        "if flag { perform Console.stdout_write(\"a\"); } else { perform Console.stderr_write(\"b\"); } f(); return;",
+        "if flag { perform Console::stdout_write(\"a\"); } else { perform Console::stderr_write(\"b\"); } f(); return;",
     ).unwrap();
     let draft = store.with_body(&original, body).unwrap();
     let overlay = store
@@ -719,8 +719,8 @@ fn unchanged_boolean_resume_value_preserves_callback_contract() {
     let (store, expr) = definitions_from(
         r#"module app;
 effect Choice { action decide() -> bool; }
-flow normalize(f: () -> unit ![Choice.decide]) -> unit ![] {
-    handle { f(); } with { Choice.decide() => { resume true; } };
+flow normalize(f: () -> unit ![Choice::decide]) -> unit ![] {
+    handle { f(); } with { Choice::decide() => { resume true; } };
     return;
 }
 flow inspect() -> unit { let definition = ^normalize; return; }"#,
@@ -728,7 +728,7 @@ flow inspect() -> unit { let definition = ^normalize; return; }"#,
     let original = store.reflect_flow(expr).unwrap();
     let body = store
         .syntax_operations()
-        .parse_body("handle { f(); } with { Choice.decide() => { resume true; } }; return;")
+        .parse_body("handle { f(); } with { Choice::decide() => { resume true; } }; return;")
         .unwrap();
     let draft = store.with_body(&original, body).unwrap();
     let overlay = store
@@ -1009,7 +1009,7 @@ flow prepare() -> unit { normalize<bool>(true); return; }
         .reflect_callable_application(expression, &selected, Default::default())
         .unwrap();
     let body_source = if wider_interface {
-        "let definition: CallableDef<(U) -> U ![Console.stdout_write]> = ^helper; return value;"
+        "let definition: CallableDef<(U) -> U ![Console::stdout_write]> = ^helper; return value;"
     } else {
         "let definition: CallableDef<(U) -> U ![]> = ^helper; return value;"
     };

@@ -126,7 +126,7 @@ fn recursive_tree_and_positional_constructors() {
 module app;
 enum Tree<T> { Leaf(T), Branch(Tree<T>, Tree<T>), }
 flow main() -> Tree<i32> {
-    return Tree.Branch(Tree.Leaf(1), Tree.Leaf(2));
+    return Tree::Branch(Tree::Leaf(1), Tree::Leaf(2));
 }
 "#,
     );
@@ -160,10 +160,10 @@ module app;
 enum Response { Success(string), Failure { code: i32, message: string }, }
 flow main() -> string {
     let message = "unavailable";
-    let response = Response.Failure { code = 503, message };
+    let response = Response::Failure { code = 503, message };
     return match response {
-        Response.Success(text) => text,
-        Response.Failure { code: _, message } => message,
+        Response::Success(text) => text,
+        Response::Failure { code: _, message } => message,
     };
 }
 "#,
@@ -192,8 +192,8 @@ fn enum_rejects_invalid_fields_and_payload_style() {
 #[test]
 fn match_checks_payload_coverage_and_reports_redundant_arms() {
     for body in [
-        "return match value { Choice.A(1) => 1, Choice.B => 2 };",
-        "match value { Choice.A(1) => { return 1; }, Choice.B => { return 2; } } return 0;",
+        "return match value { Choice::A(1) => 1, Choice::B => 2 };",
+        "match value { Choice::A(1) => { return 1; }, Choice::B => { return 2; } } return 0;",
     ] {
         let output = check(&format!(
             "enum Choice {{ A(i32), B }} flow f(value: Choice) -> i32 {{ {body} }}"
@@ -208,7 +208,7 @@ fn match_checks_payload_coverage_and_reports_redundant_arms() {
         );
     }
     let output = check(
-        "enum Choice { A(bool), B } flow f(value: Choice) -> i32 { return match value { Choice.A(true) => 1, Choice.A(false) => 2, Choice.B => 3, _ => 4 }; }",
+        "enum Choice { A(bool), B } flow f(value: Choice) -> i32 { return match value { Choice::A(true) => 1, Choice::A(false) => 2, Choice::B => 3, _ => 4 }; }",
     );
     assert_eq!(output.diagnostics.len(), 1, "{:?}", output.diagnostics);
     assert_eq!(output.diagnostics[0].severity, etas_core::Severity::Warning);
@@ -239,12 +239,12 @@ fn named_patterns_require_exact_fields_and_correct_payload_types() {
 #[test]
 fn generic_named_payload_and_recursive_alias_boundaries() {
     let output = check(
-        "enum Tree<T> { Leaf { value: T }, Branch(Tree<T>, Tree<T>) } alias IntTree = Tree<i32>; flow f() -> IntTree { return Tree.Leaf { value = 1 }; }",
+        "enum Tree<T> { Leaf { value: T }, Branch(Tree<T>, Tree<T>) } alias IntTree = Tree<i32>; flow f() -> IntTree { return Tree::Leaf { value = 1 }; }",
     );
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     for source in [
-        "enum Tree<T> { Leaf { value: T } } flow f() -> Tree<i32> { return Tree.Leaf { value = true }; }",
-        "enum Tree<T> { Leaf(T) } flow f() -> Tree<i32> { return Tree.Leaf(true); }",
+        "enum Tree<T> { Leaf { value: T } } flow f() -> Tree<i32> { return Tree::Leaf { value = true }; }",
+        "enum Tree<T> { Leaf(T) } flow f() -> Tree<i32> { return Tree::Leaf(true); }",
         "alias A = Array<B>; alias B = Option<A>; flow f(x: A) -> unit { return; }",
         "enum E { A, A } flow f() -> unit { return; }",
         "enum E { A { x: i32, x: bool } } flow f() -> unit { return; }",
@@ -263,12 +263,12 @@ fn generic_named_payload_and_recursive_alias_boundaries() {
 #[test]
 fn coverage_preserves_payload_correlations_and_terminates_for_recursive_types() {
     let output = check(
-        "enum Pair { P(bool, bool) } flow f(x: Pair) -> unit { match x { Pair.P(true, true) => { return; }, Pair.P(false, false) => { return; } } }",
+        "enum Pair { P(bool, bool) } flow f(x: Pair) -> unit { match x { Pair::P(true, true) => { return; }, Pair::P(false, false) => { return; } } }",
     );
     assert!(output.diagnostics.iter().any(|d| d.code
         == etas_core::DiagnosticCode::Type(etas_core::TypeDiagnosticCode::NonExhaustiveMatch)));
     let output = check(
-        "enum Chain { End, Next(Chain) } flow f(x: Chain) -> unit { match x { Chain.End => { return; }, Chain.Next(Chain.End) => { return; } } }",
+        "enum Chain { End, Next(Chain) } flow f(x: Chain) -> unit { match x { Chain::End => { return; }, Chain::Next(Chain::End) => { return; } } }",
     );
     assert!(output.diagnostics.iter().any(|d| d.code
         == etas_core::DiagnosticCode::Type(etas_core::TypeDiagnosticCode::NonExhaustiveMatch)));

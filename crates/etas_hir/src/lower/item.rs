@@ -621,6 +621,7 @@ impl LowerCtx {
         // The receiver binds a method-local Self, not an extra public spec argument.
         let receiver_type = receiver.map(|param| ast::TypeExpr::Path {
             path: ast::Path {
+                member: false,
                 segments: vec![ast::Name {
                     text: "Self".into(),
                     span: param.span,
@@ -640,6 +641,7 @@ impl LowerCtx {
                 kind: ast::TypeParamKind::Type,
                 bounds: vec![ast::TypeParamBound {
                     path: ast::Path {
+                        member: false,
                         segments: vec![spec.name.clone()],
                         span: spec.name.span,
                     },
@@ -648,6 +650,7 @@ impl LowerCtx {
                         .iter()
                         .map(|param| ast::TypeExpr::Path {
                             path: ast::Path {
+                                member: false,
                                 segments: vec![param.name.clone()],
                                 span: param.name.span,
                             },

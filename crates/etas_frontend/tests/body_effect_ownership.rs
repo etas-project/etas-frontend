@@ -268,11 +268,11 @@ fn body_effect_payload_and_capacity_scale_with_local_facts() {
 const NESTED: &str = r#"
 module main;
 effect Gate { action request() -> i32; }
-public let H: ![Gate => []] = handler { Gate.request() => { resume 7; } };
+public let H: ![Gate => []] = handler { Gate::request() => { resume 7; } };
 public flow nested() -> i32 {
     let later = () => {
-        let local: ![Gate => []] = handler { Gate.request() => { resume 8; } };
-        return perform Gate.request() with local;
+        let local: ![Gate => []] = handler { Gate::request() => { resume 8; } };
+        return perform Gate::request() with local;
     };
     return later();
 }

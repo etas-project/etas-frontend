@@ -8,7 +8,7 @@ fn project(facade: &str, imports: &str, call: &str) -> ProjectInput {
         "module app; {imports} flow main() -> i32 {{ {call} }}"
     )));
     for (id, source) in [
-        (1, "module lib.leaf; public effect Probe { action emit(text: string) -> unit; } public flow emit() -> i32 { perform Probe.emit(\"leaf\"); return 7; }".to_owned()),
+        (1, "module lib.leaf; public effect Probe { action emit(text: string) -> unit; } public flow emit() -> i32 { perform Probe::emit(\"leaf\"); return 7; }".to_owned()),
         (2, format!("module lib.facade; {facade}")),
         (3, "module lib.api; public import lib.facade.*;".to_owned()),
         (4, "module lib.unrelated; public flow emit() -> i32 { return 99; }".to_owned()),
@@ -51,7 +51,7 @@ fn source_enum_constructor_reexports_keep_generic_tuple_and_named_payloads() {
     let mut input = project(
         "public import lib.leaf.Reply.{Empty, Item, Named};",
         "import lib.leaf.Reply; import lib.api.{Empty, Item, Named};",
-        "let first: Reply<i32> = Item(7); let second: Reply<i32> = Named { value = 9 }; let empty: Reply<i32> = Empty; return match first { Reply.Item(value) => value, _ => 0 };",
+        "let first: Reply<i32> = Item(7); let second: Reply<i32> = Named { value = 9 }; let empty: Reply<i32> = Empty; return match first { Reply::Item(value) => value, _ => 0 };",
     );
     input.sources[1].text =
         "module lib.leaf; public enum Reply<T> { Empty, Item(T), Named { value: T }, }".into();
@@ -145,7 +145,7 @@ fn source_flow_reexport_specializes_inferred_generic_action_selectors() {
 module lib.leaf;
 public effect Probe { action emit<T>(value: T) -> unit; }
 public flow emit<T>(value: T) -> T {
-    perform Probe.emit<T>(value);
+    perform Probe::emit<T>(value);
     return value;
 }
 "#
@@ -186,7 +186,7 @@ flow main() -> i32 ~ Safe { return invoke(); }
     .into();
     input.sources[1]
         .text
-        .push_str(" public spec Safe: trace = -Probe.emit;");
+        .push_str(" public spec Safe: trace = -Probe::emit;");
     let spec_source = input.sources[1].text.clone();
     let output = Frontend.check_project(input);
     assert!(output.checked.is_none());
@@ -296,7 +296,7 @@ fn imported_record_fields_keep_their_defining_value_as_the_path_prefix() {
     let mut input = project(
         "public import lib.leaf.Data;",
         "import lib.api.Data;",
-        "return Data.count;",
+        "return Data::count;",
     );
     input.sources[1].text =
         "module lib.leaf; public type Row = { count: i32 }; public let Data = Row { count = 7 };"

@@ -9,7 +9,7 @@ import std.io.println;
 @tools([Emit])
 agent Pure() -> string { return "no inference"; }
 @tools([Emit])
-agent Worker() -> string { return perform infer<string>(Prompt.new()); }
+agent Worker() -> string { return perform infer<string>(Prompt::new()); }
 tool Emit() -> unit ![Console] { println("handled tool output")?; return; }
 flow main() -> string { return Worker(); }
 "#,
@@ -68,8 +68,8 @@ module app.main;
 import std.io.println;
 tool Emit() -> unit ![Console] { println("possible model tool request")?; return; }
 @tools([Emit])
-agent Worker() -> string { return perform infer<string>(Prompt.new()); }
-spec Quiet: trace = -Console.stdout_write;
+agent Worker() -> string { return perform infer<string>(Prompt::new()); }
+spec Quiet: trace = -Console::stdout_write;
 flow main() -> string ~ Quiet { return Worker(); }
 "#,
     )));

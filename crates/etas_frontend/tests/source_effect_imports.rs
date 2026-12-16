@@ -100,7 +100,7 @@ fn source_effect_actions_use_resolved_owner_identity_with_or_without_an_import_a
 fn aliased_source_action_payloads_are_checked_against_the_selected_declaration() {
     let output = Frontend.check_project(input(
         "Selected",
-        "flow main() -> unit ![Selected.emit] { perform Selected.emit(42); return; }",
+        "flow main() -> unit ![Selected::emit] { perform Selected::emit(42); return; }",
     ));
     assert!(output.checked.is_none());
     assert!(output.diagnostics.iter().any(|diagnostic| diagnostic.code
@@ -113,8 +113,8 @@ fn aliased_source_handler_matches_the_same_checked_action_as_perform() {
         "Selected",
         r#"
 flow main() -> unit {
-    handle { perform Selected.emit("hello"); } with {
-        Selected.emit(value) => { resume; }
+    handle { perform Selected::emit("hello"); } with {
+        Selected::emit(value) => { resume; }
     };
     return;
 }
@@ -152,12 +152,12 @@ public effect Device {
     action count() -> i32 ![];
 }
 public flow write() -> unit ![Error<IOError>] {
-    perform Device.write("hello");
+    perform Device::write("hello");
 }
 flow main() -> unit ![] {
-    handle { write(); perform Device.count(); } with {
-        Device.write(_) => { resume; }
-        Device.count() => { resume 7; }
+    handle { write(); perform Device::count(); } with {
+        Device::write(_) => { resume; }
+        Device::count() => { resume 7; }
     };
 }
 "#,
@@ -200,7 +200,7 @@ flow main() -> unit ![] {
 fn qualified_reexported_enum_keeps_its_identity_in_effect_arguments() {
     let mut project = ProjectInput::single_source(SourceInput::anonymous(
         "module app; public flow main(value: facade.Failure) -> unit ![Error<facade.Failure>] {
-            handle { () } with { Error<facade.Failure>.raise(error) => { finish (); } };
+            handle { () } with { Error<facade.Failure>::raise(error) => { finish (); } };
             return;
         }",
     ));
@@ -244,7 +244,7 @@ flow emit() -> i32 { return 42; }
 flow main() -> unit {
     handle {
         perform emit("short");
-        perform Again.emit("qualified");
+        perform Again::emit("qualified");
     } with {
         emit(value) => { resume; }
     };
@@ -278,8 +278,8 @@ fn short_action_ambiguity_is_independent_of_payload_and_handler() {
         "Left",
         r#"
 import dep.right.Device as Right;
-flow main() -> unit ![Left.emit] {
-    handle { perform emit("hello"); } with { Left.emit(value) => { resume; } };
+flow main() -> unit ![Left::emit] {
+    handle { perform emit("hello"); } with { Left::emit(value) => { resume; } };
     return;
 }
 "#,

@@ -136,7 +136,7 @@ fn retained_flow_includes_its_trailing_handler_in_format_and_relocation() {
     let source = SourceFile::new(
         SourceId(95),
         None,
-        "flow value() -> i32 { return 1; } with { Error<i32>.raise(_) => { finish 2; } }",
+        "flow value() -> i32 { return 1; } with { Error<i32>::raise(_) => { finish 2; } }",
     );
     let parsed = Arc::new(etas_syntax::parse_program(source.clone()));
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);

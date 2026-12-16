@@ -1,12 +1,12 @@
 module app.main;
 
 effect Probe { action hit<T>() -> unit; }
-spec Read<T> { flow read(self) -> T ![Probe.hit<T>]; }
+spec Read<T> { flow read(self) -> T ![Probe::hit<T>]; }
 type Container<T> = { value: T };
 
 impl Container<T> ~ Read<T> {
-    public flow read(self) -> T ![Probe.hit<T>] {
-        perform Probe.hit<T>();
+    public flow read(self) -> T ![Probe::hit<T>] {
+        perform Probe::hit<T>();
         return self.value;
     }
 }

@@ -583,7 +583,19 @@ impl Parser<'_> {
             };
         }
         if let Some(token) = self.eat_open_punct(Punct::LParen) {
-            let elems = self.comma_list(Punct::RParen, |this| this.pattern());
+            if let Some(end) = self.cursor.eat_punct(Punct::RParen) {
+                return Pattern::Tuple {
+                    elems: Vec::new(),
+                    span: token.span.cover(end.span),
+                };
+            }
+            let first = self.pattern();
+            if self.cursor.eat_punct(Punct::Comma).is_none() {
+                self.expect_punct(Punct::RParen, "expected `)` after grouped pattern");
+                return first;
+            }
+            let mut elems = vec![first];
+            elems.extend(self.comma_list(Punct::RParen, |this| this.pattern()));
             let end = self.expect_punct(Punct::RParen, "expected `)` after tuple pattern");
             return Pattern::Tuple {
                 elems,
@@ -640,7 +652,13 @@ impl Parser<'_> {
             _ => {}
         }
         if self.cursor.at_ident_like() {
-            let path = self.path();
+            let mut path = self.path();
+            if self.cursor.at_punct(Punct::ColonColon)
+                && self.cursor.nth(1).kind.is_ident_like()
+                && self.slice(self.cursor.nth(1).span) != "_"
+            {
+                self.member_name(&mut path);
+            }
             if self.cursor.at_punct(Punct::LBrace) {
                 return self.record_pattern(Some(path));
             }

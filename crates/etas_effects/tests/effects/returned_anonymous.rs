@@ -51,16 +51,16 @@ module app;
 flow wrap<effect E>(callback: () -> unit ![E]) -> (() -> unit ![E]) {
     return () => { callback(); return; };
 }
-flow first(depth: i32) -> (() -> unit ![Console.stdout_write]) {
-    if depth == 0 { return () => { perform Console.stdout_write("recursive"); return; }; }
+flow first(depth: i32) -> (() -> unit ![Console::stdout_write]) {
+    if depth == 0 { return () => { perform Console::stdout_write("recursive"); return; }; }
     return wrap(second(depth - 1));
 }
-flow second(depth: i32) -> (() -> unit ![Console.stdout_write]) {
-    if depth == 0 { return () => { perform Console.stdout_write("recursive"); return; }; }
+flow second(depth: i32) -> (() -> unit ![Console::stdout_write]) {
+    if depth == 0 { return () => { perform Console::stdout_write("recursive"); return; }; }
     return wrap(first(depth - 1));
 }
-spec NoStdout: trace = -Console.stdout_write;
-flow main(depth: i32) -> unit ![Console.stdout_write] ~ NoStdout { first(depth)(); return; }
+spec NoStdout: trace = -Console::stdout_write;
+flow main(depth: i32) -> unit ![Console::stdout_write] ~ NoStdout { first(depth)(); return; }
 "#;
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::anonymous(source));
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
@@ -106,14 +106,14 @@ fn a_recursive_factory_cannot_hide_an_unavailable_callback_branch() {
 module app;
 effect Factory { action callback() -> (() -> unit ![]); }
 flow wrap(callback: () -> unit ![]) -> (() -> unit ![]) { return () => { callback(); return; }; }
-flow chain(depth: i32, unknown: bool) -> (() -> unit ![]) ![Factory.callback] {
+flow chain(depth: i32, unknown: bool) -> (() -> unit ![]) ![Factory::callback] {
     if depth == 0 {
-        if unknown { return perform Factory.callback(); }
+        if unknown { return perform Factory::callback(); }
         return () => { return; };
     }
     return wrap(chain(depth - 1, unknown));
 }
-flow main(depth: i32, unknown: bool) -> unit ![Factory.callback] { chain(depth, unknown)(); return; }
+flow main(depth: i32, unknown: bool) -> unit ![Factory::callback] { chain(depth, unknown)(); return; }
 "#,
     ));
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
@@ -192,7 +192,7 @@ fn an_anonymous_return_in_an_if_branch_cannot_be_hidden_from_a_trace_spec() {
         r#"
 module app;
 import std.io.{println, eprintln};
-spec NoStdout: trace = -Console.stdout_write;
+spec NoStdout: trace = -Console::stdout_write;
 flow choose(flag: bool) -> (() -> unit ![]) {
     if flag { let selected = () => { println("denied")?; return; }; return selected; }
     return () => { eprintln("allowed")?; return; };

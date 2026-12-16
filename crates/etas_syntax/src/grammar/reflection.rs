@@ -9,34 +9,37 @@ impl Parser<'_> {
                 "reflection requires a definition or agent binding path, not an arbitrary expression");
             return Expr::Error(span);
         }
-        let receiver = self.path();
+        let mut receiver = self.path();
         let mut end = receiver.span;
         let target = if self.cursor.eat_punct(Punct::ColonColon).is_some() {
-            let mut spec = self.path();
-            let (spec_args, method) = if self.cursor.at_punct(Punct::Lt) {
-                let args = self.type_args();
-                self.expect_punct(Punct::Dot, "expected `.` before reflected spec method");
-                (args, self.name("expected reflected spec method"))
-            } else if spec.segments.len() >= 2 {
-                let method = spec.segments.remove(spec.segments.len() - 1);
-                spec.span = spec.segments[0]
-                    .span
-                    .cover(spec.segments[spec.segments.len() - 1].span);
-                (Vec::new(), method)
+            let spec = self.path();
+            if self.cursor.at_punct(Punct::ColonColon) || self.cursor.at_punct(Punct::Lt) {
+                let spec_args = self.type_args();
+                self.expect_punct(
+                    Punct::ColonColon,
+                    "expected `::` before reflected spec method",
+                );
+                let method = self.name("expected reflected spec method");
+                end = method.span;
+                ReflectTarget::SpecMethod {
+                    receiver,
+                    spec,
+                    spec_args,
+                    method,
+                }
             } else {
-                self.diagnostics.push(Diagnostic::syntax(
-                    SyntaxDiagnosticCode::InvalidExpression,
-                    spec.span,
-                    "reflection of a spec selection requires `::Spec.method`",
-                ));
-                return Expr::Error(start.cover(spec.span));
-            };
-            end = method.span;
-            ReflectTarget::SpecMethod {
-                receiver,
-                spec,
-                spec_args,
-                method,
+                if spec.segments.len() != 1 {
+                    self.diagnostics.push(Diagnostic::syntax(
+                        SyntaxDiagnosticCode::InvalidExpression,
+                        spec.span,
+                        "use `receiver::Spec::method` for explicit spec selection",
+                    ));
+                }
+                end = spec.span;
+                receiver.segments.extend(spec.segments);
+                receiver.member = true;
+                receiver.span = receiver.span.cover(end);
+                ReflectTarget::Path(receiver)
             }
         } else {
             ReflectTarget::Path(receiver)

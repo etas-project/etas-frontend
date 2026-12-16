@@ -5,9 +5,9 @@ fn omitted_providers_are_conditional_and_survive_package_metadata_encoding() {
     let mut input = ProjectInput::single_source(SourceInput::anonymous(
         r#"module injection;
 public effect Supply { action get() -> i32; }
-public flow value(@inject(Supply.get) dependency: i32) -> i32 ![] { return dependency; }
+public flow value(@inject(Supply::get) dependency: i32) -> i32 ![] { return dependency; }
 public flow explicit() -> i32 ![] { return value(42); }
-public flow omitted() -> i32 ![Supply.get] { return value(); }
+public flow omitted() -> i32 ![Supply::get] { return value(); }
 "#,
     ));
     input.options.entry_policy = EntryPolicy::Optional;
@@ -90,13 +90,13 @@ fn hidden_tool_callable_results_keep_their_provider_handler_origins() {
         r#"module app.main;
 import std.runtime.checkpoint;
 effect Evidence { action read() -> (() -> string ![]); }
-tool lookup(@inject(Evidence.read) dependency: () -> string ![], suffix: string = "!") -> string ![] {
+tool lookup(@inject(Evidence::read) dependency: () -> string ![], suffix: string = "!") -> string ![] {
     return dependency() + suffix;
 }
 @tools([lookup])
-agent Reader() -> string ![Evidence.read] { return perform infer(Prompt.new()); }
+agent Reader() -> string ![Evidence::read] { return perform infer(Prompt::new()); }
 flow main() -> string ![Agentic] {
-    return Reader.run() with { Evidence.read() => { checkpoint("provider-binding"); () => "provided" }; };
+    return Reader::run() with { Evidence::read() => { checkpoint("provider-binding"); () => "provided" }; };
 }"#,
     ));
     input.environment.local_source_package = Some(package);
@@ -128,13 +128,13 @@ fn injected_method_bindings_use_owner_and_inherited_spec_generics() {
         r#"module injection;
 public effect Supply<T> { action get() -> T; }
 type Box<T> = { n: T };
-impl Box<T> { flow read(self, @inject(Supply<T>.get) value: T) -> T ![] { return value; } }
-spec Value<A> { flow read(self, @inject(Supply<Array<A>>.get) value: Array<A>) -> Array<A> ![]; }
+impl Box<T> { flow read(self, @inject(Supply<T>::get) value: T) -> T ![] { return value; } }
+spec Value<A> { flow read(self, @inject(Supply<Array<A>>::get) value: Array<A>) -> Array<A> ![]; }
 type ValueBox<B> = { n: B };
 impl ValueBox<B> ~ Value<B> { flow read(self, value: Array<B>) -> Array<B> ![] { return value; } }
 public flow main() -> i32 ![] {
-    let a = Box { n = 0 }.read() with { Supply<i32>.get() => 21; };
-    let b = ValueBox { n = 0 }.read() with { Supply<Array<i32>>.get() => [21]; };
+    let a = Box { n = 0 }.read() with { Supply<i32>::get() => 21; };
+    let b = ValueBox { n = 0 }.read() with { Supply<Array<i32>>::get() => [21]; };
     return a;
 }
 "#,

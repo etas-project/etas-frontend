@@ -19,7 +19,7 @@ fn renamed_standard_types_keep_their_canonical_runtime_type() {
         r#"
 module app.main;
 import std.agent.message.Message as Envelope;
-flow main(input: string) -> Envelope<string> { return Envelope.new(input); }
+flow main(input: string) -> Envelope<string> { return Envelope::new(input); }
 "#,
     );
     assert!(

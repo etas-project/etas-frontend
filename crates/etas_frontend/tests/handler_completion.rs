@@ -8,8 +8,8 @@ fn handler(body: &str) -> ProjectOutput {
 module app.main;
 effect Probe {{ action request() -> i32; }}
 flow main(flag: bool) -> i32 ![] {{
-    return handle {{ perform Probe.request() }} with {{
-        Probe.request() => {{ {body} }}
+    return handle {{ perform Probe::request() }} with {{
+        Probe::request() => {{ {body} }}
     }};
 }}
 "#
@@ -96,8 +96,8 @@ fn never_returning_action_cannot_bind_a_continuation() {
 module app.main;
 effect Stop { action halt() -> never; }
 flow main() -> i32 ![] {
-    return handle { perform Stop.halt() } with {
-        Stop.halt() as k => { finish 0; }
+    return handle { perform Stop::halt() } with {
+        Stop::halt() as k => { finish 0; }
     };
 }
 "#,
@@ -121,8 +121,8 @@ import std.task.scheduler.requeue;
 effect Probe { action request() -> i32; }
 flow main() -> i32 ![] {
     return run((scheduler: Scheduler) => {
-        return handle { perform Probe.request() } with {
-            Probe.request() as k => { requeue(scheduler, k, 7); }
+        return handle { perform Probe::request() } with {
+            Probe::request() as k => { requeue(scheduler, k, 7); }
         };
     });
 }

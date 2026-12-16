@@ -45,7 +45,7 @@ spec Blocked;
 type Value = i32;
 impl Value ~ Allowed;
 enum Bounded<T ~ Allowed> { Empty, Item(T), }
-flow main() -> Bounded<Value> { return Bounded.Empty; }
+flow main() -> Bounded<Value> { return Bounded::Empty; }
 "#;
     assert_edit_rejected(
         source,
@@ -100,7 +100,7 @@ fn renaming_only_an_enum_payload_field_invalidates_its_cached_constructor() {
         r#"
 module app;
 enum Reply { Named { status: i32 }, }
-flow main() -> Reply { return Reply.Named { status = 42 }; }
+flow main() -> Reply { return Reply::Named { status = 42 }; }
 "#,
         "Named { status: i32 }",
         "Named { result: i32 }",

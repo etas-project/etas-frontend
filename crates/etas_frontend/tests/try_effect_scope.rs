@@ -8,7 +8,7 @@ fn deferred_callback_row_completes_the_captured_result_and_method_receiver() {
 module app;
 flow invoke<effect E>(callback: () -> unit ![E]) -> unit ![Error<string>, E] {
     callback();
-    perform Error<string>.raise("failed");
+    perform Error<string>::raise("failed");
 }
 flow main() -> unit ![] {
     let result = invoke(() => ())?;

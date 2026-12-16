@@ -56,7 +56,7 @@ flow main() -> unit {
         return handle {
             match true { true => first(), false => second(), }
         } with {
-            Error<i32>.raise(_) => { finish third(); }
+            Error<i32>::raise(_) => { finish third(); }
         };
     };
     outside();

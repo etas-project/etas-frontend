@@ -72,9 +72,9 @@ module app.main;
 flow factory<effect E>() -> ((() -> unit ![E]) -> Option<() -> unit ![E]> ![]) ![] {
     return Some;
 }
-flow write() -> unit ![Console.stdout_write] { perform Console.stdout_write("payload"); }
-flow main() -> unit ![Console.stdout_write] {
-    let constructor = factory<![Console.stdout_write]>();
+flow write() -> unit ![Console::stdout_write] { perform Console::stdout_write("payload"); }
+flow main() -> unit ![Console::stdout_write] {
+    let constructor = factory<![Console::stdout_write]>();
     let optional = constructor(write);
     match optional { Some(callback) => { callback(); }, None => { return; }, }
 }
@@ -92,9 +92,9 @@ module app.main;
 flow factory<effect E>() -> ((() -> unit ![E]) -> Option<() -> unit ![E]> ![]) ![] {
     return Some;
 }
-flow write_error() -> unit ![Console.stderr_write] { perform Console.stderr_write("payload"); }
+flow write_error() -> unit ![Console::stderr_write] { perform Console::stderr_write("payload"); }
 flow main() -> unit {
-    let constructor = factory<![Console.stdout_write]>();
+    let constructor = factory<![Console::stdout_write]>();
     let optional = constructor(write_error);
 }
 "#,
@@ -113,9 +113,9 @@ fn constructor_alias_keeps_the_wrapped_callback_actions() {
     let output = check(
         r#"
 module app.main;
-alias Job = () -> unit ![Console.stdout_write];
-flow write() -> unit ![Console.stdout_write] { perform Console.stdout_write("payload"); }
-flow main() -> unit ![Console.stdout_write] {
+alias Job = () -> unit ![Console::stdout_write];
+flow write() -> unit ![Console::stdout_write] { perform Console::stdout_write("payload"); }
+flow main() -> unit ![Console::stdout_write] {
     let constructor: (Job) -> Option<Job> ![] = Some;
     let optional = constructor(write);
     match optional { Some(callback) => { callback(); }, None => { return; }, }
@@ -150,11 +150,11 @@ fn a_source_function_named_some_is_not_treated_as_a_pure_constructor() {
     let output = check(
         r#"
 module app.main;
-flow Some(value: i32) -> i32 ![Console.stdout_write] {
-    perform Console.stdout_write("not a builtin");
+flow Some(value: i32) -> i32 ![Console::stdout_write] {
+    perform Console::stdout_write("not a builtin");
     return value;
 }
-flow main() -> i32 ![Console.stdout_write] {
+flow main() -> i32 ![Console::stdout_write] {
     let constructor = Some;
     return constructor(42);
 }
@@ -202,10 +202,10 @@ fn trace_spec_cannot_lose_actions_through_a_constructor_alias_and_match() {
     let output = Frontend.check_project(ProjectInput::single_source(SourceInput::anonymous(
         r#"
 module app.main;
-spec NoWrites: trace = -Console.stdout_write;
-alias Job = () -> unit ![Console.stdout_write];
-flow write() -> unit ![Console.stdout_write] { perform Console.stdout_write("payload"); }
-flow main() -> unit ![Console.stdout_write] ~ NoWrites {
+spec NoWrites: trace = -Console::stdout_write;
+alias Job = () -> unit ![Console::stdout_write];
+flow write() -> unit ![Console::stdout_write] { perform Console::stdout_write("payload"); }
+flow main() -> unit ![Console::stdout_write] ~ NoWrites {
     let constructor: (Job) -> Option<Job> ![] = Some;
     let optional = constructor(write);
     match optional { Some(callback) => { callback(); }, None => { return; }, }

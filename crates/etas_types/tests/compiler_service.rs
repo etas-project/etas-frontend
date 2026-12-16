@@ -126,9 +126,9 @@ fn direct_compiler_actions_select_typed_flow_overloads() {
 #[test]
 fn direct_compiler_actions_reject_erasure_and_wrong_expected_callable() {
     for body in [
-        "import std.compiler.CallableDef; flow invalid(info: CallableDef) -> (string) -> string ![] { return perform Code.compile(info); }",
-        "flow target(text: string) -> string ![] { return text; } flow invalid() -> (i32) -> i32 ![] { return perform Code.compile(^target); }",
-        "flow target(text: string) -> string ![] { return text; } flow invalid() -> unit { let report = perform Code.check<(string) -> string ![]>(^target); return; }",
+        "import std.compiler.CallableDef; flow invalid(info: CallableDef) -> (string) -> string ![] { return perform Code::compile(info); }",
+        "flow target(text: string) -> string ![] { return text; } flow invalid() -> (i32) -> i32 ![] { return perform Code::compile(^target); }",
+        "flow target(text: string) -> string ![] { return text; } flow invalid() -> unit { let report = perform Code::check<(string) -> string ![]>(^target); return; }",
     ] {
         let (_, output) = check(body);
         assert!(!output.diagnostics.is_empty(), "{body}");
@@ -140,7 +140,7 @@ fn compiler_action_signature_keeps_payload_generic_and_default_handler_effect_ty
     let (_, output) = check(
         r#"
 agent Worker;
-flow verify() -> unit ![Code.check] { let report = perform Code.check(^Worker); return; }
+flow verify() -> unit ![Code::check] { let report = perform Code::check(^Worker); return; }
 "#,
     );
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
@@ -180,7 +180,7 @@ import std.compiler.compile as build;
 agent Worker() -> i32 { return 7; }
 flow main() -> Worker {
     return handle { build(^Worker) } with {
-        Code.compile(_) => { resume Worker; }
+        Code::compile(_) => { resume Worker; }
     };
 }
 
@@ -198,14 +198,14 @@ flow main() -> Worker {
 
 #[test]
 fn compiler_handler_uses_the_selected_flow_request_input_signature() {
-    for request in ["build(^target)", "perform Code.compile(^target)"] {
+    for request in ["build(^target)", "perform Code::compile(^target)"] {
         let (_, output) = check(&format!(
             r#"
 import std.compiler.compile as build;
 flow target(value: i32) -> i32 ![] {{ return value; }}
 flow main() -> i32 {{
     let candidate = handle {{ {request} }} with {{
-        Code.compile(_) => {{ resume target; }}
+        Code::compile(_) => {{ resume target; }}
     }};
     return candidate(7);
 }}
@@ -235,14 +235,14 @@ flow main() -> i32 {{
 
 #[test]
 fn compiler_check_handler_payload_uses_inputs_even_when_both_overloads_return_the_same_report() {
-    for request in ["inspect(^target)", "perform Code.check(^target)"] {
+    for request in ["inspect(^target)", "perform Code::check(^target)"] {
         let (_, output) = check(&format!(
             r#"
 import std.compiler.{{check as inspect, CheckReport, CallableDef}};
 flow target(value: i32) -> i32 ![] {{ return value; }}
 flow main(report: CheckReport) -> CheckReport {{
     return handle {{ {request} }} with {{
-        Code.check(definition) => {{
+        Code::check(definition) => {{
             let typed: CallableDef<(i32) -> i32 ![]> = definition;
             resume report;
         }}
@@ -271,7 +271,7 @@ agent Worker() -> i32 {{ return 7; }}
 flow target(value: i32) -> i32 ![] {{ return value; }}
 flow other(value: string) -> string ![] {{ return value; }}
 flow main() -> unit {{
-    let result = handle {{ {requests} }} with {{ Code.compile(_) => {{ resume {resume}; }} }};
+    let result = handle {{ {requests} }} with {{ Code::compile(_) => {{ resume {resume}; }} }};
     return;
 }}
 "#
@@ -286,8 +286,8 @@ flow main() -> unit {{
 #[test]
 fn handler_finish_cannot_replace_the_checked_nominal_or_callable_result_type() {
     for source in [
-        "import std.compiler.compile; agent A() -> i32 { return 1; } agent B() -> i32 { return 2; } flow bad() -> A { return handle { compile(^A) } with { Code.compile(_) => { finish B; } }; }",
-        "import std.compiler.compile; flow original(x: i32) -> i32 ![] { return x; } flow other(x: string) -> string ![] { return x; } flow bad() -> unit { let selected = handle { compile(^original) } with { Code.compile(_) => { finish other; } }; return; }",
+        "import std.compiler.compile; agent A() -> i32 { return 1; } agent B() -> i32 { return 2; } flow bad() -> A { return handle { compile(^A) } with { Code::compile(_) => { finish B; } }; }",
+        "import std.compiler.compile; flow original(x: i32) -> i32 ![] { return x; } flow other(x: string) -> string ![] { return x; } flow bad() -> unit { let selected = handle { compile(^original) } with { Code::compile(_) => { finish other; } }; return; }",
     ] {
         let (_, output) = check(source);
         assert!(!output.diagnostics.is_empty(), "{source}");
@@ -297,7 +297,7 @@ fn handler_finish_cannot_replace_the_checked_nominal_or_callable_result_type() {
 #[test]
 fn handler_finish_infers_a_value_result_when_the_body_cannot_return() {
     let (_, output) = check(
-        "flow main() -> i32 { let result = handle { return perform Error<string>.raise(\"fail\"); } with { Error<string>.raise(_) => { finish 7; } }; return result; }",
+        "flow main() -> i32 { let result = handle { return perform Error<string>::raise(\"fail\"); } with { Error<string>::raise(_) => { finish 7; } }; return result; }",
     );
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     assert!(output.facts.symbol_types.values().any(|fact| matches!(fact, etas_types::SymbolTypeFact::Local { ty, .. } if matches!(output.store.get(*ty), Some(Type::Primitive(etas_types::PrimitiveType::I32))))));
@@ -323,10 +323,10 @@ agent First() -> i32 { return 1; }
 agent Second() -> i32 { return 2; }
 flow main() -> unit {
     let first = handle { compile(^First) } with {
-        Code.compile(_) => { resume First; }
+        Code::compile(_) => { resume First; }
     };
-    let second = handle { perform Code.compile(^Second) } with {
-        Code.compile(_) => { resume Second; }
+    let second = handle { perform Code::compile(^Second) } with {
+        Code::compile(_) => { resume Second; }
     };
     return;
 }
@@ -346,7 +346,7 @@ flow main() -> Worker {
         let first = compile(^Worker);
         compile(^Worker)
     } with {
-        Code.compile(_) => { resume Worker; }
+        Code::compile(_) => { resume Worker; }
     };
 }
 "#,
@@ -365,7 +365,7 @@ flow main() -> Worker {
     return handle {
         let deferred = () => compile(^Other);
         compile(^Worker)
-    } with { Code.compile(_) => { resume Worker; } };
+    } with { Code::compile(_) => { resume Worker; } };
 }
 "#,
     );
@@ -379,9 +379,9 @@ fn generic_action_handler_does_not_collect_requests_from_an_uncalled_lambda() {
 effect Echo { action echo<T>(value: T) -> T; }
 flow main() -> i32 {
     return handle {
-        let deferred = () => perform Echo.echo("unused");
-        perform Echo.echo(42)
-    } with { Echo.echo(_) => { resume 42; } };
+        let deferred = () => perform Echo::echo("unused");
+        perform Echo::echo(42)
+    } with { Echo::echo(_) => { resume 42; } };
 }
 "#,
     );
@@ -395,8 +395,8 @@ fn a_lambda_still_infers_its_own_nested_handler_requests() {
 effect Echo { action echo<T>(value: T) -> T; }
 flow main() -> i32 {
     let deferred = () => handle {
-        perform Echo.echo(42)
-    } with { Echo.echo(_) => { resume 42; } };
+        perform Echo::echo(42)
+    } with { Echo::echo(_) => { resume 42; } };
     return deferred();
 }
 "#,
@@ -417,7 +417,7 @@ flow main() -> Other {
         let first = compile(^Worker);
         hidden()
     } with {
-        Code.compile(_) => { resume Worker; }
+        Code::compile(_) => { resume Worker; }
     };
 }
 "#,
@@ -443,7 +443,7 @@ agent Worker() -> i32 {{ return 1; }}
 agent Other() -> i32 {{ return 2; }}
 flow main() -> unit {{
     let result = handle {{ {body} }} with {{
-        Code.compile(_) => {{ resume Worker; }}
+        Code::compile(_) => {{ resume Worker; }}
     }};
     return;
 }}
@@ -467,11 +467,11 @@ fn a_handler_shared_by_distinct_requests_remains_parametric() {
 effect Echo { action value<T>(payload: T) -> T; }
 flow main() -> unit {
     let values = handle {
-        let number = perform Echo.value(1);
-        let text = perform Echo.value("x");
+        let number = perform Echo::value(1);
+        let text = perform Echo::value("x");
         (number, text)
     } with {
-        Echo.value<_>(payload) => { resume payload; }
+        Echo::value<_>(payload) => { resume payload; }
     };
     return;
 }
@@ -490,11 +490,11 @@ agent Other() -> i32 { return 2; }
 flow main() -> Worker {
     return handle {
         let inner = handle { compile(^Other) } with {
-            Code.compile(_) => { resume Other; }
+            Code::compile(_) => { resume Other; }
         };
         compile(^Worker)
     } with {
-        Code.compile(_) => { resume Worker; }
+        Code::compile(_) => { resume Worker; }
     };
 }
 "#,
@@ -514,7 +514,7 @@ flow main() -> Worker {
         Err(_) => { return abort("invalid body"); },
     };
     return handle { compile((^Worker).with_body(body)) } with {
-        Code.compile(_) => { resume Worker; }
+        Code::compile(_) => { resume Worker; }
     };
 }
 "#,

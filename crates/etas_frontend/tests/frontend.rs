@@ -1077,8 +1077,8 @@ fn trace_spec_change_invalidates_incremental_effect_results() {
             r#"
 module app.main;
 effect Gate {{ action ping() -> unit; }}
-spec Safe: trace = {clause}Gate.ping;
-flow main() -> unit ![Gate.ping] ~ Safe {{ perform Gate.ping(); return; }}
+spec Safe: trace = {clause}Gate::ping;
+flow main() -> unit ![Gate::ping] ~ Safe {{ perform Gate::ping(); return; }}
 "#
         )
     };
@@ -5497,14 +5497,14 @@ effect Gate {
 }
 
 let GateHandler: ![Gate => []] = handler {
-  Gate.request() => {
+  Gate::request() => {
     resume 7;
   }
 };
 
 flow main() -> i32 {
   let selected = GateHandler;
-  return perform Gate.request() with selected;
+  return perform Gate::request() with selected;
 }
 "#
             .to_owned(),
@@ -5858,7 +5858,7 @@ effect Payment extends Network {
 flow main(args: Array<string>) -> i32 ![Network]
 
 {
-  perform Payment.ping();
+  perform Payment::ping();
   return 0;
 }
 "#,
@@ -5912,7 +5912,7 @@ flow run_stage(input: Prompt) -> string {
 }
 
 flow main(args: Array<string>) -> i32 {
-  let prompt = Prompt.new().user(Public("hello"));
+  let prompt = Prompt::new().user(Public("hello"));
   let result = run_stage(prompt);
   if result == "" {
     return 1;
@@ -5962,11 +5962,11 @@ agent Reviewer(input: Prompt) -> string ![] {
 }
 
 flow run_agent(input: Prompt) -> string {
-  return Reviewer.run(input);
+  return Reviewer::run(input);
 }
 
 flow main(args: Array<string>) -> i32 {
-  let prompt = Prompt.new().user(Public("hello"));
+  let prompt = Prompt::new().user(Public("hello"));
   let result = run_agent(prompt);
   if result == "" {
     return 1;
@@ -6021,8 +6021,8 @@ let ProjectMemory =
   );
 
 flow main(args: Array<string>) -> i32 {
-  let existing = ProjectMemory.Papers.get("paper-1");
-  ProjectMemory.Papers.put("paper-1", "draft");
+  let existing = ProjectMemory::Papers.get("paper-1");
+  ProjectMemory::Papers.put("paper-1", "draft");
   return 0;
 }
 "##
@@ -6215,9 +6215,9 @@ let ProjectMemory =
     store = "project-main"
   );
 
-flow main() -> unit ![Memory.read<ProjectMemory>]
+flow main() -> unit ![Memory::read<ProjectMemory>]
 {
-  let existing = ProjectMemory.Papers.get("paper-1");
+  let existing = ProjectMemory::Papers.get("paper-1");
   return;
 }
 "##
@@ -6263,9 +6263,9 @@ let ProjectMemory =
     store = "project-main"
   );
 
-flow main() -> unit ![Memory.read<ProjectMemory.Drafts>]
+flow main() -> unit ![Memory::read<ProjectMemory.Drafts>]
 {
-  let existing = ProjectMemory.Papers.get("paper-1");
+  let existing = ProjectMemory::Papers.get("paper-1");
   return;
 }
 "##
@@ -6300,7 +6300,7 @@ fn frontend_check_lowers_command_sandbox_effect_args_as_static_resource_paths() 
 module app.main;
 import std.host.command.{Command, CommandResult, run};
 
-flow main(cmd: Command) -> CommandResult ![Command.run<DefaultCommandSandbox>]
+flow main(cmd: Command) -> CommandResult ![Command::run<DefaultCommandSandbox>]
 {
   return run(cmd, DefaultCommandSandbox);
 }
@@ -6392,9 +6392,9 @@ let ProjectMemory =
     store = "project-main"
   );
 
-flow main() -> unit ![Memory.read<ProjectMemory>]
+flow main() -> unit ![Memory::read<ProjectMemory>]
 {
-  let papers = ProjectMemory.Papers.select("topic").limit(Tokens(20_000));
+  let papers = ProjectMemory::Papers.select("topic").limit(Tokens(20_000));
   return;
 }
 "##
@@ -6445,11 +6445,11 @@ agent Reviewer(input: Prompt) -> string {
 }
 
 flow run_prompt(input: Prompt) -> string {
-  return Reviewer.run(input);
+  return Reviewer::run(input);
 }
 
 flow main(args: Array<string>) -> i32 {
-  let prompt = Prompt.new().user(Public("hello"));
+  let prompt = Prompt::new().user(Public("hello"));
   let result = run_prompt(prompt);
   if result == "" {
     return 1;
@@ -6549,7 +6549,7 @@ fn frontend_check_project_accepts_std_prelude_prompt_without_explicit_import() {
 module app.main;
 
 flow BuildPrompt(input: string) -> Prompt {
-  return Prompt.new().system(Trusted("review")).user(Public(input));
+  return Prompt::new().system(Trusted("review")).user(Public(input));
 }
 
 agent Reviewer(input: string) -> string ![] {
@@ -6557,7 +6557,7 @@ agent Reviewer(input: string) -> string ![] {
 }
 
 flow run_prompt() -> string {
-  return Reviewer.run("hello");
+  return Reviewer::run("hello");
 }
 
 flow main(args: Array<string>) -> i32 {
@@ -7467,7 +7467,7 @@ agent Reviewer(input: Prompt) -> string {
 }
 
 flow main(input: Prompt) -> string {
-  return Reviewer.run(input);
+  return Reviewer::run(input);
 }
 "#
                 .to_owned(),
@@ -8593,7 +8593,7 @@ fn frontend_external_trace_after_spelling_requires_prior_evidence() {
                 sources: vec![SourceInput::anonymous(format!(
                     r#"module app.main;
 import dep.guard.Safe;
-flow main() -> unit ![Console.stdin_read_line, Console.stdout_write] ~ Safe {{ {body} }}
+flow main() -> unit ![Console::stdin_read_line, Console::stdout_write] ~ Safe {{ {body} }}
 "#
                 ))],
                 entry: ProjectEntry {
@@ -8605,11 +8605,11 @@ flow main() -> unit ![Console.stdin_read_line, Console.stdout_write] ~ Safe {{ {
             })
             .diagnostics
     };
-    let prior_only = check(&environment, "perform Console.stdin_read_line();");
+    let prior_only = check(&environment, "perform Console::stdin_read_line();");
     assert!(prior_only.is_empty(), "{prior_only:#?}");
     let wrong_order = check(
         &environment,
-        "perform Console.stdout_write(\"x\"); perform Console.stdin_read_line();",
+        "perform Console::stdout_write(\"x\"); perform Console::stdin_read_line();",
     );
     assert!(
         wrong_order.iter().any(|diagnostic| diagnostic.code
@@ -8618,7 +8618,7 @@ flow main() -> unit ![Console.stdin_read_line, Console.stdout_write] ~ Safe {{ {
     );
     let ordered = check(
         &environment,
-        "perform Console.stdin_read_line(); perform Console.stdout_write(\"x\");",
+        "perform Console::stdin_read_line(); perform Console::stdout_write(\"x\");",
     );
     assert!(
         ordered.iter().any(|diagnostic| diagnostic.code
@@ -8658,8 +8658,8 @@ flow main() -> unit ![Console.stdin_read_line, Console.stdout_write] ~ Safe {{ {
         ],
     ];
     for body in [
-        "perform Console.stdout_write(\"x\");",
-        "perform Console.stdin_read_line();",
+        "perform Console::stdout_write(\"x\");",
+        "perform Console::stdin_read_line();",
     ] {
         let diagnostics = check(&alternatives, body);
         assert!(
@@ -8669,7 +8669,7 @@ flow main() -> unit ![Console.stdin_read_line, Console.stdout_write] ~ Safe {{ {
     }
     let both = check(
         &alternatives,
-        "perform Console.stdin_read_line(); perform Console.stdout_write(\"x\");",
+        "perform Console::stdin_read_line(); perform Console::stdout_write(\"x\");",
     );
     assert!(
         both.iter().any(|diagnostic| diagnostic.code
@@ -9660,9 +9660,9 @@ fn frontend_check_project_specializes_external_effect_row_generic_trace_template
 
 import dep.math.twice;
 
-flow main() -> unit ![Console.stdout_write] {
+flow main() -> unit ![Console::stdout_write] {
     twice(() => {
-        perform Console.stdout_write("test");
+        perform Console::stdout_write("test");
     });
     return;
 }
@@ -10535,7 +10535,7 @@ import dep.http.{fail, HttpError};
 
 flow main() -> string ![] {
     return fail() with {
-        Error<HttpError>.raise(err) => {
+        Error<HttpError>::raise(err) => {
             finish "recovered";
         }
     };
@@ -10863,8 +10863,8 @@ public effect Storage {
     action read<R>() -> unit;
 }
 
-public flow read<R>() -> unit ![Storage.read<R>] {
-    perform Storage.read<R>();
+public flow read<R>() -> unit ![Storage::read<R>] {
+    perform Storage::read<R>();
     return;
 }
 
@@ -11005,8 +11005,8 @@ public effect EdkHttp extends Network {
     action request<Scope>(method: string, host: string, request: HttpRequest) -> HttpResponse;
 }
 
-public flow request(method: string, host: string, request: HttpRequest) -> HttpResponse ![EdkHttp.request<_>] {
-    return perform EdkHttp.request(method, host, request);
+public flow request(method: string, host: string, request: HttpRequest) -> HttpResponse ![EdkHttp::request<_>] {
+    return perform EdkHttp::request(method, host, request);
 }
 
 flow main() -> unit {
@@ -11147,14 +11147,14 @@ public effect EdkHttp {
 }
 
 public let EdkHttpDefault: ![EdkHttp => LowTransport for i32] = handler {
-    EdkHttp.request() => {
-        let value = perform LowTransport.tcp();
+    EdkHttp::request() => {
+        let value = perform LowTransport::tcp();
         resume value;
     }
 };
 
-flow raw_request() -> i32 ![EdkHttp.request] {
-    return perform EdkHttp.request();
+flow raw_request() -> i32 ![EdkHttp::request] {
+    return perform EdkHttp::request();
 }
 
 public flow request() -> i32 ![LowTransport] {
@@ -11465,8 +11465,8 @@ fn frontend_package_metadata_publishes_public_trace_spec() {
             path: Some(std::path::PathBuf::from("src/app/main.es")),
             text: r#"module app.main;
 
-public spec Safe: trace = (+Console.stdout_write & -Console.stdin_read_line) |
-    (+Console.stdin_read_line & -Console.stdout_write);
+public spec Safe: trace = (+Console::stdout_write & -Console::stdin_read_line) |
+    (+Console::stdin_read_line & -Console::stdout_write);
 
 public flow main() -> unit ~ Safe {
     return;

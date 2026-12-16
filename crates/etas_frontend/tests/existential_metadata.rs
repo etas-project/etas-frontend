@@ -5,11 +5,11 @@ use etas_package_metadata::{CallableValueSource, ExistentialWitnessTarget};
 fn source_object_factories_export_typed_witnesses_through_the_binary_artifact() {
     let source = r#"
 module api;
-public spec Named { flow name(self) -> string ![Console.stdout_write]; }
+public spec Named { flow name(self) -> string ![Console::stdout_write]; }
 public type Label = string;
 impl Label ~ Named {
-    flow name(self) -> string ![Console.stdout_write] {
-        perform Console.stdout_write("label");
+    flow name(self) -> string ![Console::stdout_write] {
+        perform Console::stdout_write("label");
         return "label";
     }
 }

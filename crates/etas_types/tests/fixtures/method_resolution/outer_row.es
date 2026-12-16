@@ -12,8 +12,8 @@ impl agent Worker {
     }
 }
 
-flow outer<effect E>(worker: Worker, callback: () -> unit ![Console.stdout_write, E])
-    -> (() -> unit ![Console.stdout_write, E]) ![] {
-    worker.factory<![Console.stdout_write, E]>();
-    return worker.echo<![Console.stdout_write, E]>(callback);
+flow outer<effect E>(worker: Worker, callback: () -> unit ![Console::stdout_write, E])
+    -> (() -> unit ![Console::stdout_write, E]) ![] {
+    worker.factory<![Console::stdout_write, E]>();
+    return worker.echo<![Console::stdout_write, E]>(callback);
 }

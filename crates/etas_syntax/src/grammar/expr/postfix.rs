@@ -1,7 +1,7 @@
 use super::*;
 
 impl Parser<'_> {
-    fn looks_like_spec_method_selection(&self) -> bool {
+    pub(super) fn looks_like_spec_method_selection(&self) -> bool {
         if self.cursor.nth(0).kind != TokenKind::Punct(Punct::ColonColon) {
             return false;
         }
@@ -9,41 +9,25 @@ impl Parser<'_> {
         if !self.cursor.nth(idx).kind.is_ident_like() {
             return false;
         }
-        loop {
-            idx += 1;
-            if self.cursor.nth(idx).kind == TokenKind::Punct(Punct::Lt) {
-                let mut depth = 0usize;
-                loop {
-                    match self.cursor.nth(idx).kind {
-                        TokenKind::Punct(Punct::Lt) => depth += 1,
-                        TokenKind::Punct(Punct::Gt) => {
-                            depth = depth.saturating_sub(1);
-                            idx += 1;
-                            if depth == 0 {
-                                break;
-                            }
-                            continue;
-                        }
-                        TokenKind::Eof => return false,
-                        _ => {}
-                    }
-                    idx += 1;
-                }
-            }
-            if self.cursor.nth(idx).kind != TokenKind::Punct(Punct::Dot) {
-                return false;
-            }
-            if !self.cursor.nth(idx + 1).kind.is_ident_like() {
-                return false;
-            }
-            if self.call_follows_generic_arguments(idx + 2) {
-                return true;
-            }
-            idx += 1;
+        while self.cursor.nth(idx + 1).kind == TokenKind::Punct(Punct::Dot)
+            && self.cursor.nth(idx + 2).kind.is_ident_like()
+        {
+            idx += 2;
         }
+        let Some(idx) = self.after_generic_arguments(idx + 1) else {
+            return false;
+        };
+        self.cursor.nth(idx).kind == TokenKind::Punct(Punct::ColonColon)
+            && self.cursor.nth(idx + 1).kind.is_ident_like()
+            && self.call_follows_generic_arguments(idx + 2)
     }
 
-    pub(super) fn call_follows_generic_arguments(&self, mut index: usize) -> bool {
+    pub(super) fn call_follows_generic_arguments(&self, index: usize) -> bool {
+        self.after_generic_arguments(index)
+            .is_some_and(|index| self.cursor.nth(index).kind == TokenKind::Punct(Punct::LParen))
+    }
+
+    fn after_generic_arguments(&self, mut index: usize) -> Option<usize> {
         if self.cursor.nth(index).kind == TokenKind::Punct(Punct::Lt) {
             let mut depth = 0usize;
             loop {
@@ -56,14 +40,15 @@ impl Parser<'_> {
                             break;
                         }
                     }
-                    TokenKind::Eof => return false,
+                    TokenKind::Eof => return None,
                     _ => {}
                 }
                 index += 1;
             }
         }
-        self.cursor.nth(index).kind == TokenKind::Punct(Punct::LParen)
+        Some(index)
     }
+
     pub(crate) fn postfix_expr(&mut self) -> Expr {
         let expr = self.primary_expr();
         self.postfix_tail(expr)
@@ -107,7 +92,14 @@ impl Parser<'_> {
                     args,
                     span,
                 });
-            } else if self.cursor.eat_punct(Punct::Dot).is_some() {
+            } else if self.cursor.at_punct(Punct::Dot)
+                || (matches!(expr, Expr::Path(_))
+                    && self.cursor.at_punct(Punct::ColonColon)
+                    && self.cursor.nth(1).kind.is_ident_like()
+                    && self.call_follows_generic_arguments(2))
+            {
+                let associated = self.cursor.at_punct(Punct::ColonColon);
+                self.cursor.bump();
                 let name = self.name("expected field or method name");
                 let generic_args = if self.cursor.at_punct(Punct::Lt)
                     && self.bracket_group_followed_by(Punct::LParen)
@@ -120,6 +112,7 @@ impl Parser<'_> {
                     let args = self.arg_list();
                     let span = expr.span().cover(self.previous_span());
                     expr = Expr::MethodCall(MethodCallExpr {
+                        associated,
                         receiver: Box::new(expr),
                         method: name,
                         generic_args,
@@ -192,32 +185,12 @@ impl Parser<'_> {
             Punct::ColonColon,
             "expected `::` before spec method selection",
         );
-        let first = self.name("expected spec name after `::`");
-        let mut span = receiver.span().cover(first.span);
-        let mut segments = vec![first];
-        let mut spec_args = Vec::new();
-        loop {
-            if self.cursor.at_punct(Punct::Lt) {
-                spec_args = self.type_args();
-                if let Some(last) = spec_args.last() {
-                    span = span.cover(last.span());
-                }
-            }
-            if self.cursor.at_punct(Punct::Dot)
-                && self.cursor.nth(1).kind.is_ident_like()
-                && self.call_follows_generic_arguments(2)
-            {
-                break;
-            }
-            if self.cursor.eat_punct(Punct::Dot).is_none() {
-                break;
-            }
-            let segment = self.name("expected spec path segment");
-            span = span.cover(segment.span);
-            segments.push(segment);
-        }
-        let spec_path = Path { segments, span };
-        self.expect_punct(Punct::Dot, "expected `.` before selected spec method");
+        let spec_path = self.path();
+        let spec_args = self.type_args();
+        self.expect_punct(
+            Punct::ColonColon,
+            "expected `::` before selected spec method",
+        );
         let method = self.name("expected spec method name");
         let generic_args = self.generic_args();
         let args = self.arg_list();

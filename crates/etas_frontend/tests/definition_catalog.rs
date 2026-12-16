@@ -64,9 +64,9 @@ fn inference_descriptors_retain_the_selected_default_or_auxiliary_callable() {
     use etas_code::descriptor::StaticEffectArgInfo;
     let checked = check(&[r#"
 module app;
-agent Worker() -> string { return perform infer<string>(Prompt.new()); }
-impl agent Worker { flow explain() -> string { return perform infer<string>(Prompt.new()); } }
-flow inspect() -> unit { let first = ^Worker.run; let second = ^Worker.explain; return; }
+agent Worker() -> string { return perform infer<string>(Prompt::new()); }
+impl agent Worker { flow explain() -> string { return perform infer<string>(Prompt::new()); } }
+flow inspect() -> unit { let first = ^Worker::run; let second = ^Worker::explain; return; }
 "#]);
     let catalog = catalog(&checked);
     let views = reflections(&checked);
@@ -142,7 +142,7 @@ fn primary_agent_and_run_share_one_catalog_callable_and_body_owner() {
         "agent Worker; impl agent Worker { public flow run(value: i32) -> i32 { return value + 1; } }",
     ] {
         let source = format!(
-            "module app; {declaration} flow inspect() -> unit {{ let a = ^Worker; let b = ^Worker.run; return; }}"
+            "module app; {declaration} flow inspect() -> unit {{ let a = ^Worker; let b = ^Worker::run; return; }}"
         );
         let checked = check(&[&source]);
         assert!(
@@ -187,7 +187,7 @@ fn bare_agent_keeps_absent_default_and_accessible_additional_methods() {
 module app;
 agent Worker;
 impl agent Worker { flow explain(text: string) -> string { return text; } }
-flow inspect() -> unit { let a = ^Worker; let b = ^Worker.explain; return; }
+flow inspect() -> unit { let a = ^Worker; let b = ^Worker::explain; return; }
 "#]);
     let catalog = catalog(&checked);
     let views = reflections(&checked);
@@ -253,8 +253,8 @@ agent Worker;
 impl agent Worker ~ Stage<i32, i32> { flow run(value: i32) -> i32 { return value; } }
 impl agent Worker ~ Stage<string, string> { flow run(value: string) -> string { return value; } }
 flow inspect() -> unit {
-    let a = ^Worker::Stage<i32, i32>.run;
-    let b = ^Worker::Stage<string, string>.run;
+    let a = ^Worker::Stage<i32, i32>::run;
+    let b = ^Worker::Stage<string, string>::run;
     let whole = ^Worker;
     return;
 }
@@ -294,7 +294,7 @@ flow inspect() -> unit {
 fn callable_identity_is_stable_across_body_edits_and_arena_reordering() {
     let build = |prefix: &str, body: &str| {
         let source = format!(
-            "module app; {prefix} agent Worker; impl agent Worker {{ public flow run(value: i32) -> i32 {{ {body} }} }} flow inspect() -> unit {{ let a = ^Worker.run; return; }}"
+            "module app; {prefix} agent Worker; impl agent Worker {{ public flow run(value: i32) -> i32 {{ {body} }} }} flow inspect() -> unit {{ let a = ^Worker::run; return; }}"
         );
         let checked = check(&[&source]);
         let catalog = catalog(&checked);
@@ -362,7 +362,7 @@ module app;
 agent Worker;
 impl agent Worker { public flow run(value: i32) { return value + 1; } }
 flow normalize(value: string) { return value; }
-flow inspect() -> unit { let a = ^Worker.run; let b = ^normalize; return; }
+flow inspect() -> unit { let a = ^Worker::run; let b = ^normalize; return; }
 "#]);
     let catalog = catalog(&checked);
     for (expression, path) in reflections(&checked) {
@@ -395,7 +395,7 @@ fn frozen_revision_uses_the_catalog_default_method_identity() {
         BaseRevisionInput, DefinitionSnapshot, FrozenDefinition, FrozenDefinitionInput,
     };
     let checked = check(&[
-        "module app; agent Worker() -> i32 { return 1; } flow inspect() -> unit { let a = ^Worker; let b = ^Worker.run; return; }",
+        "module app; agent Worker() -> i32 { return 1; } flow inspect() -> unit { let a = ^Worker; let b = ^Worker::run; return; }",
     ]);
     let catalog = catalog(&checked);
     let views = reflections(&checked);
@@ -499,7 +499,7 @@ fn inconsistent_checked_default_method_facts_are_rejected() {
 #[test]
 fn shared_catalog_references_account_for_one_checked_graph() {
     let checked = check(&[
-        "module app; agent Worker() -> i32 { return 42; } flow inspect() -> unit { let a = ^Worker; let b = ^Worker.run; return; }",
+        "module app; agent Worker() -> i32 { return 42; } flow inspect() -> unit { let a = ^Worker; let b = ^Worker::run; return; }",
     ]);
     let catalog = std::sync::Arc::new(catalog(&checked));
     let bytes = |count| {
@@ -689,7 +689,7 @@ fn action_summary_selectors_refer_to_the_checked_callable_type_binder() {
     let checked = check(&[r#"
 module app;
 effect Probe { action read<T>(value: T) -> unit; }
-flow read<T>(value: T) -> unit ![Probe.read<T>] { perform Probe.read<T>(value); return; }
+flow read<T>(value: T) -> unit ![Probe::read<T>] { perform Probe::read<T>(value); return; }
 flow inspect() -> unit { let d = ^read; return; }
 "#]);
     let catalog = catalog(&checked);

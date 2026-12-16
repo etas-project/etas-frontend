@@ -102,7 +102,7 @@ fn source_enum_members_resolve_through_imports_and_visibility() {
             r#"
 module app;
 import data.Tree;
-flow main() -> Tree<i32> { return Tree.Leaf(7); }
+flow main() -> Tree<i32> { return Tree::Leaf(7); }
 "#,
         ));
         let mut dependency = SourceInput::anonymous(format!(

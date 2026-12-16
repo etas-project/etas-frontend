@@ -32,6 +32,6 @@ impl Encoded ~ Encode {
 }
 
 flow main() -> i32 ![] {
-    let original = Packet.new(7);
-    return Packet.copy(original).convert(3)::Encode.encode();
+    let original = Packet::new(7);
+    return Packet::copy(original).convert(3)::Encode::encode();
 }

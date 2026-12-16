@@ -11,12 +11,12 @@ fn generic_handler_factory_keeps_its_checked_result_type() {
     let output = check(
         r#"module app;
 effect Gate { action ask() -> bool; }
-let gate: ![Gate => [] for bool] = handler { Gate.ask() => { resume true; } };
+let gate: ![Gate => [] for bool] = handler { Gate::ask() => { resume true; } };
 flow choose<T>(h: ![Gate => [] for T]) -> ![Gate => [] for T] {
     return h;
 }
 flow run() -> bool {
-    return handle { perform Gate.ask() } with choose(gate);
+    return handle { perform Gate::ask() } with choose(gate);
 }"#,
     );
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
@@ -28,10 +28,10 @@ fn handler_factory_generic_result_is_inferred_from_handle_context() {
         r#"module app;
 effect Gate { action ask() -> bool; }
 flow choose<T>() -> ![Gate => [] for T] {
-    return handler { Gate.ask() => { resume true; } };
+    return handler { Gate::ask() => { resume true; } };
 }
 flow run() -> bool {
-    return handle { perform Gate.ask() } with choose();
+    return handle { perform Gate::ask() } with choose();
 }"#,
     );
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
@@ -57,7 +57,7 @@ fn handler_factory_cannot_return_a_non_handler() {
         r#"module app;
 effect Gate { action ask() -> bool; }
 flow choose() -> bool { return true; }
-flow run() -> bool { return handle { perform Gate.ask() } with choose(); }"#,
+flow run() -> bool { return handle { perform Gate::ask() } with choose(); }"#,
     );
     assert!(
         output.diagnostics.iter().any(|diagnostic| {
@@ -76,7 +76,7 @@ fn unknown_handler_produced_row_is_not_treated_as_empty() {
         r#"module app;
 effect Gate { action ask() -> bool; }
 flow run(h: ![Gate]) -> bool {
-    return handle { perform Gate.ask() } with h;
+    return handle { perform Gate::ask() } with h;
 }"#,
     );
     assert!(
@@ -98,12 +98,12 @@ fn inferred_handler_row_uses_immutable_value_evidence() {
     let output = check(
         r#"module app;
 effect Gate { action ask() -> bool; }
-flow run() -> bool ![Console.stdout_write] {
+flow run() -> bool ![Console::stdout_write] {
     let h: ![Gate] = handler {
-        Gate.ask() => { perform Console.stdout_write("arm"); resume true; }
+        Gate::ask() => { perform Console::stdout_write("arm"); resume true; }
     };
     let alias: ![Gate] = h;
-    return handle { perform Gate.ask() } with alias;
+    return handle { perform Gate::ask() } with alias;
 }"#,
     );
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
@@ -132,8 +132,8 @@ fn inferred_handler_row_does_not_reuse_a_mutable_initializer() {
         r#"module app;
 effect Gate { action ask() -> bool; }
 flow run() -> bool {
-    var h: ![Gate] = handler { Gate.ask() => { resume true; } };
-    return handle { perform Gate.ask() } with h;
+    var h: ![Gate] = handler { Gate::ask() => { resume true; } };
+    return handle { perform Gate::ask() } with h;
 }"#,
     );
     assert!(
@@ -153,9 +153,9 @@ fn handler_factory_finish_value_must_match_handle_result() {
     let output = check(
         r#"module app;
 effect Gate { action ask() -> i32; }
-let gate: ![Gate => [] for bool] = handler { Gate.ask() => { finish true; } };
+let gate: ![Gate => [] for bool] = handler { Gate::ask() => { finish true; } };
 flow choose(h: ![Gate => [] for bool]) -> ![Gate => [] for bool] { return h; }
-flow run() -> i32 { return handle { perform Gate.ask() } with choose(gate); }"#,
+flow run() -> i32 { return handle { perform Gate::ask() } with choose(gate); }"#,
     );
     assert!(
         output.diagnostics.iter().any(|diagnostic| {
@@ -174,10 +174,10 @@ fn handler_expression_early_return_is_not_replaced_by_body_return() {
     let output = check(
         r#"module app;
 effect Gate { action ask() -> bool; }
-let gate: ![Gate => [] for bool] = handler { Gate.ask() => { resume true; } };
+let gate: ![Gate => [] for bool] = handler { Gate::ask() => { resume true; } };
 flow run(flag: bool) -> bool {
-    let result = handle { perform Gate.ask() } with (if flag { return false; } else { gate });
-    perform Console.stdout_write("after");
+    let result = handle { perform Gate::ask() } with (if flag { return false; } else { gate });
+    perform Console::stdout_write("after");
     return result;
 }"#,
     );
@@ -220,9 +220,9 @@ fn nonreturning_handler_factory_does_not_execute_the_handled_body() {
     let output = check(
         r#"module app;
 effect Gate { action ask() -> bool; }
-flow choose() -> ![Gate => [] for bool] ![Error<i32>] { return perform Error<i32>.raise(1); }
+flow choose() -> ![Gate => [] for bool] ![Error<i32>] { return perform Error<i32>::raise(1); }
 flow run() -> bool ![Error<i32>] {
-    return handle { perform Gate.ask() } with choose();
+    return handle { perform Gate::ask() } with choose();
 }"#,
     );
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
@@ -281,11 +281,11 @@ module app;
 effect Capture<Live> { action register(process: Live) -> unit; }
 effect Process { action start() -> unit; }
 public flow bindings<Live>(process: Live) -> ![Process => Capture<Live>] ![] {
-    return handler { Process.start() => perform Capture<Live>.register(process); };
+    return handler { Process::start() => perform Capture<Live>::register(process); };
 }
 flow main() -> unit ![Capture<i32>] {
     let process: i32 = 1;
-    handle { perform Process.start(); } with bindings(process);
+    handle { perform Process::start(); } with bindings(process);
 }
 "#,
     );

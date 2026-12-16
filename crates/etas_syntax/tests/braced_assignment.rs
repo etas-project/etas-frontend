@@ -76,7 +76,7 @@ fn map_and_handler_literals_keep_their_existing_classification() {
         Expr::Map(_)
     ));
     assert!(matches!(
-        initializer("handler { check(value) => true; E.action(value) => { resume value; } }"),
+        initializer("handler { check(value) => true; E::action(value) => { resume value; } }"),
         Expr::Handler(_)
     ));
 }

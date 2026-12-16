@@ -64,7 +64,7 @@ module main;
 import std.fs.{Region, WorkspacePath, ReadLimitError, read_bytes_limited};
 import std.effects.Fs;
 public flow read<R ~ Region>(path: WorkspacePath<R>, contents: bytes) -> bytes ![Error<ReadLimitError>] {
-    return read_bytes_limited(path, 2048) with { Fs.read<R>(_) => { resume contents; } };
+    return read_bytes_limited(path, 2048) with { Fs::read<R>(_) => { resume contents; } };
 }
 "#,
     ));

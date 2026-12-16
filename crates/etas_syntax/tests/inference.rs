@@ -35,7 +35,7 @@ fn action_shorthand_keeps_selectors_on_the_action_and_preserves_providers() {
 fn inference_is_contextual_to_perform_not_a_global_keyword() {
     assert!(matches!(expression("infer(prompt)"), Expr::Call(_)));
     assert!(matches!(
-        expression("perform Custom.infer(prompt)"),
+        expression("perform Custom::infer(prompt)"),
         Expr::Perform(_)
     ));
     let Expr::Infer(inference) = expression("perform infer<string>(prompt)") else {

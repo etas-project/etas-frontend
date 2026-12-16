@@ -14,7 +14,7 @@ type Packet = { number: i32 };
 type Snapshot = { number: i32 };
 impl Packet ~ SnapshotEncoder { flow encode(self) -> i32 { return self.number; } }
 impl Snapshot ~ SnapshotEncoder { flow encode(self) -> i32 { return self.number + 1; } }
-flow encode<T ~ SnapshotEncoder>(value: T) -> i32 { return value::SnapshotEncoder.encode(); }
+flow encode<T ~ SnapshotEncoder>(value: T) -> i32 { return value::SnapshotEncoder::encode(); }
 flow main() -> i32 {
     return encode(Packet { number = 7 }) + encode(Snapshot { number = 11 });
 }
@@ -38,7 +38,7 @@ module app.main;
 spec SnapshotEncoder {{ flow encode(self) -> i32; }}
 type Packet = {{ number: i32 }};
 {implementation}
-flow main() -> i32 {{ return Packet {{ number = 7 }}::SnapshotEncoder.encode(); }}
+flow main() -> i32 {{ return Packet {{ number = 7 }}::SnapshotEncoder::encode(); }}
 "#
         ));
         assert!(output.checked.is_none(), "accepted {implementation}");
@@ -50,12 +50,12 @@ fn spec_method_calls_do_not_drop_the_implementations_requested_actions() {
     let output = check(
         r#"
 module app.main;
-spec Reporter { flow report(self) -> unit ![Console.stdout_write]; }
+spec Reporter { flow report(self) -> unit ![Console::stdout_write]; }
 type Packet = { number: i32 };
 impl Packet ~ Reporter {
-    flow report(self) -> unit ![Console.stdout_write] { perform Console.stdout_write("reported"); }
+    flow report(self) -> unit ![Console::stdout_write] { perform Console::stdout_write("reported"); }
 }
-flow main() -> unit ![Console.stdout_write] { Packet { number = 7 }::Reporter.report(); }
+flow main() -> unit ![Console::stdout_write] { Packet { number = 7 }::Reporter::report(); }
 "#,
     );
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
@@ -107,15 +107,15 @@ fn concrete_spec_method_invocations_preserve_trace_multiplicity() {
     let output = check(
         r#"
 module app.main;
-spec Reporter { flow report(self) -> unit ![Console.stdout_write]; }
+spec Reporter { flow report(self) -> unit ![Console::stdout_write]; }
 type Packet = { number: i32 };
 impl Packet ~ Reporter {
-    flow report(self) -> unit ![Console.stdout_write] { perform Console.stdout_write("reported"); }
+    flow report(self) -> unit ![Console::stdout_write] { perform Console::stdout_write("reported"); }
 }
-flow main() -> unit ![Console.stdout_write] {
+flow main() -> unit ![Console::stdout_write] {
     let packet = Packet { number = 7 };
-    packet::Reporter.report();
-    packet::Reporter.report();
+    packet::Reporter::report();
+    packet::Reporter::report();
 }
 "#,
     );
@@ -141,15 +141,15 @@ fn trace_spec_rejects_an_action_performed_by_a_spec_method() {
     let output = check(
         r#"
 module app.main;
-spec Reporter { flow report(self) -> unit ![Console.stdout_write]; }
-spec Quiet: trace = -Console.stdout_write;
+spec Reporter { flow report(self) -> unit ![Console::stdout_write]; }
+spec Quiet: trace = -Console::stdout_write;
 type Packet = { number: i32 };
 impl Packet ~ Reporter {
-    flow report(self) -> unit ![Console.stdout_write] { perform Console.stdout_write("reported"); }
+    flow report(self) -> unit ![Console::stdout_write] { perform Console::stdout_write("reported"); }
 }
 
-flow main() -> unit ![Console.stdout_write] ~ Quiet {
-    Packet { number = 7 }::Reporter.report();
+flow main() -> unit ![Console::stdout_write] ~ Quiet {
+    Packet { number = 7 }::Reporter::report();
 }
 "#,
     );
@@ -183,7 +183,7 @@ module app.main;
 spec Encoder<Output> { flow encode(self) -> Output; }
 type Packet = { number: i32 };
 impl Packet ~ Encoder<i32> { flow encode(self) -> i32 { return self.number; } }
-flow encode<T ~ Encoder<i32>>(value: T) -> i32 { return value::Encoder<i32>.encode(); }
+flow encode<T ~ Encoder<i32>>(value: T) -> i32 { return value::Encoder<i32>::encode(); }
 flow main() -> i32 { return encode(Packet { number = 7 }); }
 "#,
     );
@@ -199,11 +199,11 @@ module app.main;
 spec Failure { flow fail<T>(self, error: T) -> never ![Error<T>]; }
 type Packet = { number: i32 };
 impl Packet ~ Failure {
-    flow fail<U>(self, error: U) -> never ![Error<U>] { return perform Error<U>.raise(error); }
+    flow fail<U>(self, error: U) -> never ![Error<U>] { return perform Error<U>::raise(error); }
 }
 flow main() -> Result<never, string> {
     let packet = Packet { number = 7 };
-    return packet::Failure.fail("failed")?;
+    return packet::Failure::fail("failed")?;
 }
 "#,
     );
@@ -242,7 +242,7 @@ module app.main;
 public spec SnapshotEncoder { flow encode(self) -> i32; }
 public type Packet = { number: i32 };
 impl Packet ~ SnapshotEncoder { flow encode(self) -> i32 { return self.number; } }
-public flow main() -> i32 { return Packet { number = 7 }::SnapshotEncoder.encode(); }
+public flow main() -> i32 { return Packet { number = 7 }::SnapshotEncoder::encode(); }
 "#,
     );
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);

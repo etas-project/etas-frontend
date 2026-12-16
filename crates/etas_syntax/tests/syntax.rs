@@ -98,7 +98,7 @@ fn parses_spec_method_selection_without_breaking_list_cons() {
     let parsed = parse_program(source(
         r#"
 flow main(prompt: Prompt) -> unit {
-  prompt::PromptEncode.encode();
+  prompt::PromptEncode::encode();
   let xs = 1 :: 2 :: [];
   return;
 }
@@ -120,7 +120,7 @@ fn parses_specs_spec_impls_and_effect_params() {
 spec ByteStream;
 
 spec PromptEncode<T ~ Schema + ResponseDecode, effect E> ~ ByteStream {
-  flow encode(input: T) -> string ![Console.stdout_write, E];
+  flow encode(input: T) -> string ![Console::stdout_write, E];
 }
 
 impl TlsStream ~ ByteStream;
@@ -128,7 +128,7 @@ impl TlsStream ~ ByteStream;
 impl ReportsRoot ~ Region + Within<ReportsRoot> + RegionWithin<ReportsRoot, WorkspaceRoot>;
 
 impl MarkdownPrompt ~ PromptEncode<Message> {
-  flow encode(input: MarkdownPrompt) -> string ![Console.stdout_write] {
+  flow encode(input: MarkdownPrompt) -> string ![Console::stdout_write] {
     return "prompt";
   }
 }
@@ -220,7 +220,7 @@ fn parses_effect_row_generic_arguments_without_type_fallback() {
     let parsed = parse_program(source(
         r#"
 flow wrap<effect E>() -> unit ![E] {
-  f<![Console.stdout_write, E]>();
+  f<![Console::stdout_write, E]>();
   return;
 }
 "#,
@@ -280,9 +280,9 @@ fn parses_trace_spec_expression() {
     let parsed = parse_program(source(
         r#"
 spec SafeEmail: trace =
-  +Approval.request
-  & -CompanyEmail.send<PersonalAccount>
-  & (Approval.request >> CompanyEmail.send<WorkAccount>);
+  +Approval::request
+  & -CompanyEmail::send<PersonalAccount>
+  & (Approval::request >> CompanyEmail::send<WorkAccount>);
 "#,
     ));
 
@@ -304,7 +304,7 @@ spec SafeEmail: trace =
 #[test]
 fn parses_constrained_trace_selector_without_changing_effect_rows() {
     let parsed = parse_program(source(
-        "spec Reports: trace = +Fs.read<R ~ Region + Within<ReportsRoot>>;",
+        "spec Reports: trace = +Fs::read<R ~ Region + Within<ReportsRoot>>;",
     ));
     assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
     let Item::Spec(spec) = &parsed.value.items[0].item else {
@@ -322,10 +322,10 @@ fn parses_constrained_trace_selector_without_changing_effect_rows() {
     assert_eq!(bounds.len(), 2);
     assert_eq!(bounds[1].args.len(), 1);
     let ordinary_row = parse_program(source(
-        "flow f() -> unit ![Fs.read<R ~ Region>] { return; }",
+        "flow f() -> unit ![Fs::read<R ~ Region>] { return; }",
     ));
     assert!(!ordinary_row.diagnostics.is_empty());
-    let anonymous_bound = parse_program(source("spec Bad: trace = +Fs.read<_ ~ Region>;"));
+    let anonymous_bound = parse_program(source("spec Bad: trace = +Fs::read<_ ~ Region>;"));
     assert!(!anonymous_bound.diagnostics.is_empty());
 }
 
@@ -333,7 +333,7 @@ fn parses_constrained_trace_selector_without_changing_effect_rows() {
 fn parses_effect_ref_argument_kinds_without_type_fallback() {
     let parsed = parse_program(source(
         r#"
-flow main() -> unit ![Memory.read<ProjectMemory.Papers>, Command.run<DefaultCommandSandbox>, Console.stdout_write<_>, File.open<"/tmp/a">, Queue.publish<42>, Error<IOError>] {
+flow main() -> unit ![Memory::read<ProjectMemory.Papers>, Command::run<DefaultCommandSandbox>, Console::stdout_write<_>, File::open<"/tmp/a">, Queue::publish<42>, Error<IOError>] {
   return;
 }
 "#,
@@ -562,7 +562,7 @@ agent Writer(input: string) -> string ![] {
   return input;
 }
 
-flow main() -> string ![Console.stdout_write, Error<IOError>] {
+flow main() -> string ![Console::stdout_write, Error<IOError>] {
   return "";
 }
 "#,
@@ -656,7 +656,7 @@ fn parses_handler_transformer_type_forms() {
 type HandleOnly = ![Approval];
 type HandleFor = ![Approval for string];
 type Transform = ![Approval => Network];
-type TransformFor = ![Approval => Network, Console.stdout_write for Result<string, IOError>];
+type TransformFor = ![Approval => Network, Console::stdout_write for Result<string, IOError>];
 type EmptyProduced = ![Approval => []];
 "#,
     ));
@@ -774,7 +774,7 @@ effect FixtureFs {
 }
 
 policy ReportsOnly {
-  allow FixtureFs.read<R ~ Within<ReportsRoot>>;
+  allow FixtureFs::read<R ~ Within<ReportsRoot>>;
 }
 "#,
     ));
@@ -888,24 +888,24 @@ fn parses_handler_values_and_handle_arguments() {
         r#"
 flow main() -> unit {
   let reusable: ![Approval] = handler {
-    Approval.request(req) => {
+    Approval::request(req) => {
       resume true;
     }
-    Error<IndexError>.raise(err) => {
+    Error<IndexError>::raise(err) => {
       finish "fallback";
     }
   };
 
-  perform Approval.request("ship") with reusable;
+  perform Approval::request("ship") with reusable;
 
   handle {
-    perform Approval.request("ship");
+    perform Approval::request("ship");
   } with {
-    Approval.request(req) => resume true;
+    Approval::request(req) => resume true;
   };
 
-  perform Approval.request("ship") with {
-    Approval.request(req) => resume true;
+  perform Approval::request("ship") with {
+    Approval::request(req) => resume true;
   };
 
   return;
@@ -928,8 +928,8 @@ fn parses_handler_block_after_with() {
     let parsed = parse_program(source(
         r#"
 flow main() -> unit {
-  perform Approval.request("ship") with {
-    Approval.request(req) => resume true;
+  perform Approval::request("ship") with {
+    Approval::request(req) => resume true;
   };
   return;
 }
@@ -950,8 +950,8 @@ effect Async {
 }
 
 flow main() -> i32 {
-  handle { perform Async.await(1) } with {
-    Async.await(task) as k => {
+  handle { perform Async::await(1) } with {
+    Async::await(task) as k => {
       let retained = k;
       finish task;
     }
@@ -998,9 +998,9 @@ fn parses_flow_trailing_handler() {
     let parsed = parse_program(source(
         r#"
 flow main() -> string {
-  perform Approval.request("ship");
+  perform Approval::request("ship");
 } with {
-  Approval.request(req) => finish "fallback";
+  Approval::request(req) => finish "fallback";
 }
 "#,
     ));
@@ -1017,7 +1017,7 @@ fn rejects_bare_handler_arm_block_expression() {
         r#"
 flow main() -> unit {
   let invalid = {
-    Approval.request(req) => {
+    Approval::request(req) => {
       resume true;
     }
   };
@@ -1104,9 +1104,9 @@ fn handle_body_with_a_lambda_binding_is_a_block_not_a_map_literal() {
 effect Echo { action echo<T>(value: T) -> T; }
 flow main() -> i32 {
     return handle {
-        let deferred = () => perform Echo.echo("unused");
-        perform Echo.echo(42)
-    } with { Echo.echo(_) => { resume 42; } };
+        let deferred = () => perform Echo::echo("unused");
+        perform Echo::echo(42)
+    } with { Echo::echo(_) => { resume 42; } };
 }
 "#,
     ));
@@ -1261,9 +1261,9 @@ flow normalize<T>(title: string) -> string ![] ~ Publish
   }
 
   handle {
-    perform Approval.request(req);
+    perform Approval::request(req);
   } with {
-    Approval.request(req) => {
+    Approval::request(req) => {
       resume fallback;
     }
   };
@@ -1536,7 +1536,7 @@ flow expressions() {
   let list = [tuple, tuple];
   let lambda = input => input;
   let typed = map<string>(list);
-  let draft = Writer.run(topic);
+  let draft = Writer::run(topic);
   let out = topic ~> Researcher ~> Writer;
   out
 }
@@ -1580,7 +1580,7 @@ fn rejects_pipeline_stage_with_options() {
     let parsed = parse_program(source(
         r#"
 flow main(topic: string) -> string {
-  topic ~> Writer with { model = Models.fast }
+  topic ~> Writer with { model = Models::fast }
 }
 "#,
     ));

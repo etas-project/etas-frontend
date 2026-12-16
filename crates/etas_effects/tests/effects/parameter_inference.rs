@@ -21,10 +21,10 @@ fn inferred_callback_behavior_is_interpreted_inside_the_callee_handler() {
         r#"
 effect Probe extends Network { action read() -> i32; }
 flow invoke(callback: unit -> i32) -> i32 {
-    return handle { callback() } with { Probe.read() => { resume 7; } };
+    return handle { callback() } with { Probe::read() => { resume 7; } };
 }
 flow main() -> i32 ![] {
-    return invoke(() => perform Probe.read());
+    return invoke(() => perform Probe::read());
 }
 "#,
     );
@@ -59,7 +59,7 @@ flow twice(callback: unit -> i32) -> i32 {
     let first = callback();
     return first + callback();
 }
-flow main() -> i32 ![Network] { return twice(() => perform Probe.read()); }
+flow main() -> i32 ![Network] { return twice(() => perform Probe::read()); }
 "#,
     );
     for name in ["twice", "main"] {
@@ -100,7 +100,7 @@ fn callback_inference_propagates_through_more_than_sixteen_parameter_bindings() 
             "flow layer{index}(callback: unit -> unit) -> unit {{ {call}; return; }}\n"
         ));
     }
-    source.push_str("flow main() -> unit ![Network] { layer23(() => { perform Probe.ping(); return; }); return; }");
+    source.push_str("flow main() -> unit ![Network] { layer23(() => { perform Probe::ping(); return; }); return; }");
     let (hir, output) = analyze(&source);
     assert_eq!(output.facts.inferred_parameter_effects.len(), 24);
     for index in 0..24 {

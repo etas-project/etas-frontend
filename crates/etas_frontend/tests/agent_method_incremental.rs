@@ -13,7 +13,7 @@ impl agent Worker {
     flow first() -> string { return "first"; }
     flow second() -> i32 { return 42; }
 }
-flow main() -> string { return Worker.first(); }
+flow main() -> string { return Worker::first(); }
 "#;
     let mut session = FrontendSession::new();
     let project = session.open_project(ProjectInput::single_source(SourceInput::anonymous(source)));

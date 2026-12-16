@@ -122,7 +122,7 @@ fn rejects_calls_indices_and_arbitrary_expressions_as_reflection_targets() {
 
 #[test]
 fn invalid_call_reflection_recovers_at_the_next_statement() {
-    let parsed = parse("let bad = ^Generator.run(input); let good = ^Normalize; good");
+    let parsed = parse("let bad = ^Generator::run(input); let good = ^Normalize; good");
     assert_eq!(parsed.diagnostics.len(), 1, "{:#?}", parsed.diagnostics);
     let Stmt::Let(good) = &parsed.value.stmts[1] else {
         panic!("let")

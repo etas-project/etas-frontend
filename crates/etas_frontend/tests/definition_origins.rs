@@ -25,7 +25,7 @@ fn source_effect_name_does_not_replace_the_standard_effect_identity() {
         r#"
 module app;
 effect Net extends Network { action request() -> unit; }
-agent Worker() -> unit ![Net.request] { perform Net.request(); return; }
+agent Worker() -> unit ![Net::request] { perform Net::request(); return; }
 flow main() -> unit { let definition = ^Worker; return; }
 "#,
     ));
@@ -47,7 +47,7 @@ fn qualified_standard_annotation_members_keep_resolved_canonical_identity() {
         r#"
 module app;
 import std.text as Text;
-@custom(Text, symbol = Text.trim)
+@custom(Text, symbol = Text::trim)
 agent Worker() -> i32 { return 1; }
 flow inspect() -> unit { let definition = ^Worker; return; }
 "#,

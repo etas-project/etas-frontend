@@ -59,8 +59,8 @@ fn agent(catalog: &DefinitionCatalog) -> AgentHeaderInfo {
 #[test]
 fn agent_spec_descriptions_use_checked_aliases_arguments_and_inline_alternatives() {
     let checked = checked(&[
-        "module api; public spec Stage<I, O>: callable I => O ![]; public spec Quiet: trace = -Console.stdout_write;",
-        "module app; import api.Stage as S; import api.Quiet as Q; agent Worker(value: i32) -> i32 ~ S<i32, i32> + Q + (-Console.stdout_write | -Console) { return value; } flow inspect() -> unit { let d = ^Worker; return; }",
+        "module api; public spec Stage<I, O>: callable I => O ![]; public spec Quiet: trace = -Console::stdout_write;",
+        "module app; import api.Stage as S; import api.Quiet as Q; agent Worker(value: i32) -> i32 ~ S<i32, i32> + Q + (-Console::stdout_write | -Console) { return value; } flow inspect() -> unit { let d = ^Worker; return; }",
     ]);
     let catalog = catalog(&checked).unwrap();
     let header = agent(&catalog);
@@ -96,7 +96,7 @@ fn agent_spec_descriptions_include_component_markers_and_only_the_default_method
     let checked = checked(&[r#"module app;
 spec Marker;
 spec Stage<I, O>: callable I => O ![];
-spec Extra: trace = -Console.stdout_write;
+spec Extra: trace = -Console::stdout_write;
 agent Worker;
 impl agent Worker ~ Marker {}
 impl agent Worker ~ Stage<i32, i32> { flow run(value: i32) -> i32 { return value; } }
@@ -119,7 +119,7 @@ flow inspect() -> unit { let d = ^Worker; return; }
 #[test]
 fn missing_inline_checked_model_cannot_become_an_empty_spec_description() {
     let mut checked = checked(&[
-        "module app; agent Worker() -> unit ~ (-Console.stdout_write) { return; } flow inspect() -> unit { let d = ^Worker; return; }",
+        "module app; agent Worker() -> unit ~ (-Console::stdout_write) { return; } flow inspect() -> unit { let d = ^Worker; return; }",
     ]);
     Arc::make_mut(&mut Arc::make_mut(&mut checked).effects)
         .trace_specs
@@ -172,7 +172,7 @@ fn frozen_contract_includes_inline_constraints_and_ignores_import_alias_spelling
             "module app; {import} agent Worker() -> i32 ~ {spelling} + ({inline}) {{ return 1; }} flow inspect() -> unit {{ let d = ^Worker; return; }}"
         );
         let checked = checked(&[
-            "module api; public spec Quiet: trace = -Console.stdout_write;",
+            "module api; public spec Quiet: trace = -Console::stdout_write;",
             &source,
         ]);
         let catalog = catalog(&checked).unwrap();

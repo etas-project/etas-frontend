@@ -15,10 +15,10 @@ impl Packet ~ Runner {
         callback();
     }
 }
-flow invoke<T ~ Runner>(value: T) -> unit ![Console.stdout_write] {
-    value::Runner.run(() => { perform Console.stdout_write("callback"); return; });
+flow invoke<T ~ Runner>(value: T) -> unit ![Console::stdout_write] {
+    value::Runner::run(() => { perform Console::stdout_write("callback"); return; });
 }
-flow main() -> unit ![Console.stdout_write] { invoke(Packet { id = 7 }); }
+flow main() -> unit ![Console::stdout_write] { invoke(Packet { id = 7 }); }
 "#,
     )));
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
@@ -76,7 +76,7 @@ impl Packet ~ Runner {{
         f(); g(); f();
     }}
 }}
-flow invoke<T ~ Runner>(value: T) -> unit ![] {{ value::Runner.run({callbacks}); }}
+flow invoke<T ~ Runner>(value: T) -> unit ![] {{ value::Runner::run({callbacks}); }}
 flow main() -> unit ![] {{ invoke(Packet {{ id = 7 }}); }}
 "#
     )
@@ -107,7 +107,7 @@ fn generic_spec_method_unifies_callback_rows_not_their_requested_actions() {
 #[test]
 fn generic_spec_method_preserves_an_unhandled_callback_effect() {
     let source = paired_callback_source(
-        "() => { perform Console.stdout_write(\"escaping\"); return; }, () => { return; }",
+        "() => { perform Console::stdout_write(\"escaping\"); return; }, () => { return; }",
     );
     let output =
         Frontend.check_project(ProjectInput::single_source(SourceInput::anonymous(source)));
@@ -137,7 +137,7 @@ impl Packet ~ Runner {
     flow run(self, callback: () -> unit ![]) -> unit { callback(); callback(); }
 }
 flow invoke<T ~ Runner>(value: T, callback: () -> unit ![]) -> unit {
-    value::Runner.run(callback);
+    value::Runner::run(callback);
 }
 flow main() -> unit {
     invoke(Packet { id = 7 }, () => { println("callback")?; return; });

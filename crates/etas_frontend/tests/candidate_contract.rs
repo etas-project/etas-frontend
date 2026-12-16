@@ -383,12 +383,12 @@ fn candidate_with_unknown_trace_selector_is_not_accepted() {
         r#"module app;
 type Restricted;
 effect Gate { action request<T>() -> unit; }
-spec Safe: trace = -Gate.request<Restricted>;
-agent Worker() -> unit ![Gate.request<_>] ~ Safe { return; }
+spec Safe: trace = -Gate::request<Restricted>;
+agent Worker() -> unit ![Gate::request<_>] ~ Safe { return; }
 flow inspect() -> unit { let d = ^Worker; return; }"#,
         false,
     );
-    let analysis = analyze(frozen, "perform Gate.request(); return;");
+    let analysis = analyze(frozen, "perform Gate::request(); return;");
     assert!(
         analysis.output().diagnostics.iter().any(|diagnostic| {
             diagnostic.code
@@ -425,21 +425,21 @@ fn handler_factory_trace_order_is_enforced_by_the_frozen_contract() {
     let frozen = freeze(
         r#"module app;
 effect Gate { action ask() -> bool; }
-let gate: ![Gate => [] for bool] = handler { Gate.ask() => { resume true; } };
-flow choose(h: ![Gate => [] for bool]) -> ![Gate => [] for bool] ![Console.stdout_write] {
-    perform Console.stdout_write("factory");
+let gate: ![Gate => [] for bool] = handler { Gate::ask() => { resume true; } };
+flow choose(h: ![Gate => [] for bool]) -> ![Gate => [] for bool] ![Console::stdout_write] {
+    perform Console::stdout_write("factory");
     return h;
 }
-agent Worker() -> bool ![Console.stdout_write] {
-    return handle { perform Gate.ask() } with choose(gate);
+agent Worker() -> bool ![Console::stdout_write] {
+    return handle { perform Gate::ask() } with choose(gate);
 }
 flow inspect() -> unit { let d = ^Worker; return; }"#,
         false,
     );
     let analysis = analyze(
         frozen,
-        r#"let value = handle { perform Gate.ask() } with gate;
-perform Console.stdout_write("factory");
+        r#"let value = handle { perform Gate::ask() } with gate;
+perform Console::stdout_write("factory");
 return value;"#,
     );
     assert!(
@@ -596,7 +596,7 @@ fn repeated_frozen_calls_do_not_collapse_to_a_single_action_trace() {
 #[test]
 fn frozen_calls_relocate_nominal_error_selectors() {
     let frozen = freeze(
-        "module app; type Failure = string; agent Worker() -> i32 ![Error<Failure>] { return perform Error<Failure>.raise(Failure(\"stop\")); } flow inspect() -> unit { let d = ^Worker; return; }",
+        "module app; type Failure = string; agent Worker() -> i32 ![Error<Failure>] { return perform Error<Failure>::raise(Failure(\"stop\")); } flow inspect() -> unit { let d = ^Worker; return; }",
         false,
     );
     let analysis = analyze(frozen, "return Worker();");
@@ -829,12 +829,12 @@ fn a_generic_data_payload_containing_a_callable_still_requires_latent_evidence()
 #[test]
 fn a_checked_raised_error_is_not_replaced_with_a_normal_return_outcome() {
     let frozen = freeze(
-        "module app; agent Worker() -> i32 ![Error<string>] { return perform Error<string>.raise(\"bad\"); } flow inspect() -> unit { let d = ^Worker; return; }",
+        "module app; agent Worker() -> i32 ![Error<string>] { return perform Error<string>::raise(\"bad\"); } flow inspect() -> unit { let d = ^Worker; return; }",
         false,
     );
     let preserved = analyze(
         frozen.clone(),
-        "return perform Error<string>.raise(\"still bad\");",
+        "return perform Error<string>::raise(\"still bad\");",
     );
     assert_eq!(
         relation(&preserved, ContractComponent::TemporalOutcomes),
@@ -888,10 +888,10 @@ fn return_outcome_branch_refinement_can_be_proved() {
 #[test]
 fn enum_return_observations_keep_the_checked_constructor_identity() {
     let frozen = freeze(
-        "module app; enum Status { Accepted, Rejected, } agent Worker() -> Status { return Status.Accepted; } flow inspect() -> unit { let d = ^Worker; return; }",
+        "module app; enum Status { Accepted, Rejected, } agent Worker() -> Status { return Status::Accepted; } flow inspect() -> unit { let d = ^Worker; return; }",
         false,
     );
-    let analysis = analyze(frozen, "return Status.Rejected;");
+    let analysis = analyze(frozen, "return Status::Rejected;");
     assert_eq!(
         relation(&analysis, ContractComponent::CallableInterface),
         &ContractRelation::Proven
@@ -982,7 +982,7 @@ fn a_checked_call_with_a_constant_finishing_error_handler_preserves_outcome_evid
     );
     let analysis = analyze(
         frozen,
-        "let value = handle { println(\"candidate\") } with { Error<IOError>.raise(_) => { finish (); } }; return;",
+        "let value = handle { println(\"candidate\") } with { Error<IOError>::raise(_) => { finish (); } }; return;",
     );
     assert!(
         analysis.output().checked.is_some(),
@@ -1003,7 +1003,7 @@ fn handler_arm_actions_are_not_erased_by_the_value_completion_proof() {
     );
     let analysis = analyze(
         frozen,
-        "let value = handle { println(\"candidate\") } with { Error<IOError>.raise(_) => { println(\"arm\")?; finish (); } }; return;",
+        "let value = handle { println(\"candidate\") } with { Error<IOError>::raise(_) => { println(\"arm\")?; finish (); } }; return;",
     );
     assert!(
         analysis.output().checked.is_some(),
@@ -1024,7 +1024,7 @@ fn fallible_arguments_do_not_inherit_the_enclosing_intrinsics_completion_proof()
     );
     let analysis = analyze(
         frozen,
-        "let value = handle { println(read_line()) } with { Error<IOError>.raise(_) => { finish (); } }; return;",
+        "let value = handle { println(read_line()) } with { Error<IOError>::raise(_) => { finish (); } }; return;",
     );
     assert!(
         analysis.output().checked.is_some(),
@@ -1045,7 +1045,7 @@ fn a_refutable_error_pattern_cannot_claim_total_handler_completion() {
     );
     let analysis = analyze(
         frozen,
-        "let next = handle { compile(definition) } with { Error<CompileError>.raise(CompileError { kind: \"rejected\", diagnostics: _ }) => { finish Helper; } }; return 2;",
+        "let next = handle { compile(definition) } with { Error<CompileError>::raise(CompileError { kind: \"rejected\", diagnostics: _ }) => { finish Helper; } }; return 2;",
     );
     assert!(
         analysis.output().checked.is_some(),

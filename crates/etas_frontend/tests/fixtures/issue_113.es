@@ -3,7 +3,7 @@ effect Request { action work() -> i32; }
 spec Runner { flow run(self) -> i32 ![Request]; }
 spec Reader { flow read(self) -> i32 ![]; }
 type Native = {};
-impl Native ~ Runner { flow run(self) -> i32 { return perform Request.work(); } }
+impl Native ~ Runner { flow run(self) -> i32 { return perform Request::work(); } }
 type History = {};
 impl History ~ Reader { flow read(self) -> i32 { return 1; } }
 type Bindings = { output: ![Request => []] };
@@ -11,7 +11,7 @@ spec HandlerSource { flow handlers(self, cb: () -> i32 ![]) -> Bindings ![]; }
 type Source<R ~ Reader> = { history: R };
 impl Source<R ~ Reader> ~ HandlerSource {
     flow handlers(self, cb: () -> i32 ![]) -> Bindings {
-        let h: ![Request => []] = handler { Request.work() => self.history.read() + cb(); };
+        let h: ![Request => []] = handler { Request::work() => self.history.read() + cb(); };
         return Bindings { output = h };
     }
 }

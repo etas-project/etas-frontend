@@ -229,6 +229,7 @@ impl EffectRef {
         };
         let effect = Self {
             path: Path {
+                member: false,
                 segments: ["std", "effects", "Inject"].into_iter().map(name).collect(),
                 span,
             },

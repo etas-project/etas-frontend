@@ -7,7 +7,7 @@ effect Audit { action hit() -> unit; }
 type Counter = { number: i32 };
 impl Counter {
     flow bump(self, value: i32) -> i32 ![Audit] {
-        perform Audit.hit();
+        perform Audit::hit();
         return self.number + value;
     }
 }
@@ -58,13 +58,13 @@ fn bound_method_owner_and_local_binders_keep_distinct_effects() {
     assert_owner_effects(
         r#"
 effect Probe { action hit<T>() -> unit; }
-flow emit<T>(value: T) -> unit ![Probe.hit<T>] { perform Probe.hit<T>(); return; }
+flow emit<T>(value: T) -> unit ![Probe::hit<T>] { perform Probe::hit<T>(); return; }
 type Container<T> = { value: T };
 impl Container<T> {
     flow both<T>(self, other: T) -> unit { emit(self.value); emit(other); return; }
 }
 flow main() -> unit {
-    let selected: (string) -> unit ![Probe.hit<i32>, Probe.hit<string>] = Container<i32> { value = 7 }.both;
+    let selected: (string) -> unit ![Probe::hit<i32>, Probe::hit<string>] = Container<i32> { value = 7 }.both;
     selected("other");
     return;
 }

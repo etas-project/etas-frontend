@@ -17,14 +17,14 @@ fn accepted(source: &str) {
 #[test]
 fn an_enclosing_generic_with_the_same_name_is_not_a_universal_handler_parameter() {
     for body in [
-        "let first = perform Echo.value(7); perform Echo.value(\"text\"); return;",
+        "let first = perform Echo::value(7); perform Echo::value(\"text\"); return;",
         "hidden(); return;",
     ] {
         let output = check(&format!(
             r#"
-flow hidden() -> string ![Echo.value] {{ return perform Echo.value("text"); }}
+flow hidden() -> string ![Echo::value] {{ return perform Echo::value("text"); }}
 flow bad<T>(value: T) -> unit {{
-    return handle {{ {body} }} with {{ Echo.value(_) => {{ resume value; }} }};
+    return handle {{ {body} }} with {{ Echo::value(_) => {{ resume value; }} }};
 }}
 flow main() -> unit {{ return bad(7); }}
 "#,
@@ -46,10 +46,10 @@ flow main() -> unit {{ return bad(7); }}
 fn a_handler_can_remain_universal_across_distinct_request_types() {
     accepted(
         r#"
-flow hidden() -> string ![Echo.value] { return perform Echo.value("text"); }
+flow hidden() -> string ![Echo::value] { return perform Echo::value("text"); }
 flow main() -> unit {
-    handle { perform Echo.value(7); hidden(); return; } with {
-        Echo.value(payload) => { resume payload; }
+    handle { perform Echo::value(7); hidden(); return; } with {
+        Echo::value(payload) => { resume payload; }
     };
     return;
 }
@@ -66,7 +66,7 @@ agent Other() -> i32 { return 9; }
 flow hidden() -> Other ![Error<CompileError>] { return compile(^Other); }
 flow main() -> Other ![Error<CompileError>] {
     return handle { let first = compile(^Worker); hidden() } with {
-        Code.compile(_) => { resume Worker; }
+        Code::compile(_) => { resume Worker; }
     };
 }
 "#,
@@ -87,13 +87,13 @@ flow main() -> Other ![Error<CompileError>] {
 fn prior_requests_do_not_pollute_a_pure_invocation_footprint() {
     accepted(
         r#"
-flow hidden() -> i32 ![Echo.value] { return perform Echo.value(7); }
+flow hidden() -> i32 ![Echo::value] { return perform Echo::value(7); }
 flow main() -> i32 {
     return handle {
         let first = hidden();
         let text = std.text.lowercase("UNCHANGED");
         hidden()
-    } with { Echo.value(_) => { resume 42; } };
+    } with { Echo::value(_) => { resume 42; } };
 }
 "#,
     );
@@ -103,9 +103,9 @@ flow main() -> i32 {
 fn a_handler_specializes_from_a_source_wrapper_request() {
     accepted(
         r#"
-flow hidden() -> i32 ![Echo.value] { return perform Echo.value(7); }
+flow hidden() -> i32 ![Echo::value] { return perform Echo::value(7); }
 flow main() -> i32 {
-    return handle { hidden() } with { Echo.value(_) => { resume 42; } };
+    return handle { hidden() } with { Echo::value(_) => { resume 42; } };
 }
 "#,
     );
@@ -115,10 +115,10 @@ flow main() -> i32 {
 fn request_bindings_are_substituted_across_generic_source_wrappers() {
     accepted(
         r#"
-flow hidden<Content>(value: Content) -> Content ![Echo.value] { return perform Echo.value(value); }
-flow forward<Item>(value: Item) -> Item ![Echo.value] { return hidden(value); }
+flow hidden<Content>(value: Content) -> Content ![Echo::value] { return perform Echo::value(value); }
+flow forward<Item>(value: Item) -> Item ![Echo::value] { return hidden(value); }
 flow main() -> i32 {
-    return handle { forward(7) } with { Echo.value(_) => { resume 42; } };
+    return handle { forward(7) } with { Echo::value(_) => { resume 42; } };
 }
 "#,
     );
@@ -128,10 +128,10 @@ flow main() -> i32 {
 fn request_bindings_follow_a_checked_generic_callable_reference() {
     accepted(
         r#"
-flow hidden<Content>(value: Content) -> Content ![Echo.value] { return perform Echo.value(value); }
+flow hidden<Content>(value: Content) -> Content ![Echo::value] { return perform Echo::value(value); }
 flow main() -> i32 {
-    let selected: (i32) -> i32 ![Echo.value] = hidden;
-    return handle { selected(7) } with { Echo.value(_) => { resume 42; } };
+    let selected: (i32) -> i32 ![Echo::value] = hidden;
+    return handle { selected(7) } with { Echo::value(_) => { resume 42; } };
 }
 "#,
     );
@@ -142,8 +142,8 @@ fn requests_inside_an_invoked_lambda_are_visible_to_the_handler() {
     accepted(
         r#"
 flow main() -> i32 {
-    let selected = () => perform Echo.value(7);
-    return handle { selected() } with { Echo.value(_) => { resume 42; } };
+    let selected = () => perform Echo::value(7);
+    return handle { selected() } with { Echo::value(_) => { resume 42; } };
 }
 "#,
     );
@@ -155,7 +155,7 @@ fn requests_follow_callback_parameter_bindings() {
         r#"
 flow apply<effect E>(callback: () -> i32 ![E]) -> i32 ![E] { return callback(); }
 flow main() -> i32 {
-    return handle { apply(() => perform Echo.value(7)) } with { Echo.value(_) => { resume 42; } };
+    return handle { apply(() => perform Echo::value(7)) } with { Echo::value(_) => { resume 42; } };
 }
 "#,
     );
@@ -170,8 +170,8 @@ flow bind<effect E>(callback: () -> i32 ![E]) -> () -> i32 ![E] {
 }
 flow apply<effect E>(callback: () -> i32 ![E]) -> i32 ![E] { return callback(); }
 flow main() -> i32 {
-    let closed = bind(() => perform Echo.value(7));
-    return handle { apply(closed) } with { Echo.value(_) => { resume 42; } };
+    let closed = bind(() => perform Echo::value(7));
+    return handle { apply(closed) } with { Echo::value(_) => { resume 42; } };
 }
 "#,
     );
@@ -187,9 +187,9 @@ flow both<effect E, effect F>(first: () -> i32 ![E], second: () -> i32 ![F]) -> 
 }}
 flow main() -> i32 {{
     return handle {{ both(
-        () => {{ perform Echo.value(7); return 0; }},
-        () => {{ perform Echo.value({payload}); return 0; }},
-    ) }} with {{ Echo.value(_) => {{ resume 42; }} }};
+        () => {{ perform Echo::value(7); return 0; }},
+        () => {{ perform Echo::value({payload}); return 0; }},
+    ) }} with {{ Echo::value(_) => {{ resume 42; }} }};
 }}
 "#
         ));
@@ -212,14 +212,14 @@ flow main() -> i32 {{
 fn an_inner_total_handler_removes_only_its_own_requests() {
     accepted(
         r#"
-flow hidden() -> i32 ![Echo.value] { return perform Echo.value(7); }
+flow hidden() -> i32 ![Echo::value] { return perform Echo::value(7); }
 flow main() -> i32 {
     return handle {
-        let inner = handle { perform Echo.value("text") } with {
-            Echo.value(payload) => { resume payload; }
+        let inner = handle { perform Echo::value("text") } with {
+            Echo::value(payload) => { resume payload; }
         };
         hidden()
-    } with { Echo.value(_) => { resume 42; } };
+    } with { Echo::value(_) => { resume 42; } };
 }
 "#,
     );
@@ -229,12 +229,12 @@ flow main() -> i32 {
 fn a_recursive_request_graph_terminates_without_a_depth_fallback() {
     accepted(
         r#"
-flow descend(count: i32) -> i32 ![Echo.value] {
-    if count == 0 { return perform Echo.value(7); }
+flow descend(count: i32) -> i32 ![Echo::value] {
+    if count == 0 { return perform Echo::value(7); }
     return descend(count - 1);
 }
 flow main() -> i32 {
-    return handle { descend(4) } with { Echo.value(_) => { resume 42; } };
+    return handle { descend(4) } with { Echo::value(_) => { resume 42; } };
 }
 "#,
     );
@@ -244,9 +244,9 @@ flow main() -> i32 {
 fn a_wrapper_request_of_a_different_type_cannot_resume_a_narrower_value() {
     let output = check(
         r#"
-flow hidden() -> string ![Echo.value] { return perform Echo.value("wrong"); }
+flow hidden() -> string ![Echo::value] { return perform Echo::value("wrong"); }
 flow main() -> string {
-    return handle { hidden() } with { Echo.value(_) => { resume 42; } };
+    return handle { hidden() } with { Echo::value(_) => { resume 42; } };
 }
 "#,
     );
@@ -269,7 +269,7 @@ fn compiler_action_handlers_infer_through_source_wrappers() {
 agent Worker() -> i32 { return 7; }
 flow build<A>(definition: AgentDef<A>) -> A ![Error<CompileError>] { return compile(definition); }
 flow main() -> Worker ![Error<CompileError>] {
-    return handle { build(^Worker) } with { Code.compile(_) => { resume Worker; } };
+    return handle { build(^Worker) } with { Code::compile(_) => { resume Worker; } };
 }
 "#,
     );
@@ -286,8 +286,8 @@ fn changing_a_wrappers_request_type_revalidates_a_reused_handler_body() {
     let source = r#"
 module main;
 effect Echo { action value<T>(payload: T) -> T; }
-flow hidden() -> i32 ![Echo.value] { perform Echo.value(7      ); return 0; }
-flow main() -> i32 { return handle { hidden() } with { Echo.value(_) => { resume 42; } }; }
+flow hidden() -> i32 ![Echo::value] { perform Echo::value(7      ); return 0; }
+flow main() -> i32 { return handle { hidden() } with { Echo::value(_) => { resume 42; } }; }
 "#;
     let mut session = FrontendSession::new();
     let project = session.open_project(ProjectInput::single_source(SourceInput::anonymous(source)));
@@ -363,16 +363,16 @@ fn prefix_generics_keep_a_uniform_handler_across_distinct_payloads() {
         r#"
 module app;
 effect Echo { action<T> value(payload: T) -> T; }
-flow hidden() -> string ![Echo.value] { return perform Echo.value("hidden"); }
+flow hidden() -> string ![Echo::value] { return perform Echo::value("hidden"); }
 flow main() -> i32 {
-    let Uniform = handler { Echo.value(value) => { resume value; } };
-    let first = handle { perform Echo.value(7) } with Uniform;
+    let Uniform = handler { Echo::value(value) => { resume value; } };
+    let first = handle { perform Echo::value(7) } with Uniform;
     let second = handle { hidden() } with Uniform;
     return handle {
-        let a: i32 = perform Echo.value(first);
-        let b: string = perform Echo.value(second);
+        let a: i32 = perform Echo::value(first);
+        let b: string = perform Echo::value(second);
         if a == 7 && b == "hidden" { 0 } else { 1 }
-    } with { Echo.value(value) => { resume value; } };
+    } with { Echo::value(value) => { resume value; } };
 }
 "#,
     )));
@@ -390,8 +390,8 @@ fn inferred_task_request_rows_survive_body_cache_reuse() {
 import std.task.{Async, Task, Scheduler, run, start, await};
 import std.task.scheduler.{park, requeue};
 effect Echo { action<T, effect E> task(value: Task<T, ![E]>) -> Task<T, ![E]>; }
-flow forward<T, effect E>(value: Task<T, ![E]>) -> Task<T, ![E]> ![Echo.task] {
-    return perform Echo.task(value);
+flow forward<T, effect E>(value: Task<T, ![E]>) -> Task<T, ![E]> ![Echo::task] {
+    return perform Echo::task(value);
 }
 flow unrelated() -> i32 ![] { return 1; }
 flow main() -> i32 {
@@ -401,9 +401,9 @@ flow main() -> i32 {
             let value: i32 = await(task);
             value
         } with {
-            Echo.task(value) => { resume value; }
-            Async.await(task) as continuation => { park(scheduler, task, continuation); }
-            Async.yield() as continuation => { requeue(scheduler, continuation, ()); }
+            Echo::task(value) => { resume value; }
+            Async::await(task) as continuation => { park(scheduler, task, continuation); }
+            Async::yield() as continuation => { requeue(scheduler, continuation, ()); }
         };
     });
 }

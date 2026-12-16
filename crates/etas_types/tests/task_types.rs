@@ -70,7 +70,7 @@ flow main() -> i32 {
     return run((scheduler: Scheduler) => {
         let task = start(() => { return 7; });
         return handle { await(task) } with {
-            Async.await(waited) as k => {
+            Async::await(waited) as k => {
                 park(scheduler, waited, k);
             }
         };
@@ -91,8 +91,8 @@ effect Echo {
     action echo(value: i32) -> i32;
 }
 flow main() -> i32 {
-    return handle { perform Echo.echo(1) } with {
-        Echo.echo(value) as k => {
+    return handle { perform Echo::echo(1) } with {
+        Echo::echo(value) as k => {
             let retained = k;
             resume value;
         }
@@ -121,8 +121,8 @@ effect Echo {
     action echo(value: i32) -> i32;
 }
 flow main() -> i32 {
-    return handle { perform Echo.echo(1) } with {
-        Echo.echo(value) as k => {
+    return handle { perform Echo::echo(1) } with {
+        Echo::echo(value) as k => {
             let delayed = () => { let retained = k; return; };
             resume value;
         }

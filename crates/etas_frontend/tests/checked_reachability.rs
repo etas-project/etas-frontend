@@ -365,7 +365,7 @@ fn static_resources_are_checked_data_not_runtime_body_dependencies() {
 module app.main;
 alias Schema = MemoryRegion<{ Entries: Store<string, string> }>;
 let Data = std.memory.region<Schema>(stable_id = "checked-region", store = "checked-store");
-flow main() -> unit { let value = Data.Entries.get("key"); return; }
+flow main() -> unit { let value = Data::Entries.get("key"); return; }
 "#;
     let mut session = FrontendSession::new();
     let project = session.open_project(ProjectInput::single_source(SourceInput::anonymous(source)));

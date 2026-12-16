@@ -28,11 +28,11 @@ fn unused_grouped_imports_do_not_change_generic_spec_method_summaries() {
                     };
                     let (library, main) = if effectful {
                         (
-                            library.replace("![]", "![Console.stdout_write]").replace(
+                            library.replace("![]", "![Console::stdout_write]").replace(
                                 "return 21;",
-                                "perform Console.stdout_write(\"read\"); return 21;",
+                                "perform Console::stdout_write(\"read\"); return 21;",
                             ),
-                            main.replace("![]", "![Console.stdout_write]"),
+                            main.replace("![]", "![Console::stdout_write]"),
                         )
                     } else {
                         (library, main)

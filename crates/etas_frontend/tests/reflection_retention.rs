@@ -242,7 +242,7 @@ fn primary_agent_and_run_reuse_one_retained_native_body() {
     for target in ["app.Worker", "app.Worker.run"] {
         let output = check(
             &[
-                "module app; agent Worker(x: i32) -> i32 { return x + 1; } flow inspect() -> unit { let a = ^Worker; let b = ^Worker.run; return; }",
+                "module app; agent Worker(x: i32) -> i32 { return x + 1; } flow inspect() -> unit { let a = ^Worker; let b = ^Worker::run; return; }",
             ],
             &[target],
             &[],
@@ -382,7 +382,7 @@ fn source_views_and_frozen_environment_outlive_the_check_output() {
 fn bare_agents_and_unretained_auxiliary_methods_do_not_invent_a_body() {
     let output = check(
         &[
-            "module app; agent Worker; impl agent Worker { flow explain() -> i32 { return 42; } } flow inspect() -> unit { let a = ^Worker; let b = ^Worker.explain; return; }",
+            "module app; agent Worker; impl agent Worker { flow explain() -> i32 { return 42; } } flow inspect() -> unit { let a = ^Worker; let b = ^Worker::explain; return; }",
         ],
         &["app.Worker"],
         &[],
@@ -517,7 +517,7 @@ fn frozen_environment_identity_ignores_session_arena_order() {
 fn spec_selected_and_primary_views_share_the_actual_body_lease() {
     let output = check(
         &[
-            "module app; spec Stage<I, O>: callable I => O ![]; agent Worker; impl agent Worker ~ Stage<i32, i32> { flow run(value: i32) -> i32 { return value; } } flow inspect() -> unit { let a = ^Worker; let b = ^Worker::Stage<i32, i32>.run; return; }",
+            "module app; spec Stage<I, O>: callable I => O ![]; agent Worker; impl agent Worker ~ Stage<i32, i32> { flow run(value: i32) -> i32 { return value; } } flow inspect() -> unit { let a = ^Worker; let b = ^Worker::Stage<i32, i32>::run; return; }",
         ],
         &["app.Worker"],
         &[],

@@ -35,7 +35,7 @@ fn inferred_try_error_uses_call_local_generic_bindings() {
         r#"
 type FirstError = { first: string };
 type SecondError = { second: bool };
-flow read<E>(error: E) -> unit ![Error<E>] { perform Error<E>.raise(error); }
+flow read<E>(error: E) -> unit ![Error<E>] { perform Error<E>::raise(error); }
 flow main() -> string {
     let first = read(FirstError { first = "first" })?;
     let second = read(SecondError { second = true })?;

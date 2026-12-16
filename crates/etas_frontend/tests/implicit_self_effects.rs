@@ -13,8 +13,8 @@ type Loud = {{ id: i32 }};
 impl Quiet ~ Reporter {{ flow report(self) -> unit {{ return; }} }}
 impl Loud ~ Reporter {{ flow report(self) -> unit {{ println("reported")?; return; }} }}
 flow twice<T ~ Reporter>(value: T) -> unit {{
-    value::Reporter.report();
-    value::Reporter.report();
+    value::Reporter::report();
+    value::Reporter::report();
 }}
 flow main() -> unit {{ twice({selected} {{ id = 0 }}); }}
 "#

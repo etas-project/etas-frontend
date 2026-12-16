@@ -54,7 +54,7 @@ type Buffer = string;
 impl Buffer ~ ByteStream;
 flow main(stream: Buffer) -> bytes ![] {
     return handle { read_until_limit(stream, ByteLimit { bytes = 4 }, None<Timeout>()) } with {
-        Stream.read<Buffer>(_) => { resume StreamRead.Eof; }
+        Stream::read<Buffer>(_) => { resume StreamRead::Eof; }
     };
 }
 "#,

@@ -252,24 +252,6 @@ impl Parser<'_> {
 
     /// An action head may begin with the same qualified path as a type.
     /// Commit the type parse only when its next token is the arm arrow.
-    pub(crate) fn try_handler_type_head(&mut self) -> Option<crate::ast::TypeExpr> {
-        let mut probe = Self {
-            source: self.source,
-            cursor: self.cursor.clone(),
-            diagnostics: Vec::new(),
-            delimiters: self.delimiters.clone(),
-            record_expr_enabled: self.record_expr_enabled,
-            body_budget: self.body_budget,
-        };
-        let ty = probe.type_expr();
-        probe.cursor.eat_punct(Punct::FatArrow)?;
-        self.diagnostics.append(&mut probe.diagnostics);
-        self.cursor = probe.cursor;
-        self.delimiters = probe.delimiters;
-        self.body_budget = probe.body_budget;
-        Some(ty)
-    }
-
     pub(crate) fn param_list(&mut self) -> Vec<Param> {
         self.param_list_with_receiver(false)
     }
@@ -296,7 +278,7 @@ impl Parser<'_> {
         params
     }
 
-    fn param(&mut self, allow_receiver: bool) -> Param {
+    pub(crate) fn param(&mut self, allow_receiver: bool) -> Param {
         let mut annotations = Vec::new();
         while self.cursor.at_punct(Punct::At) {
             annotations.push(self.annotation());
@@ -399,7 +381,11 @@ impl Parser<'_> {
             span = span.cover(segment.span);
             segments.push(segment);
         }
-        Path { segments, span }
+        Path {
+            member: false,
+            segments,
+            span,
+        }
     }
 
     pub(crate) fn name(&mut self, message: &str) -> Name {
@@ -434,19 +420,24 @@ impl Parser<'_> {
 
     pub(crate) fn effect_action_ref(&mut self) -> (EffectRef, Name) {
         let path = self.path();
-        if self.cursor.at_punct(Punct::Lt) && self.effect_owner_args_are_followed_by_action() {
-            let args = self.effect_args();
-            let effect_span = path
-                .span
-                .cover(args.last().map_or(path.span, EffectArg::span));
-            let effect = EffectRef {
-                path,
-                args,
-                span: effect_span,
-            };
-            self.expect_punct(Punct::Dot, "expected `.` before effect action name");
-            let action = self.name("expected effect action name");
-            return (effect, action);
+        let args = if self.cursor.at_punct(Punct::Lt)
+            && self.bracket_group_followed_by(Punct::ColonColon)
+        {
+            self.effect_args()
+        } else {
+            Vec::new()
+        };
+        if self.cursor.eat_punct(Punct::ColonColon).is_some() {
+            let span = path.span.cover(self.previous_span());
+            let action = self.name("expected action name after `::`");
+            return (EffectRef { path, args, span }, action);
+        }
+        if path.segments.len() > 1 {
+            self.diagnostics.push(Diagnostic::syntax(
+                SyntaxDiagnosticCode::InvalidExpression,
+                path.span,
+                "use `Effect::action` for a qualified action",
+            ));
         }
 
         let mut segments = path.segments;
@@ -458,7 +449,11 @@ impl Parser<'_> {
         };
         (
             EffectRef {
-                path: Path { segments, span },
+                path: Path {
+                    member: false,
+                    segments,
+                    span,
+                },
                 args: Vec::new(),
                 span,
             },
@@ -466,24 +461,12 @@ impl Parser<'_> {
         )
     }
 
-    fn effect_owner_args_are_followed_by_action(&self) -> bool {
-        let mut depth = 0usize;
-        let mut offset = 0usize;
-        loop {
-            let token = self.cursor.nth(offset);
-            match token.kind {
-                TokenKind::Punct(Punct::Lt) => depth += 1,
-                TokenKind::Punct(Punct::Gt) => {
-                    depth = depth.saturating_sub(1);
-                    if depth == 0 {
-                        return self.cursor.nth(offset + 1).kind == TokenKind::Punct(Punct::Dot);
-                    }
-                }
-                TokenKind::Eof => return false,
-                _ => {}
-            }
-            offset += 1;
-        }
+    pub(crate) fn member_name(&mut self, path: &mut Path) {
+        self.expect_punct(Punct::ColonColon, "expected `::` before member name");
+        let member = self.name("expected member name after `::`");
+        path.span = path.span.cover(member.span);
+        path.segments.push(member);
+        path.member = true;
     }
 
     pub(crate) fn comma_list<T>(

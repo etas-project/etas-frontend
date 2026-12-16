@@ -26,6 +26,9 @@ pub struct Name {
     serde::Deserialize,
 )]
 pub struct Path {
+    /// The final segment was selected with a double colon.
+    #[serde(default)]
+    pub member: bool,
     pub segments: Vec<Name>,
     pub span: Span,
 }

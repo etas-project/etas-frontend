@@ -10,10 +10,52 @@ impl LowerCtx {
         item_id: HirItemId,
     ) -> HirExprId {
         let span = expr.span();
+        // A potential member binds tightly in the parser. If its owner is a
+        // value, restore the right-associated list spine before type checking.
+        let (first, rest) = match expr {
+            Expr::ListCons { head, tail, .. } => (head.as_ref(), Some(tail.as_ref())),
+            _ => (expr, None),
+        };
+        if let Expr::Path(path) = first
+            && path.member
+        {
+            let (last, segments) = path.segments.split_last().unwrap();
+            let prefix = ast::Path {
+                member: false,
+                span: segments[0].span.cover(segments.last().unwrap().span),
+                segments: segments.to_vec(),
+            };
+            let owner = self.resolve_path_in_context(&prefix, scope, false, PreludeContext::Value);
+            if self.is_value_path(&owner) {
+                let head = self.alloc_expr(HirExpr::Path(owner), prefix.span);
+                let suffix = Expr::Path(ast::Path {
+                    member: false,
+                    segments: vec![last.clone()],
+                    span: last.span,
+                });
+                let tail = self.lower_expr(&suffix, scope, item_id);
+                let tail = if let Some(rest) = rest {
+                    let span = last.span.cover(rest.span());
+                    let rest = self.lower_expr(rest, scope, item_id);
+                    self.alloc_expr(
+                        HirExpr::ListCons {
+                            head: tail,
+                            tail: rest,
+                            span,
+                        },
+                        span,
+                    )
+                } else {
+                    tail
+                };
+                return self.alloc_expr(HirExpr::ListCons { head, tail, span }, span);
+            }
+        }
         if self.hir.source_standard_types {
             match expr {
                 Expr::Range(range) => {
                     let path = ast::Path {
+                        member: false,
                         segments: ["std", "collections", "Range"]
                             .into_iter()
                             .map(|text| ast::Name {
@@ -459,6 +501,49 @@ impl LowerCtx {
 
         let mut receiver = self.lower_expr(current, scope, item_id);
         for call in calls.into_iter().rev() {
+            if let HirExpr::Path(path) = &self.hir.exprs[receiver]
+                && let ResolveResult::Resolved(owner) = path.resolution
+            {
+                if self.is_member_owner(owner) {
+                    if !call.associated {
+                        self.require_member_separator(call.method.span);
+                    }
+                } else if call.associated
+                    && self.symbols.get(owner).is_some_and(|s| {
+                        matches!(
+                            s.kind,
+                            SymbolKind::Param
+                                | SymbolKind::Local
+                                | SymbolKind::TopLevelLet
+                                | SymbolKind::Field
+                        )
+                    })
+                {
+                    let tail = self.lower_expr(
+                        &Expr::Call(CallExpr {
+                            callee: Box::new(Expr::Path(ast::Path {
+                                member: false,
+                                segments: vec![call.method.clone()],
+                                span: call.method.span,
+                            })),
+                            generic_args: call.generic_args.clone(),
+                            args: call.args.clone(),
+                            span: call.method.span.cover(call.span),
+                        }),
+                        scope,
+                        item_id,
+                    );
+                    receiver = self.alloc_expr(
+                        HirExpr::ListCons {
+                            head: receiver,
+                            tail,
+                            span: call.span,
+                        },
+                        call.span,
+                    );
+                    continue;
+                }
+            }
             let namespace_call = self.lower_std_namespace_callee(receiver, &call.method);
             let generic_args = call
                 .generic_args
@@ -558,6 +643,7 @@ impl LowerCtx {
         span: etas_core::Span,
     ) -> HirExprId {
         let path = ast::Path {
+            member: false,
             segments: ["std", "collections", owner]
                 .into_iter()
                 .map(|text| ast::Name {
@@ -636,48 +722,34 @@ impl LowerCtx {
                             provider_name = Some(name.text.clone());
                             provider_type = ty.as_ref();
                         }
-                        ast::DependencyProviderHead::Type(ty) => {
-                            let is_type = match ty {
-                                ast::TypeExpr::Path { path, args, .. } if args.is_empty() && path.segments.len() == 1 => {
-                                    let resolved = self.resolve_path_in_context(path, scope, false, PreludeContext::Type);
-                                    match resolved.resolution {
-                                        ResolveResult::Resolved(symbol) => {
-                                            let symbol = self.hir.source_import_targets.get(&symbol).copied().unwrap_or(symbol);
-                                            self.symbols.get(symbol).is_some_and(|symbol| {
-                                                matches!(symbol.kind, SymbolKind::Type | SymbolKind::TypeAlias | SymbolKind::Enum | SymbolKind::TypeParam)
-                                                || matches!(&symbol.def, SymbolDef::ImportAlias { path, .. }
-                                                    if self.std_registry.lookup_qualified(path).is_some_and(|symbol|
-                                                        symbol.kind.namespace() == etas_std::StdNamespace::Type))
-                                            })
-                                        }
-                                        _ => false,
-                                    }
-                                }
-                                _ => true,
-                            };
-                            if is_type { provider_type = Some(ty); }
-                            else if let ast::TypeExpr::Path { path, .. } = ty {
-                                provider_name = Some(path.segments[0].text.clone());
-                            }
-                        }
+                        ast::DependencyProviderHead::Type(ty) => provider_type = Some(ty),
                     }
                 }
                 let patterns = if arm.provider.is_some() {
-                    let pattern = provider_name.map_or(ast::Pattern::Wildcard(arm.span), |value|
-                        ast::Pattern::Literal(ast::Literal::String { value, span: arm.span }));
+                    let pattern = provider_name.map_or(ast::Pattern::Wildcard(arm.span), |value| {
+                        ast::Pattern::Literal(ast::Literal::String {
+                            value,
+                            span: arm.span,
+                        })
+                    });
                     vec![self.lower_pattern(&pattern, handler_scope, item_id)]
-                } else { arm
-                    .patterns
-                    .iter()
-                    .map(|pat| self.lower_pattern(pat, handler_scope, item_id))
-                    .collect::<Vec<_>>() };
+                } else {
+                    arm.patterns
+                        .iter()
+                        .map(|pat| self.lower_pattern(pat, handler_scope, item_id))
+                        .collect::<Vec<_>>()
+                };
                 let continuation = arm.continuation.as_ref().map(|name| {
                     self.lower_pattern(&ast::Pattern::Ident(name.clone()), handler_scope, item_id)
                 });
                 self.pattern_binding = previous_binding;
                 let mut effect_syntax = arm.effect.clone();
                 if arm.provider.is_some() {
-                    effect_syntax.args = provider_type.into_iter().cloned().map(ast::EffectArg::Type).collect();
+                    effect_syntax.args = provider_type
+                        .into_iter()
+                        .cloned()
+                        .map(ast::EffectArg::Type)
+                        .collect();
                 }
                 let handler = HirHandlerArm {
                     provider: arm.provider.is_some(),
