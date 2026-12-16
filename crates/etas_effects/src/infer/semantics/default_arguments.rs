@@ -274,19 +274,14 @@ impl EffectSemantics<'_> {
         position: usize,
         state: &EffectState,
     ) -> Result<Option<TraceArgumentBinding>, Error> {
-        let defaults = self
-            .types
-            .facts
-            .checked_method_calls
-            .get(&call)
-            .map(|method| method.defaults.as_slice())
-            .or_else(|| {
-                self.types
-                    .facts
-                    .declared_call_arguments
-                    .get(&call)
-                    .map(|binding| binding.defaults.as_slice())
-            });
+        let method = self.types.facts.checked_method_calls.get(&call);
+        let defaults = method.map(|method| method.defaults.as_slice()).or_else(|| {
+            self.types
+                .facts
+                .declared_call_arguments
+                .get(&call)
+                .map(|binding| binding.defaults.as_slice())
+        });
         let Some(etas_types::DefaultArgument {
             source: etas_types::ParameterDefaultRef::External { reference },
             ..
@@ -297,15 +292,24 @@ impl EffectSemantics<'_> {
         else {
             return Ok(None);
         };
-        let Some(default) = self
+        let Some((default, graph)) = self
             .external_defaults
             .iter()
             .find(|default| &default.reference == reference)
+            .and_then(|default| default.graph.as_ref().map(|graph| (default, graph)))
         else {
-            return Ok(None);
-        };
-        let Some(graph) = default.graph.as_ref() else {
-            return Ok(None);
+            // A data-only default has no exported callable graph, but still
+            // fills its slot when specializing the other callback arguments.
+            let ty = match (method, self.hir.exprs.get(call)) {
+                (Some(method), _) => method.signature.params.get(position),
+                (None, Some(etas_hir::HirExpr::Call { callee, .. })) => self
+                    .checked_callable_type_for_expr(*callee)
+                    .and_then(|signature| signature.input.get(position)),
+                _ => None,
+            };
+            return Ok(ty
+                .is_some_and(|ty| self.known_data_payload(*ty))
+                .then(|| TraceArgumentBinding::Origins(Default::default())));
         };
         let mut arguments = self.argument_slots_at_call(call, default.arity)?;
         // Default expressions may capture earlier calling slots. The omitted
