@@ -1757,16 +1757,25 @@ impl CheckedProgramData {
         effects.callable_environments.clear();
         effects.captured_callables.clear();
         effects.callable_references.clear();
-        // Linking imports request signatures on foreign calls. Reachability
-        // also consults deferred method traces after the SDK has been linked.
+        // Only generic flow applications with discharged row obligations
+        // produce foreign calls in instantiation::prepare_from_targets. The
+        // linker imports their request signatures and type bindings.
         effects.expr_effects.retain(|site, fact| {
             if pending_link
                 && let etas_effects::RequestInstantiationSummary::Available { actions, .. } =
                     &fact.handler_requests
-                && !actions.is_empty()
+                && self
+                    .types
+                    .generic_instantiations
+                    .get(site)
+                    .is_some_and(|fact| fact.deferred_effect_row_obligations.is_empty())
+                && actions
+                    .iter()
+                    .any(|action| action.signature.is_some() || action.type_bindings.is_some())
             {
                 return true;
             }
+            // Reachability consults deferred method traces after linking.
             self.types
                 .checked_method_calls
                 .get(site)

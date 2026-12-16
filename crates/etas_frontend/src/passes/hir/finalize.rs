@@ -85,7 +85,7 @@ impl Pass<ProjectContext> for FinalizeProjectHirPass {
                 ));
             }
         }
-        let hir = match etas_hir::HirRevision::try_new(hir) {
+        let mut hir = match etas_hir::HirRevision::try_new(hir) {
             Ok(revision) => revision,
             Err(error) => {
                 return PassResult::failed(format!(
@@ -107,6 +107,10 @@ impl Pass<ProjectContext> for FinalizeProjectHirPass {
         // one-shot pipeline schedules its checks and HIR passes by body.
         if context.collect_body_artifacts {
             attach_hir_units(context, &hir_view);
+        } else if context.for_fir {
+            // Type and effect passes use HIR origins directly. Drop the reverse
+            // syntax indexes before those passes allocate their workspaces.
+            hir.release_syntax_indices();
         }
         context.hir = Some(HirOutput { hir });
         PassResult::changed(PreservedArtifacts::All, ArtifactSet::one(HIR_OUTPUT))
