@@ -40,6 +40,15 @@ impl HirRevision {
         HirTreeView::from_revision(self)
     }
 
+    /// Retire inverse syntax lookups on an exclusively owned compiler input.
+    /// All HIR origins, source spans and the HIR tree index remain intact.
+    pub fn release_syntax_indices(&mut self) {
+        if let Some(program) = Arc::get_mut(&mut self.program) {
+            program.source_map.syntax_nodes = Default::default();
+            program.source_map.syntax_to_hir = Default::default();
+        }
+    }
+
     pub fn edit(self) -> HirRevisionEditor {
         HirRevisionEditor {
             program: self.program,

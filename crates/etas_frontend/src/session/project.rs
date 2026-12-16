@@ -81,6 +81,26 @@ impl<S: FrontendArtifactStore> super::FrontendSession<S> {
         input: ProjectInput,
         collect_timing: bool,
     ) -> Result<CheckResponse, FrontendSessionError> {
+        self.check_entry(input, collect_timing, false)
+    }
+
+    /// One-shot input for the FIR backend. Only the checked entry owns HIR and
+    /// effect facts. Syntax lookup and inference workspaces are retired before
+    /// linking the SDK. Diagnostics and pass timings remain available.
+    pub fn check_entry_for_fir(
+        &self,
+        input: ProjectInput,
+        collect_timing: bool,
+    ) -> Result<CheckResponse, FrontendSessionError> {
+        self.check_entry(input, collect_timing, true)
+    }
+
+    fn check_entry(
+        &self,
+        input: ProjectInput,
+        collect_timing: bool,
+        for_fir: bool,
+    ) -> Result<CheckResponse, FrontendSessionError> {
         let before = self.memory_probe.map(|probe| probe.sample());
         let index_builds_before = etas_hir::HirTreeIndex::thread_build_count();
         let run = run_check_pipeline(FrontendPipelineRequest {
@@ -93,6 +113,7 @@ impl<S: FrontendArtifactStore> super::FrontendSession<S> {
             parsed_source_reuse: HashMap::new(),
             check_scope: crate::CheckScope::EntryReachable,
             collect_body_artifacts: false,
+            for_fir,
             collect_timing,
             std_registry: self.std_registry.clone(),
             standard_library: self.standard_library.clone(),
@@ -268,6 +289,7 @@ where
             parsed_source_reuse,
             check_scope: request.scope,
             collect_body_artifacts: true,
+            for_fir: false,
             collect_timing: request.collect_pipeline_timing,
             std_registry: self.std_registry.clone(),
             standard_library: self.standard_library.clone(),
@@ -1327,6 +1349,7 @@ mod tests {
                      parsed_source_reuse: parsed_reuse,
                      check_scope: _scope,
                      collect_body_artifacts: _,
+                     for_fir: _,
                      collect_timing,
                      std_registry: _,
                      standard_library: _,

@@ -261,6 +261,11 @@ impl Pass<ProjectContext> for BuildCheckedProjectPass {
                 context.parsed_sources.clear();
                 context.prepared_effect_registry = None;
                 data.release_parsed_sources();
+                if context.for_fir {
+                    context.hir = None;
+                    context.effects = None;
+                    data.release_inference_for_fir(true);
+                }
             }
             if matches!(
                 context.input.options.standard_library_mode,
@@ -339,6 +344,15 @@ impl Pass<ProjectContext> for BuildCheckedProjectPass {
                     Ok(library) => data.standard_library = Some(library),
                     Err(reason) => return PassResult::failed(reason),
                 }
+            }
+            if context.for_fir
+                && let Some(library) = data
+                    .standard_library
+                    .as_mut()
+                    .and_then(std::sync::Arc::get_mut)
+                && let Some(program) = std::sync::Arc::get_mut(&mut library.program)
+            {
+                program.release_inference_for_fir(false);
             }
             if let Some(library) = data.standard_library.clone() {
                 data.toolchain_base = Some(

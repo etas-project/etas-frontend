@@ -1743,12 +1743,51 @@ impl CheckedProgramData {
         }
     }
 
+    /// Discard solver state before the linker shares this owner through
+    /// foreign bindings. FIR computes capture layouts directly from HIR.
+    pub(crate) fn release_inference_for_fir(&mut self, pending_link: bool) {
+        self.hir.release_syntax_indices();
+        if Arc::strong_count(&self.effects) != 1 {
+            return;
+        }
+        let effects = Arc::make_mut(&mut self.effects);
+        effects.stmt_effects = Default::default();
+        effects.symbol_effects = Default::default();
+        effects.source_call_arguments = Default::default();
+        effects.callable_environments.clear();
+        effects.captured_callables.clear();
+        effects.callable_references.clear();
+        // Linking imports request signatures on foreign calls. Reachability
+        // also consults deferred method traces after the SDK has been linked.
+        effects.expr_effects.retain(|site, fact| {
+            if pending_link
+                && let etas_effects::RequestInstantiationSummary::Available { actions, .. } =
+                    &fact.handler_requests
+                && !actions.is_empty()
+            {
+                return true;
+            }
+            self.types
+                .checked_method_calls
+                .get(site)
+                .is_some_and(|method| {
+                    matches!(
+                        method.target,
+                        etas_types::method::MethodTarget::BoundSpec { .. }
+                            | etas_types::method::MethodTarget::External { .. }
+                    )
+                })
+        });
+        effects.expr_effects.shrink_to_fit();
+    }
+
     /// Retire revision-only state when handing this program to the FIR
     /// backend. Linked library bodies remain available for lowering.
     pub fn prepare_for_fir(&mut self) {
         self.toolchain_base = None;
         self.definition_catalog_cache = Default::default();
         self.release_parsed_sources();
+        self.release_inference_for_fir(false);
     }
 
     /// Methods that can cross the SDK boundary from checked expressions or

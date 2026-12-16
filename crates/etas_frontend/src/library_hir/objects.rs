@@ -74,34 +74,16 @@ enum Body {
     Agent(HirAgentBody),
     Value(Option<HirExprId>),
 }
-#[derive(Default, Serialize, Deserialize)]
-// A module is a storage container, not an eagerly decoded execution closure.
-struct ModuleObject {
+// Borrow encoded bodies from the module until a selected definition is decoded.
+#[derive(Serialize, Deserialize)]
+struct ModuleObject<Bytes> {
     source_map: SourceMap,
-    bodies: BTreeMap<HirItemId, BodyBytes>,
+    bodies: BTreeMap<HirItemId, Bytes>,
 }
 struct BodyBytes(Vec<u8>);
 impl Serialize for BodyBytes {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_bytes(&self.0)
-    }
-}
-impl<'de> Deserialize<'de> for BodyBytes {
-    fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Bytes;
-        impl<'de> serde::de::Visitor<'de> for Bytes {
-            type Value = BodyBytes;
-            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-                f.write_str("checked definition bytes")
-            }
-            fn visit_bytes<E: serde::de::Error>(self, bytes: &[u8]) -> Result<Self::Value, E> {
-                Ok(BodyBytes(bytes.to_vec()))
-            }
-            fn visit_byte_buf<E: serde::de::Error>(self, bytes: Vec<u8>) -> Result<Self::Value, E> {
-                Ok(BodyBytes(bytes))
-            }
-        }
-        deserializer.deserialize_byte_buf(Bytes)
     }
 }
 #[derive(Default, Serialize, Deserialize)]
@@ -572,7 +554,7 @@ impl LibraryHirImage {
         let mut nodes = ModuleBodies::default();
         let _body = profile.span("std.decode_definition_objects", "std");
         for payload in modules {
-            let object: ModuleObject = decode_prepared_value(&payload)?;
+            let object: ModuleObject<&[u8]> = decode_prepared_value(&payload)?;
             program
                 .source_map
                 .syntax_nodes
@@ -581,7 +563,7 @@ impl LibraryHirImage {
                 if !definitions.contains(&item) {
                     continue;
                 }
-                let body: ModuleBodies = decode_prepared_value(&payload.0)?;
+                let body: ModuleBodies = decode_prepared_value(payload)?;
                 if let Some(kernel) = body.kernel {
                     Arc::make_mut(&mut image.kernels).insert(item, kernel);
                 }
@@ -688,5 +670,26 @@ impl LibraryHirImage {
         drop(_body);
         let _view = profile.span("std.link_checked_view", "std");
         Ok(image.into_execution_slice(definitions))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn checked_module_borrows_encoded_bodies_until_selection() {
+        let id = HirItemId(7);
+        let module = ModuleObject {
+            source_map: SourceMap::default(),
+            bodies: BTreeMap::from([(id, BodyBytes(vec![2, 3, 5, 7]))]),
+        };
+        let mut encoded = encode_prepared_value(&module).unwrap();
+        let view: ModuleObject<&[u8]> = decode_prepared_value(&encoded).unwrap();
+        let body = view.bodies[&id];
+        assert_eq!(body, [2, 3, 5, 7]);
+        assert!(encoded.as_ptr_range().contains(&body.as_ptr()));
+        encoded.push(0);
+        assert!(decode_prepared_value::<ModuleObject<&[u8]>>(&encoded).is_err());
     }
 }

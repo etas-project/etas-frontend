@@ -466,12 +466,12 @@ fn error(value: impl std::fmt::Display) -> LibraryHirImageError {
     LibraryHirImageError(value.to_string())
 }
 
-pub(crate) fn decode_prepared_value<T: serde::de::DeserializeOwned>(
-    payload: &[u8],
+pub(crate) fn decode_prepared_value<'de, T: serde::Deserialize<'de>>(
+    payload: &'de [u8],
 ) -> Result<T, LibraryHirImageError> {
     let _scope = etas_effects::infer::domain::trace_codec::TraceCodecScope::enter();
     let (value, consumed) = etas_code::DefinitionKey::with_shared_decoding(|| {
-        bincode::serde::decode_from_slice(
+        bincode::serde::borrow_decode_from_slice(
             payload,
             bincode::config::standard().with_limit::<{ 512 * 1024 * 1024 }>(),
         )

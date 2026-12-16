@@ -442,3 +442,31 @@ fn memory_instrumentation_observes_real_passes_without_changing_retention() {
     assert!(plain.memory.after.is_none());
     assert_eq!(plain.memory.retained_revision, Some(ProjectRevision(0)));
 }
+
+#[test]
+fn fir_handoff_retires_syntax_and_solver_indexes_without_changing_reachability() {
+    let session = FrontendSession::new();
+    let input = ProjectInput::single_source(SourceInput::anonymous(SOURCE));
+    let full = session
+        .check_entry_once(input.clone(), false)
+        .unwrap()
+        .output;
+    let fir = session.check_entry_for_fir(input, false).unwrap().output;
+    assert!(full.hir.is_some() && full.effects.is_some());
+    assert!(fir.hir.is_none() && fir.effects.is_none());
+    let full = full.checked.unwrap();
+    let fir = fir.checked.unwrap();
+    assert!(!full.hir.source_map.syntax_nodes.is_empty());
+    assert!(!full.effects.stmt_effects.is_empty());
+    assert!(fir.hir.source_map.syntax_nodes.is_empty());
+    assert!(fir.hir.source_map.syntax_to_hir.is_empty());
+    assert!(fir.effects.stmt_effects.is_empty());
+    assert_eq!(
+        full.hir.source_map.expr_sources,
+        fir.hir.source_map.expr_sources
+    );
+    let root = crate::CheckedCallableRoot::Item(full.entry.unwrap());
+    let reachable = full.checked_execution_reachability(root).unwrap();
+    assert_eq!(reachable.items.len(), 2);
+    assert_eq!(fir.checked_execution_reachability(root).unwrap(), reachable);
+}

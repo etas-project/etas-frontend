@@ -280,13 +280,20 @@ impl StandardLibrary {
             }
             InstantiationError::Interrupted(error) => error.reason,
         })?;
-        // Catalogs hold complete indices for a particular arena. Keep the
-        // current revision's cache, without retaining indices for each
-        // superseded store through subsequent linking iterations.
-        if !Arc::ptr_eq(&consumer.type_store, &prepared_owner.store) {
+        // Preparation can return a freshly allocated copy even when it added
+        // no types. Keep the catalog's original owner only after checking every
+        // type and its canonical identities. A changed arena gets a new cache.
+        if !Arc::ptr_eq(&consumer.type_store, &prepared_owner.store)
+            && (consumer.type_store.len() != prepared_owner.store.len()
+                || !consumer
+                    .type_store
+                    .is_checked_prefix_of(&prepared_owner.store))
+        {
             consumer.definition_catalog_cache = Arc::default();
+            consumer.type_store = prepared_owner.store;
+        } else {
+            drop(prepared_owner.store);
         }
-        consumer.type_store = prepared_owner.store;
         consumer.native_instantiations = prepared_owner.plan;
         let mut calls = Vec::new();
         for application in prepared_owner.foreign_flows {
