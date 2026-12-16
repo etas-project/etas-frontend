@@ -340,7 +340,7 @@ fn bound_effect_row_is_closed_but_callback_trace_keeps_its_parameter_identity() 
 fn returned_closure_provenance_stays_paired_with_the_root_application() {
     let (checked, catalog) = prepare(
         "module app;
-         flow capture<T>(value: T) -> () -> T ![] ![] { return () => value; }
+         flow capture<T>(value: T) -> (() -> T ![]) ![] { return () => value; }
          flow inspect() -> unit ![] { let f: (bool) -> (() -> bool ![]) ![] = capture; let definition = ^f; return; }",
         "capture",
     );

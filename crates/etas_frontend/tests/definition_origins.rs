@@ -47,7 +47,7 @@ fn qualified_standard_annotation_members_keep_resolved_canonical_identity() {
         r#"
 module app;
 import std.text as Text;
-@custom(Text, symbol = Text::trim)
+@custom(Text, symbol = Text.trim)
 agent Worker() -> i32 { return 1; }
 flow inspect() -> unit { let definition = ^Worker; return; }
 "#,

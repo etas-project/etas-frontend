@@ -698,8 +698,8 @@ mod tests {
 import std.task.{Async, Task, Scheduler, run, start, await};
 import std.task.scheduler.{park, requeue};
 effect Echo { action<T, effect E> task(value: Task<T, ![E]>) -> Task<T, ![E]>; }
-flow forward<T, effect E>(value: Task<T, ![E]>) -> Task<T, ![E]> ![Echo.task] {
-    return perform Echo.task(value);
+flow forward<T, effect E>(value: Task<T, ![E]>) -> Task<T, ![E]> ![Echo::task] {
+    return perform Echo::task(value);
 }
 flow main() -> i32 {
     return run((scheduler: Scheduler) => {
@@ -708,9 +708,9 @@ flow main() -> i32 {
             let value: i32 = await(task);
             value
         } with {
-            Echo.task(value) => { resume value; }
-            Async.await(task) as continuation => { park(scheduler, task, continuation); }
-            Async.yield() as continuation => { requeue(scheduler, continuation, ()); }
+            Echo::task(value) => { resume value; }
+            Async::await(task) as continuation => { park(scheduler, task, continuation); }
+            Async::yield() as continuation => { requeue(scheduler, continuation, ()); }
         };
     });
 }
@@ -790,7 +790,7 @@ flow main() -> i32 {
         }
 
         source.push_str(
-            r#"flow bad() -> unit ![] { perform Console.stdout_write("outside"); return; }"#,
+            r#"flow bad() -> unit ![] { perform Console::stdout_write("outside"); return; }"#,
         );
         let (incremental, reference) = compare(&source);
         assert!(incremental.checked.is_none());

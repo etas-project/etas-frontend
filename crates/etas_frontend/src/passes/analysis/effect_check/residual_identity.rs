@@ -382,13 +382,13 @@ flow invoke<effect E>(f: () -> unit ![E]) -> unit ![E] { f(); return; }
 flow both<effect E>(f: () -> unit ![E], g: () -> unit ![E]) -> unit ![E] { f(); g(); return; }
 flow forward<effect X>(f: () -> unit ![X]) -> unit ![X] { invoke<![X]>(f); return; }
 flow token(value: Token) -> Token ![] { return value; }
-flow action() -> unit ![Gate.tick] { perform Gate.tick(); return; }
+flow action() -> unit ![Gate::tick] { perform Gate::tick(); return; }
 flow use_token(value: Token) -> unit ![] { generic<Token>(value); return; }
-flow use_action() -> unit ![Gate.tick] { invoke<![Gate.tick]>(action); return; }
-flow use_forward() -> unit ![Gate.tick] { forward<![Gate.tick]>(action); return; }
-flow use_inferred() -> unit ![Gate.tick] { invoke(action); return; }
-flow use_lambda() -> unit ![Gate.tick] { invoke(() => { perform Gate.tick(); return; }); return; }
-flow use_both() -> unit ![Gate.tick] { both(() => { perform Gate.tick(); return; }, () => { perform Gate.tick(); return; }); return; }
+flow use_action() -> unit ![Gate::tick] { invoke<![Gate::tick]>(action); return; }
+flow use_forward() -> unit ![Gate::tick] { forward<![Gate::tick]>(action); return; }
+flow use_inferred() -> unit ![Gate::tick] { invoke(action); return; }
+flow use_lambda() -> unit ![Gate::tick] { invoke(() => { perform Gate::tick(); return; }); return; }
+flow use_both() -> unit ![Gate::tick] { both(() => { perform Gate::tick(); return; }, () => { perform Gate::tick(); return; }); return; }
 "#;
         let mut input = crate::ProjectInput::single_source(crate::SourceInput::anonymous(source));
         input.options.entry_policy = crate::EntryPolicy::Optional;

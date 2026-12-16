@@ -1076,7 +1076,7 @@ mod tests {
     fn agent_method_trace_owner_has_method_identity() {
         use etas_code::{CodeFingerprint, StableSourceKey, StableSourceOrigin};
         use etas_core::SourceId;
-        let source = "module app; effect Gate { action a<T>(value: T) -> unit; } spec Safe<T>: trace = -Gate.a<T>; agent Worker; impl agent Worker { flow helper<T>(value: T) -> unit ![] ~ Safe<T> { return; } }";
+        let source = "module app; effect Gate { action a<T>(value: T) -> unit; } spec Safe<T>: trace = -Gate::a<T>; agent Worker; impl agent Worker { flow helper<T>(value: T) -> unit ![] ~ Safe<T> { return; } }";
         let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
             SourceId(0),
             None,
@@ -1144,7 +1144,7 @@ mod tests {
         use etas_code::{CodeFingerprint, StableSourceKey, StableSourceOrigin};
         use etas_core::SourceId;
 
-        let source = "module app; effect Gate { action a() -> unit; } spec Safe: trace = -Gate.a; flow main() -> unit ![] ~ Safe { return; }";
+        let source = "module app; effect Gate { action a() -> unit; } spec Safe: trace = -Gate::a; flow main() -> unit ![] ~ Safe { return; }";
         let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
             SourceId(0),
             None,

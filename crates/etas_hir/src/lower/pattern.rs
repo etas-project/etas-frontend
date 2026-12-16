@@ -21,7 +21,10 @@ impl LowerCtx {
         {
             let head = &v.path.segments[0];
             let id = self.resolve_name(&head.text, head.span, scope, false);
-            if !matches!(id,ResolveResult::Resolved(id) if self.is_member_owner(id)) {
+            if matches!(id, ResolveResult::Unresolved)
+                || matches!(id, ResolveResult::Resolved(id)
+                if self.symbols.get(id).is_some_and(|s| matches!(s.kind, SymbolKind::Local | SymbolKind::Param | SymbolKind::EnumVariant)))
+            {
                 let second = Pattern::Ident(v.path.segments[1].clone());
                 let tail = match rest {
                     Some(rest) => Pattern::ListCons {

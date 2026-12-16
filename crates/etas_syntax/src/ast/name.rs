@@ -27,7 +27,9 @@ pub struct Name {
 )]
 pub struct Path {
     /// The final segment was selected with a double colon.
-    #[serde(default)]
+    // Only meaningful during lowering. The HIR wire format keeps the
+    // resolved declaration identity and the original source spans.
+    #[serde(skip)]
     pub member: bool,
     pub segments: Vec<Name>,
     pub span: Span,

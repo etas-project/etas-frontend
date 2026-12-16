@@ -407,10 +407,10 @@ mod tests {
     #[test]
     fn signature_stage_correspondence_preserves_nominal_and_effect_identities() {
         let (source, source_catalog, source_signatures) = catalog(
-            "module app; type A; type B; flow run() -> unit ![Console.stdout_write] { perform Console.stdout_write(\"a\"); return; }",
+            "module app; type A; type B; flow run() -> unit ![Console::stdout_write] { perform Console::stdout_write(\"a\"); return; }",
         );
         let (target, target_catalog, target_signatures) = catalog(
-            "module app; type B; type A; flow run() -> unit ![Console.stdout_write] { perform Console.stdout_write(\"b\"); return; }",
+            "module app; type B; type A; flow run() -> unit ![Console::stdout_write] { perform Console::stdout_write(\"b\"); return; }",
         );
         let mut source_input = DescriptorInput::from(source.as_ref()).without_effects();
         let mut target_input = DescriptorInput::from(target.as_ref()).without_effects();

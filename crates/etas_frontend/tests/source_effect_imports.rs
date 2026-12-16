@@ -45,7 +45,7 @@ fn source_effect_actions_use_resolved_owner_identity_with_or_without_an_import_a
         let output = Frontend.check_project(input(
             alias,
             &format!(
-                "flow main() -> unit ![{alias}.emit] {{ perform {alias}.emit(\"hello\"); return; }}"
+                "flow main() -> unit ![{alias}::emit] {{ perform {alias}::emit(\"hello\"); return; }}"
             ),
         ));
         assert!(

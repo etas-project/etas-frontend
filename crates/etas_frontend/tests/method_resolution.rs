@@ -50,7 +50,7 @@ fn delayed_method_argument_inference_preserves_the_callback_effect_contract() {
 #[test]
 fn explicit_method_rows_wait_for_callback_behavior_and_publish_one_instantiated_abi() {
     let source = include_str!("fixtures/method_resolution/callback_rows.es");
-    for source in [source.to_owned(), source.replace(".run<", "::Runner.run<")] {
+    for source in [source.to_owned(), source.replace(".run<", "::Runner::run<")] {
         let output = etas_frontend::Frontend
             .check_project(ProjectInput::single_source(SourceInput::anonymous(source)));
         assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
@@ -88,7 +88,7 @@ fn ordinary_and_selected_method_chains_preserve_complete_return_outcomes() {
     let source = include_str!("fixtures/method_resolution/returned_chain.es");
     for source in [
         source.to_owned(),
-        source.replace(".number()", "::Number.number()"),
+        source.replace(".number()", "::Number::number()"),
     ] {
         let output = etas_frontend::Frontend
             .check_project(ProjectInput::single_source(SourceInput::anonymous(source)));

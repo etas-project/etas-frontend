@@ -183,8 +183,8 @@ fn frozen_contract_includes_inline_constraints_and_ignores_import_alias_spelling
             .contract()
             .fingerprint()
     };
-    let direct = build("import api.Quiet;", "Quiet", "-Console.stdout_write");
-    let alias = build("import api.Quiet as Q;", "Q", "-Console.stdout_write");
+    let direct = build("import api.Quiet;", "Quiet", "-Console::stdout_write");
+    let alias = build("import api.Quiet as Q;", "Q", "-Console::stdout_write");
     let changed = build("import api.Quiet;", "Quiet", "-Console");
     assert_eq!(direct, alias);
     assert_ne!(direct, changed);

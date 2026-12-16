@@ -10,46 +10,10 @@ impl LowerCtx {
         item_id: HirItemId,
     ) -> HirExprId {
         let span = expr.span();
-        // A potential member binds tightly in the parser. If its owner is a
-        // value, restore the right-associated list spine before type checking.
-        let (first, rest) = match expr {
-            Expr::ListCons { head, tail, .. } => (head.as_ref(), Some(tail.as_ref())),
-            _ => (expr, None),
-        };
-        if let Expr::Path(path) = first
-            && path.member
-        {
-            let (last, segments) = path.segments.split_last().unwrap();
-            let prefix = ast::Path {
-                member: false,
-                span: segments[0].span.cover(segments.last().unwrap().span),
-                segments: segments.to_vec(),
-            };
-            let owner = self.resolve_path_in_context(&prefix, scope, false, PreludeContext::Value);
-            if self.is_value_path(&owner) {
-                let head = self.alloc_expr(HirExpr::Path(owner), prefix.span);
-                let suffix = Expr::Path(ast::Path {
-                    member: false,
-                    segments: vec![last.clone()],
-                    span: last.span,
-                });
-                let tail = self.lower_expr(&suffix, scope, item_id);
-                let tail = if let Some(rest) = rest {
-                    let span = last.span.cover(rest.span());
-                    let rest = self.lower_expr(rest, scope, item_id);
-                    self.alloc_expr(
-                        HirExpr::ListCons {
-                            head: tail,
-                            tail: rest,
-                            span,
-                        },
-                        span,
-                    )
-                } else {
-                    tail
-                };
-                return self.alloc_expr(HirExpr::ListCons { head, tail, span }, span);
-            }
+        if let Some((head, tail)) = self.value_cons_operands(expr, scope) {
+            let head = self.lower_expr(&head, scope, item_id);
+            let tail = self.lower_expr(&tail, scope, item_id);
+            return self.alloc_expr(HirExpr::ListCons { head, tail, span }, span);
         }
         if self.hir.source_standard_types {
             match expr {
@@ -484,6 +448,89 @@ impl LowerCtx {
             Expr::Error(span) => HirExpr::Error { span: *span },
         };
         self.alloc_expr(hir_expr, span)
+    }
+
+    // The parser gives an ambiguous `path::name` the precedence of a member.
+    // A value owner makes it a cons instead. Keep tighter operations on their
+    // own operand and attach any following cons to the right.
+    fn value_cons_operands(&mut self, expr: &Expr, scope: ScopeId) -> Option<(Expr, Expr)> {
+        let candidate = match expr {
+            Expr::ListCons { head, .. } => head.as_ref(),
+            Expr::MethodCall(call) if !call.associated => call.receiver.as_ref(),
+            Expr::Field(field) => field.receiver.as_ref(),
+            Expr::Index(index) => index.receiver.as_ref(),
+            Expr::Binary(binary) if matches!(binary.lhs.as_ref(),Expr::Path(p) if p.member) => {
+                binary.lhs.as_ref()
+            }
+            Expr::Binary(binary) => binary.rhs.as_ref(),
+            _ => expr,
+        };
+        let Expr::Path(path) = candidate else {
+            return None;
+        };
+        if !path.member {
+            return None;
+        }
+        let (last, segments) = path.segments.split_last()?;
+        let prefix = ast::Path {
+            member: false,
+            span: segments.first()?.span.cover(segments.last()?.span),
+            segments: segments.to_vec(),
+        };
+        let owner = self.resolve_path_in_context(&prefix, scope, false, PreludeContext::Value);
+        if !self.is_value_path(&owner) {
+            return None;
+        }
+        let left = Expr::Path(prefix);
+        let right = Expr::Path(ast::Path {
+            member: false,
+            segments: vec![last.clone()],
+            span: last.span,
+        });
+        let mut span = expr.span();
+        span.range.start = last.span.range.start;
+        let right = match expr {
+            Expr::ListCons { tail, .. } => Expr::ListCons {
+                head: Box::new(right),
+                tail: tail.clone(),
+                span,
+            },
+            Expr::MethodCall(call) => Expr::MethodCall(MethodCallExpr {
+                receiver: Box::new(right),
+                span,
+                ..call.clone()
+            }),
+            Expr::Field(field) => Expr::Field(FieldExpr {
+                receiver: Box::new(right),
+                span,
+                ..field.clone()
+            }),
+            Expr::Index(index) => Expr::Index(IndexExpr {
+                receiver: Box::new(right),
+                span,
+                ..index.clone()
+            }),
+            Expr::Binary(binary) if std::ptr::eq(candidate, binary.lhs.as_ref()) => {
+                Expr::Binary(BinaryExpr {
+                    lhs: Box::new(right),
+                    span,
+                    ..binary.clone()
+                })
+            }
+            Expr::Binary(binary) => {
+                let span = binary.lhs.span().cover(left.span());
+                return Some((
+                    Expr::Binary(BinaryExpr {
+                        rhs: Box::new(left),
+                        span,
+                        ..binary.clone()
+                    }),
+                    right,
+                ));
+            }
+            _ => right,
+        };
+        Some((left, right))
     }
 
     fn lower_method_call_chain(

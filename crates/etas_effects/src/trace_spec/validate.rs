@@ -1290,7 +1290,7 @@ mod tests {
     #[test]
     fn missing_later_or_permission_reports_incomplete_effect_facts() {
         let source = SourceFile::anonymous(
-            "module app; effect Gate { action a() -> unit; action b() -> unit; } spec Safe: trace = +Gate.a | +Gate.b; flow main() -> unit ![] ~ Safe { return; }",
+            "module app; effect Gate { action a() -> unit; action b() -> unit; } spec Safe: trace = +Gate::a | +Gate::b; flow main() -> unit ![] ~ Safe { return; }",
         );
         let parsed = etas_syntax::parse_program(source);
         assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
@@ -1382,7 +1382,7 @@ mod tests {
     #[test]
     fn each_conformance_disposition_is_checked_even_when_another_fails() {
         let source = SourceFile::anonymous(
-            "module app; effect Gate { action a() -> unit; } spec Allowed: trace = +Gate.a; spec Denied: trace = -Gate.a; flow main() -> unit ![Gate.a] ~ Allowed + Denied { perform Gate.a(); }",
+            "module app; effect Gate { action a() -> unit; } spec Allowed: trace = +Gate::a; spec Denied: trace = -Gate::a; flow main() -> unit ![Gate::a] ~ Allowed + Denied { perform Gate::a(); }",
         );
         let parsed = etas_syntax::parse_program(source);
         assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);

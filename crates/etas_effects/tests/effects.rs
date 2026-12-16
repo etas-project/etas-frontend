@@ -3494,7 +3494,7 @@ let ProjectMemory =
 
 flow main() -> unit ![Memory::read<ProjectMemory>]
 {
-  let existing = ProjectMemory::Papers.get("paper-1");
+  let existing = ProjectMemory.Papers.get("paper-1");
   return;
 }
 "#,
@@ -3581,7 +3581,7 @@ let ProjectMemory =
 
 flow main() -> unit ![Memory::read<ProjectMemory>]
 {
-  let selected = ProjectMemory::Papers.select("topic").limit(Tokens(1));
+  let selected = ProjectMemory.Papers.select("topic").limit(Tokens(1));
   return;
 }
 "#,
@@ -3640,7 +3640,7 @@ let ProjectMemory =
 
 flow main() -> unit ![Memory::read<ProjectMemory>, Memory::write<ProjectMemory>]
 {
-  ProjectMemory::Papers.upsert("paper-1", "draft");
+  ProjectMemory.Papers.upsert("paper-1", "draft");
   return;
 }
 "#,
@@ -3731,7 +3731,7 @@ let ProjectMemory =
 
 flow main() -> unit ![Memory::read<ProjectMemory>]
 {
-  let existing = ProjectMemory::Papers.get("paper-1");
+  let existing = ProjectMemory.Papers.get("paper-1");
   return;
 }
 "#,
@@ -3798,7 +3798,7 @@ let ProjectMemory =
 
 flow main() -> unit ![Memory::read<ProjectMemory>]
 {
-  let existing = ProjectMemory::Papers.get("paper-1");
+  let existing = ProjectMemory.Papers.get("paper-1");
   return;
 }
 "#,
@@ -3939,7 +3939,7 @@ let ProjectMemory =
 
 flow main() -> unit ![Memory::read<ProjectMemory>]
 {
-  let existing = get(ProjectMemory::Papers, "paper-1");
+  let existing = get(ProjectMemory.Papers, "paper-1");
   return;
 }
 "#,

@@ -1305,7 +1305,7 @@ mod analyzed_method_tests {
         selector: &str,
         symbolic: bool,
     ) -> etas_code::residual::identity::MonitorTemplateId {
-        let text = "module app; effect Gate { action a<T>(value: T) -> unit; action b<T>(value: T) -> unit; } spec Safe<T>: trace = (-Gate.a<T> | +Gate.a<T>) & (Gate.b<T> << Gate.a<T>); agent Worker; impl agent Worker { flow helper<T>(value: T) -> unit ![] ~ Safe<SELECTOR> { return; } } flow main() -> unit { return; }".replace("SELECTOR", selector);
+        let text = "module app; effect Gate { action a<T>(value: T) -> unit; action b<T>(value: T) -> unit; } spec Safe<T>: trace = (-Gate::a<T> | +Gate::a<T>) & (Gate::b<T> << Gate::a<T>); agent Worker; impl agent Worker { flow helper<T>(value: T) -> unit ![] ~ Safe<SELECTOR> { return; } } flow main() -> unit { return; }".replace("SELECTOR", selector);
         let mut input = ProjectInput::single_source(SourceInput::anonymous(text));
         input.options.entry_policy = crate::EntryPolicy::Optional;
         let package = PackageKey::from_name_and_version("app", "1").unwrap();

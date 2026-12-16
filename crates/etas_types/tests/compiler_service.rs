@@ -96,7 +96,7 @@ fn compiler_check_accepts_a_typed_flow_descriptor_but_not_a_raw_callable() {
 fn direct_compiler_actions_select_typed_flow_overloads() {
     for operation in ["check", "compile"] {
         let (_, output) = check(&format!(
-            "flow target(text: string) -> string ![] {{ return text; }} flow invoke() -> unit {{ let result = perform Code.{operation}(^target); return; }}"
+            "flow target(text: string) -> string ![] {{ return text; }} flow invoke() -> unit {{ let result = perform Code::{operation}(^target); return; }}"
         ));
         assert!(
             output.diagnostics.is_empty(),

@@ -302,9 +302,9 @@ mod tests {
         let source = r#"
 module library.wiring;
 public effect Supply { action first() -> i32; action value<T>() -> T; }
-public type Settings = { @inject(Supply.first) first: i32, explicit: i32, @inject(Supply.first) second: i32 };
-public type Box<T> = { marker: T, @inject(Supply.value<T>) value: T };
-public agent Counter = { @inject(Supply.first) n: i32 };
+public type Settings = { @inject(Supply::first) first: i32, explicit: i32, @inject(Supply::first) second: i32 };
+public type Box<T> = { marker: T, @inject(Supply::value<T>) value: T };
+public agent Counter = { @inject(Supply::first) n: i32 };
 impl Counter { public flow get(self) -> i32 ![] { return self.n; } }
 flow main() -> unit { return; }
 "#;

@@ -69,6 +69,7 @@ impl Parser<'_> {
             self.expect_punct(Punct::LParen, "expected lambda parameter list");
             let params = self.comma_list(Punct::RParen, |this| {
                 if this.cursor.at_ident_like()
+                    && this.slice(this.cursor.peek().span) != "self"
                     && matches!(
                         this.cursor.nth(1).kind,
                         TokenKind::Punct(Punct::Comma | Punct::RParen)
@@ -533,6 +534,13 @@ impl Parser<'_> {
         loop {
             match self.cursor.nth(idx).kind {
                 TokenKind::Eof => return false,
+                TokenKind::Keyword(
+                    Keyword::Let
+                    | Keyword::Var
+                    | Keyword::Return
+                    | Keyword::Resume
+                    | Keyword::Finish,
+                ) if depth == 0 => return false,
                 TokenKind::Punct(Punct::FatArrow) if depth == 0 => return true,
                 TokenKind::Punct(Punct::Comma | Punct::Semi | Punct::RBrace) if depth == 0 => {
                     return false;

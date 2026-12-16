@@ -61,3 +61,49 @@ flow first(xs: List<i32>) -> i32 = match xs { h::t => h, [] => 0 };
     );
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
 }
+
+#[test]
+fn grouped_arrow_rows_and_contextual_literals() {
+    let output = check(
+        r#"
+flow make() -> ((i32, i32) -> i32 ![]) ![] = (a, b: i32) => a + b;
+flow count(x: i32) ![] {
+    let scalar: i32 = {x};
+    let record = {x,};
+    let pair = (x,);
+    let values: Array<i32> = [scalar];
+    let more: List<i32> = [record.x;];
+    return make()(scalar, record.x);
+}
+"#,
+    );
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+}
+
+#[test]
+fn ungrouped_second_effect_row_is_rejected() {
+    let output = check("flow maker() -> i32 -> i32 ![] ![] = x => x;");
+    assert!(
+        output
+            .diagnostics
+            .iter()
+            .any(|d| d.message.contains("group the returned arrow"))
+    );
+}
+
+#[test]
+fn contracts_and_reflection_require_member_syntax() {
+    for item in [
+        "spec Guard: trace = +Review.check;",
+        "flow f(@inject(Review.check) x: bool) -> bool = x;",
+        "flow f() -> unit { let method = ^Boxed.make; }",
+        "spec S { flow get(self) -> i32; } flow f(x: Boxed) -> i32 = x::S.get();",
+    ] {
+        let output = check(&format!("{DECLARATIONS}\n{item}"));
+        assert!(
+            output.diagnostics.iter().any(|d| d.message.contains("::")),
+            "{item}: {:?}",
+            output.diagnostics
+        );
+    }
+}

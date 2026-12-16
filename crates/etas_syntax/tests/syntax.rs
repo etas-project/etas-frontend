@@ -1017,9 +1017,7 @@ fn rejects_bare_handler_arm_block_expression() {
         r#"
 flow main() -> unit {
   let invalid = {
-    Approval::request(req) => {
-      resume true;
-    }
+    Approval::request(req) => true;
   };
   return;
 }

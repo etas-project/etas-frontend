@@ -22,7 +22,7 @@ fn unused_grouped_imports_do_not_change_generic_spec_method_summaries() {
                         library.replace("helper.{First, Second}", "helper.First")
                     };
                     let main = if selected {
-                        main.replace("value.read()", "value::Reader.read()")
+                        main.replace("value.read()", "value::Reader::read()")
                     } else {
                         main.to_owned()
                     };

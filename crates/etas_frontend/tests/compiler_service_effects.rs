@@ -281,7 +281,7 @@ fn direct_flow_compiler_actions_keep_checked_instantiations_and_default_errors()
             r#"
 alias Normalize = (string) -> string ![];
 flow normalize(text: string) -> string ![] {{ return text; }}
-flow inspect() -> Result<{result}, CompileError> {{ return (perform Code.{operation}(^normalize))?; }}
+flow inspect() -> Result<{result}, CompileError> {{ return (perform Code::{operation}(^normalize))?; }}
 "#
         ));
         let behavior = summary(&output, "inspect");

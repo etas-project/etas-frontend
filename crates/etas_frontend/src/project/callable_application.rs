@@ -447,7 +447,7 @@ mod tests {
             r#"
 module app;
 effect Audit { action ping() -> unit; }
-flow effectful<T>(value: T) -> T { perform Audit.ping(); return value; }
+flow effectful<T>(value: T) -> T { perform Audit::ping(); return value; }
 flow pure(value: bool) -> bool ![] { return value; }
 flow prepare() -> unit { let p: (bool) -> bool ![] = pure; effectful<bool>(true); return; }
 "#,

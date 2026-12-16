@@ -87,11 +87,8 @@ impl Parser<'_> {
             };
         }
         if self.cursor.at_ident_like() {
-            let mut path = self.path();
+            let path = self.path();
             let args = self.type_args();
-            if self.cursor.at_punct(Punct::ColonColon) {
-                self.member_name(&mut path);
-            }
             return self.path_type(path, args);
         }
         let span = self.cursor.peek().span;
@@ -292,8 +289,21 @@ impl Parser<'_> {
         if self.cursor.eat_punct(Punct::Bang).is_some() {
             crate::ast::GenericArg::EffectRow(self.effect_row())
         } else {
-            crate::ast::GenericArg::Type(self.type_expr())
+            crate::ast::GenericArg::Type(self.static_argument())
         }
+    }
+
+    // A member identity can be a static selector. In ordinary types `::`
+    // belongs to the enclosing grammar, e.g. `[] | T :: List<T>`.
+    fn static_argument(&mut self) -> TypeExpr {
+        let mut argument = self.type_expr();
+        if self.cursor.at_punct(Punct::ColonColon)
+            && let TypeExpr::Path { path, span, .. } = &mut argument
+        {
+            self.member_name(path);
+            *span = path.span;
+        }
+        argument
     }
 
     pub(crate) fn effect_suffix(&mut self) -> Option<EffectRow> {
@@ -407,7 +417,7 @@ impl Parser<'_> {
                     span: token.span,
                 }
             }
-            _ => match self.type_expr() {
+            _ => match self.static_argument() {
                 TypeExpr::Path { path, args, span } if args.is_empty() && span == path.span => {
                     EffectArg::Path(path)
                 }

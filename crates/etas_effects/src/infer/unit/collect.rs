@@ -126,7 +126,7 @@ agent Writer(input: string) -> string {
 }
 
 let reusable = handler {
-  Approval.request() => {
+  Approval::request() => {
     resume;
   }
 };
@@ -139,9 +139,9 @@ flow main(input: string) -> string {
   }
 
   handle {
-    perform Approval.request();
+    perform Approval::request();
   } with {
-    Approval.request() => {
+    Approval::request() => {
       resume;
     }
   };

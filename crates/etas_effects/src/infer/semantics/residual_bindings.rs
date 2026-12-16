@@ -401,8 +401,8 @@ flow invoke<effect E>(f: () -> unit ![E]) -> unit ![E] { f(); return; }
 flow alternate<effect E>(f: () -> unit ![E]) -> unit ![E] { f(); return; }
 flow forward<effect X>(f: () -> unit ![X]) -> unit ![X] { invoke<![X]>(f); alternate<![X]>(f); return; }
 flow noop() -> unit ![] { return; }
-flow effectful() -> unit ![Gate.tick] { perform Gate.tick(); return; }
-flow use_effect() -> unit ![Gate.tick] { invoke<![Gate.tick]>(effectful); return; }
+flow effectful() -> unit ![Gate::tick] { perform Gate::tick(); return; }
+flow use_effect() -> unit ![Gate::tick] { invoke<![Gate::tick]>(effectful); return; }
 flow main() -> unit ![] { callee<i32>(1); invoke<![]>(noop); forward<![]>(noop); return; }
 "#;
         let parsed = etas_syntax::parse_program(SourceFile::new(SourceId(0), None, text));

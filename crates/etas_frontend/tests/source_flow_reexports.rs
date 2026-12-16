@@ -196,7 +196,7 @@ flow main() -> i32 ~ Safe { return invoke(); }
                 && diagnostic.primary.span.source == SourceId(1)
                 && &spec_source[diagnostic.primary.span.range.start.to_usize()
                     ..diagnostic.primary.span.range.end.to_usize()]
-                    == "-Probe.emit"
+                    == "-Probe::emit"
         }),
         "{:?}",
         output.diagnostics

@@ -205,8 +205,8 @@ flow prepare() -> unit { outer<bool>(); outer<string>(); return; }
 #[test]
 fn flow_candidate_with_unknown_trace_selector_is_not_accepted() {
     for constraint in [
-        "-Gate.request<Restricted>",
-        "-Gate.request<_> | -Gate.request<Restricted>",
+        "-Gate::request<Restricted>",
+        "-Gate::request<_> | -Gate::request<Restricted>",
     ] {
         let (store, expr) = definitions_from(&format!(
             r#"module app;

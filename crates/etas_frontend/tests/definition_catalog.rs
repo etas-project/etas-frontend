@@ -436,7 +436,7 @@ fn frozen_revision_uses_the_catalog_default_method_identity() {
 fn resolved_header_aliases_do_not_change_method_identity() {
     let build = |header: &str, selected: &str| {
         let source = format!(
-            "module app; {header} agent Worker; impl agent Worker ~ {selected} {{ flow run(value: i32) -> i32 {{ return value; }} }} flow inspect() -> unit {{ let a = ^Worker::{selected}.run; return; }}"
+            "module app; {header} agent Worker; impl agent Worker ~ {selected} {{ flow run(value: i32) -> i32 {{ return value; }} }} flow inspect() -> unit {{ let a = ^Worker::{selected}::run; return; }}"
         );
         let checked = check(&[
             "module api; public spec Stage<I, O>: callable I => O ![];",

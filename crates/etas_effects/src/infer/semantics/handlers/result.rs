@@ -736,7 +736,7 @@ mod tests {
     #[test]
     fn handler_arm_evidence_rejects_missing_action_and_wrong_unit() {
         let parsed = etas_syntax::parse_program(etas_core::SourceFile::anonymous(
-            "effect Gate { action ask() -> bool; } flow run() -> bool { return handle { perform Gate.ask() } with { Gate.ask() => { resume true; } }; }",
+            "effect Gate { action ask() -> bool; } flow run() -> bool { return handle { perform Gate::ask() } with { Gate::ask() => { resume true; } }; }",
         ));
         assert!(parsed.diagnostics.is_empty(), "{:?}", parsed.diagnostics);
         let hir = etas_hir::HirRevision::try_new(etas_hir::lower_program(&parsed.value)).unwrap();

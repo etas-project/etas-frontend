@@ -350,8 +350,15 @@ impl LowerCtx {
                 .unwrap_or_default();
             self.resolve_name_in_context(name, path.span, scope, report, context)
         };
-        if report && !path.member && path.segments.len() > 1 {
-            let owned = match &resolution {
+        if report {
+            self.check_member_separator(path, &resolution);
+        }
+        ResolvedPath::new(&path, crate::path_segments(path), resolution, path.span)
+    }
+
+    pub(super) fn check_member_separator(&mut self, path: &ast::Path, resolution: &ResolveResult) {
+        if !path.member && path.segments.len() > 1 {
+            let owned = match resolution {
                 ResolveResult::Resolved(id) => self.symbols.get(*id).is_some_and(|symbol| {
                     matches!(
                         symbol.kind,
@@ -367,7 +374,6 @@ impl LowerCtx {
                 self.require_member_separator(path.span);
             }
         }
-        ResolvedPath::new(&path, crate::path_segments(path), resolution, path.span)
     }
 
     pub(super) fn is_value_path(&self, path: &ResolvedPath) -> bool {

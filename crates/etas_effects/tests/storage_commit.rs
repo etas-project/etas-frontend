@@ -18,9 +18,9 @@ flow submit<K, V>(intent: MemoryWriteIntent<K, V>) -> WriteOutcome<MemoryWriteRe
     return commit(intent);
 }
 flow main() -> unit {
-    let intent = prepare(Region::Items);
+    let intent = prepare(Region.Items);
     let result = submit(intent);
-    let found = reconcile(Region::Items, operation_ref(intent));
+    let found = reconcile(Region.Items, operation_ref(intent));
     return;
 }
 "#;

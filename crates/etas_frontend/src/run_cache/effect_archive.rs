@@ -187,7 +187,7 @@ mod tests {
     #[test]
     fn prepared_entry_abi_does_not_open_compiler_effects() {
         let input = ProjectInput::single_source(SourceInput::anonymous(
-            "module app.main; effect Gate { action tick() -> unit; } flow main(args: Array<string>) -> i32 ![Gate.tick] { perform Gate.tick(); return 1; }",
+            "module app.main; effect Gate { action tick() -> unit; } flow main(args: Array<string>) -> i32 ![Gate::tick] { perform Gate::tick(); return 1; }",
         ));
         let output = Frontend.check_project(input);
         assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);

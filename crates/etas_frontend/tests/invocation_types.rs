@@ -72,8 +72,8 @@ flow main() -> unit ![Error<DomainError>] {
 #[test]
 fn checked_project_finalizes_row_equations_across_concrete_and_latent_callbacks() {
     for (effect, expected) in [
-        ("Console.stdout_write(\"second\")", true),
-        ("Error<i32>.raise(1)", false),
+        ("Console::stdout_write(\"second\")", true),
+        ("Error<i32>::raise(1)", false),
     ] {
         let source = format!(
             r#"

@@ -258,7 +258,11 @@ impl LowerCtx {
     ) -> HirEffectArg {
         match arg {
             ast::EffectArg::Type(ty) => HirEffectArg::Type(self.lower_type(ty, scope, item_id)),
-            ast::EffectArg::Path(path) => HirEffectArg::Path(self.resolve_path(path, scope, false)),
+            ast::EffectArg::Path(path) => {
+                let resolved = self.resolve_path(path, scope, false);
+                self.check_member_separator(path, &resolved.resolution);
+                HirEffectArg::Path(resolved)
+            }
             ast::EffectArg::PatternBinding { name, bounds, span } => HirEffectArg::PatternBinding {
                 name: name.text.clone(),
                 bounds: bounds

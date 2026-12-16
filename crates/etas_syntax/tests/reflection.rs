@@ -40,7 +40,7 @@ fn lexes_caret_without_changing_existing_operators() {
 
 #[test]
 fn member_selection_binds_inside_reflection_but_grouped_fields_are_outside() {
-    let reflection = target("^app.Generator.run");
+    let reflection = target("^app.Generator::run");
     let ReflectTarget::Path(path) = reflection.target else {
         panic!("path")
     };
@@ -68,7 +68,7 @@ fn member_selection_binds_inside_reflection_but_grouped_fields_are_outside() {
 
 #[test]
 fn reflects_ordinary_spec_method_selection_without_call_arguments() {
-    for text in ["^candidate::Stage.run", "^candidate::app.Stage<i32>.run"] {
+    for text in ["^candidate::Stage::run", "^candidate::app.Stage<i32>::run"] {
         let reflection = target(text);
         let ReflectTarget::SpecMethod {
             receiver,
@@ -89,9 +89,9 @@ fn reflects_ordinary_spec_method_selection_without_call_arguments() {
 #[test]
 fn rejects_calls_indices_and_arbitrary_expressions_as_reflection_targets() {
     for text in [
-        "^Generator.run(input)",
+        "^Generator::run(input)",
         "^Generator()",
-        "^candidate::Stage.run(input)",
+        "^candidate::Stage::run(input)",
         "^Normalize<i32>(42)",
         "^values[0]",
         "^(Generator)",
@@ -100,7 +100,7 @@ fn rejects_calls_indices_and_arbitrary_expressions_as_reflection_targets() {
         "^{}",
         "^",
         "^A.",
-        "^a::Stage",
+        "^a::Stage.run",
     ] {
         let parsed = parse(text);
         assert!(!parsed.diagnostics.is_empty(), "accepted {text}");
@@ -132,12 +132,12 @@ fn invalid_call_reflection_recovers_at_the_next_statement() {
         parsed.diagnostics[0].primary.span.range.start.to_usize(),
         10
     );
-    assert_eq!(parsed.diagnostics[0].primary.span.range.end.to_usize(), 32);
+    assert_eq!(parsed.diagnostics[0].primary.span.range.end.to_usize(), 33);
 }
 
 #[test]
 fn reflection_dump_preserves_target_kind_and_unicode_spans() {
-    let text = "^工作::Stage.run";
+    let text = "^工作::Stage::run";
     let reflection = target(text);
     assert_eq!(reflection.span.range.end.to_usize(), text.len());
     let mut writer = AstDumpWriter::new(DumpOptions::default());

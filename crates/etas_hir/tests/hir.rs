@@ -1320,7 +1320,7 @@ import host.fs as fs;
 flow main(input: string) -> unit {
   let module_member = fs.missing;
   let package_path = std.io.fs.read;
-  let unsupported_path = Unknown::Shape.Deep::More;
+  let unsupported_path = Unknown.Shape.Deep.More;
   return;
 }
 "#,

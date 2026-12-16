@@ -76,9 +76,9 @@ public flow BuildProject(brief: Brief) -> ProjectResult ![Memory, Error<std.memo
             plan = engineer.plan(product, architecture, review.comments);
             review = reviewer.run(plan);
         }
-        CompanyMemory::Specs.put(brief.title, product);
-        CompanyMemory::Architectures.put(brief.title, architecture);
-        CompanyMemory::Plans.put(brief.title, plan);
+        CompanyMemory.Specs.put(brief.title, product);
+        CompanyMemory.Architectures.put(brief.title, architecture);
+        CompanyMemory.Plans.put(brief.title, plan);
         return ProjectResult { requirements = product, architecture = architecture, plan = plan };
     });
 }

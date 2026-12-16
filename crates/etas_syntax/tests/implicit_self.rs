@@ -31,15 +31,15 @@ fn implicit_self_is_not_an_untyped_parameter_escape_hatch() {
 #[test]
 fn spec_method_selection_composes_with_postfix_and_binary_expressions() {
     for expression in [
-        "packet::Failure.fail(\"failed\")?",
-        "packet::Encoder.encode() + 1",
-        "packet::Encoder.encode().field",
-        "packet::Encoder.encode()[0]",
-        "packet::Encoder.encode()::Next.finish()",
-        "packet.first()::Encoder.encode().next()::Next.finish()",
-        "packet::Encoder.encode()::Next.finish().items[0].next()?",
-        "head :: packet::Encoder.encode() :: tail",
-        "packet::Encoder.encode()[0, 2).next()",
+        "packet::Failure::fail(\"failed\")?",
+        "packet::Encoder::encode() + 1",
+        "packet::Encoder::encode().field",
+        "packet::Encoder::encode()[0]",
+        "packet::Encoder::encode()::Next::finish()",
+        "packet.first()::Encoder::encode().next()::Next::finish()",
+        "packet::Encoder::encode()::Next::finish().items[0].next()?",
+        "head :: packet::Encoder::encode() :: tail",
+        "packet::Encoder::encode()[0, 2).next()",
         "head :: tail",
     ] {
         let source = format!("flow main() -> unit {{ let result = {expression}; }}");

@@ -39,8 +39,8 @@ flow relay(f: () -> unit ![Inner::ping, Outer::pong]) -> unit ![] {
             &source[span.range.start.to_usize()..span.range.end.to_usize()]
         })
         .collect::<Vec<_>>();
-    assert!(spans[0].contains("Inner.ping"), "{spans:?}");
-    assert!(spans[1].contains("Outer.pong"), "{spans:?}");
+    assert!(spans[0].contains("Inner::ping"), "{spans:?}");
+    assert!(spans[1].contains("Outer::pong"), "{spans:?}");
 }
 
 #[test]
@@ -83,8 +83,8 @@ flow relay(f: () -> unit ![Inner::ping, Outer::pong]) -> unit ![] {
             &source[span.range.start.to_usize()..span.range.end.to_usize()]
         })
         .collect::<Vec<_>>();
-    assert!(spans[0].contains("Inner.ping"), "{spans:?}");
-    assert!(spans[1].contains("Outer.pong"), "{spans:?}");
+    assert!(spans[0].contains("Inner::ping"), "{spans:?}");
+    assert!(spans[1].contains("Outer::pong"), "{spans:?}");
 }
 
 #[test]

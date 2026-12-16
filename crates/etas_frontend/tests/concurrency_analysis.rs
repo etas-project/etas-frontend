@@ -348,7 +348,7 @@ import std.task.{map_concurrent, run, Scheduler};
 alias Schema = MemoryRegion<{ Papers: Store<string, string> }>;
 let Memory = std.memory.region<Schema>(stable_id = "resources", store = "test");
 flow write(key: string) -> string {
-    Memory::Papers.put(key, key);
+    Memory.Papers.put(key, key);
     return key;
 }
 flow main() -> unit {
@@ -390,9 +390,9 @@ let Owner = std.memory.region<Schema>(stable_id = "owner-records", store = "owne
 let Peer = std.memory.region<Schema>(stable_id = "peer-records", store = "peer");
 flow main() -> i32 {
     return run((scheduler: Scheduler) => {
-        Owner::Values.put("owner", 1);
+        Owner.Values.put("owner", 1);
         let child = start(() => {
-            Peer::Values.put("peer", 1);
+            Peer.Values.put("peer", 1);
             return 0;
         });
         read_line();
@@ -436,11 +436,11 @@ let Owner = std.memory.region<Schema>(stable_id = "owner-records", store = "owne
 let Peer = std.memory.region<Schema>(stable_id = "peer-records", store = "peer");
 flow main() -> i32 {
     return run((scheduler: Scheduler) => {
-        Owner::Values.put("owner", 1);
+        Owner.Values.put("owner", 1);
         let child = start(() => {
             var index: i32 = 0;
             while index < 2 {
-                Peer::Values.put("part-" + from_i32(index), index);
+                Peer.Values.put("part-" + from_i32(index), index);
                 index = index + 1;
             }
             return 0;
@@ -477,7 +477,7 @@ import std.task.{run, start, Scheduler};
 alias Schema = MemoryRegion<{ Values: Store<string, string> }>;
 let Memory = std.memory.region<Schema>(stable_id = "collector", store = "test");
 flow save(key: string, value: string) -> unit {
-    Memory::Values.insert(key, value);
+    Memory.Values.insert(key, value);
     return;
 }
 flow main() -> i32 {
@@ -519,7 +519,7 @@ alias Schema = MemoryRegion<{ Values: Store<string, string> }>;
 let Memory = std.memory.region<Schema>(stable_id = "collector", store = "test");
 flow append() -> i32 {
     match Some("value") {
-        Some(value) => { Memory::Values.insert("key", value); }
+        Some(value) => { Memory.Values.insert("key", value); }
         None() => {}
     }
     return 0;
@@ -568,7 +568,7 @@ flow send() -> i32 { perform Publish::value(); return 0; }
 flow main() -> i32 {
     return run((scheduler: Scheduler) => {
         handle { let child = start(send); } with {
-            Publish::value() => { Memory::Values.put("key", "value"); resume (); }
+            Publish::value() => { Memory.Values.put("key", "value"); resume (); }
         };
         return 0;
     });
@@ -593,7 +593,7 @@ fn source_tools_and_memory_free_inference_have_resource_plans() {
 alias Schema = MemoryRegion<{ Values: Store<string, string> }>;
 let Memory = std.memory.region<Schema>(stable_id = "tool-memory", store = "test");
 tool save(value: string) -> unit ![Memory, Error<StorageError>, Error<MemoryConflict>] {
-    Memory::Values.insert(value, value);
+    Memory.Values.insert(value, value);
     return;
 }
 agent Ask(input: string) -> string { return perform infer<string>(Prompt::new()); }

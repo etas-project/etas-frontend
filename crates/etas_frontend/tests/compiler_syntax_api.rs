@@ -106,7 +106,7 @@ module main;
 import std.compiler.parse_body;
 flow main() -> unit {{
     match parse_body("return 1;") {{
-        Ok(body) => {{ var syntax = body; var holder = {{ body }}; {mutation} }},
+        Ok(body) => {{ var syntax = body; var holder = {{ body, }}; {mutation} }},
         Err(_) => {{}},
     }}
     return;

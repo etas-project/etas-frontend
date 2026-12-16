@@ -469,11 +469,11 @@ impl agent Worker ~ Echo<Name, Name> {
 }
 "#;
     for (selection, valid) in [
-        ("^Worker::Echo<Count, i32>.run", true),
-        ("^Worker::Echo<Name, Name>.run", true),
-        ("^Worker::Echo<OtherName, OtherName>.run", false),
-        ("^Worker::Echo<string, string>.run", false),
-        ("^Worker::Echo.run", false),
+        ("^Worker::Echo<Count, i32>::run", true),
+        ("^Worker::Echo<Name, Name>::run", true),
+        ("^Worker::Echo<OtherName, OtherName>::run", false),
+        ("^Worker::Echo<string, string>::run", false),
+        ("^Worker::Echo::run", false),
     ] {
         let source = format!(
             "{declarations} flow main() -> unit {{ let definition = {selection}; return; }}"
@@ -494,10 +494,10 @@ impl agent Worker ~ Echo<Name, Name> {
 #[test]
 fn spec_selected_reflection_rejects_wrong_conformance_arguments_and_private_methods() {
     for selection in [
-        "^selected.Worker::selected.Stage<string, string>.run",
-        "^selected.Worker::selected.Other<i32, i32>.run",
-        "^selected.Worker::selected.Stage<i32, i32>.missing",
-        "^selected.Worker::selected.Stage<i32, i32>.run",
+        "^selected.Worker::selected.Stage<string, string>::run",
+        "^selected.Worker::selected.Other<i32, i32>::run",
+        "^selected.Worker::selected.Stage<i32, i32>::missing",
+        "^selected.Worker::selected.Stage<i32, i32>::run",
     ] {
         let consumer = format!(
             "module app.main; import app.lib as selected; flow main() -> unit {{ let definition = {selection}; return; }}"

@@ -6021,8 +6021,8 @@ let ProjectMemory =
   );
 
 flow main(args: Array<string>) -> i32 {
-  let existing = ProjectMemory::Papers.get("paper-1");
-  ProjectMemory::Papers.put("paper-1", "draft");
+  let existing = ProjectMemory.Papers.get("paper-1");
+  ProjectMemory.Papers.put("paper-1", "draft");
   return 0;
 }
 "##
@@ -6217,7 +6217,7 @@ let ProjectMemory =
 
 flow main() -> unit ![Memory::read<ProjectMemory>]
 {
-  let existing = ProjectMemory::Papers.get("paper-1");
+  let existing = ProjectMemory.Papers.get("paper-1");
   return;
 }
 "##
@@ -6265,7 +6265,7 @@ let ProjectMemory =
 
 flow main() -> unit ![Memory::read<ProjectMemory.Drafts>]
 {
-  let existing = ProjectMemory::Papers.get("paper-1");
+  let existing = ProjectMemory.Papers.get("paper-1");
   return;
 }
 "##
@@ -6394,7 +6394,7 @@ let ProjectMemory =
 
 flow main() -> unit ![Memory::read<ProjectMemory>]
 {
-  let papers = ProjectMemory::Papers.select("topic").limit(Tokens(20_000));
+  let papers = ProjectMemory.Papers.select("topic").limit(Tokens(20_000));
   return;
 }
 "##
