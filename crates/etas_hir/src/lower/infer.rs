@@ -14,26 +14,10 @@ impl LowerCtx {
             .iter()
             .map(|arg| self.lower_arg(arg, scope, item))
             .collect();
-        let model = if matches!(args.last(), Some(HirArg::Named { name, .. }) if name == "model") {
-            args.pop()
-        } else {
-            None
-        };
-        let mut prompt = self.lower_infer_prompt(args, infer.span, scope, item);
-        prompt.extend(model);
-        prompt
-    }
-
-    fn lower_infer_prompt(
-        &mut self,
-        args: Vec<HirArg>,
-        span: etas_core::Span,
-        scope: ScopeId,
-        item: HirItemId,
-    ) -> Vec<HirArg> {
-        let [first, second] = args.as_slice() else {
+        let [first, second, ..] = args.as_slice() else {
             return args;
         };
+        let span = infer.span;
         let (a, first) = infer_operand(first);
         let (b, second) = infer_operand(second);
         let names = match (a, b) {
@@ -111,9 +95,10 @@ impl LowerCtx {
             );
         }
         self.hir.blocks[block].final_expr = Some(receiver);
-        vec![HirArg::Positional(
-            self.alloc_expr(HirExpr::Block(block), span),
-        )]
+        // Leave the optional model and timeout after the prompt in source order.
+        let prompt = self.alloc_expr(HirExpr::Block(block), span);
+        args.splice(..2, [HirArg::Positional(prompt)]);
+        args
     }
 }
 

@@ -9,14 +9,21 @@ pub struct CheckedAgentInferenceFact {
     pub method: SymbolId,
     pub prompt: HirExprId,
     pub model: Option<HirExprId>,
+    pub timeout: Option<HirExprId>,
     pub output: crate::TypeId,
     pub schema: crate::TypeId,
     pub action_symbol: SymbolId,
 }
 
 impl CheckedAgentInferenceFact {
-    pub fn routed_operands(&self) -> Option<[HirExprId; 2]> {
-        Some([self.prompt, self.model?])
+    pub fn routed_operands(&self) -> Option<Vec<HirExprId>> {
+        self.model.or(self.timeout)?;
+        Some(
+            std::iter::once(self.prompt)
+                .chain(self.model)
+                .chain(self.timeout)
+                .collect(),
+        )
     }
 }
 

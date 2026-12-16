@@ -79,6 +79,7 @@ pub enum TypeConstraint {
         prompt: etas_hir::HirExprId,
         prompt_type: TypeId,
         model: Option<etas_hir::HirExprId>,
+        timeout: Option<etas_hir::HirExprId>,
         expected_prompt: TypeId,
         output: TypeId,
         schema: TypeId,

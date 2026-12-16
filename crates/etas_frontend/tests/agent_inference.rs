@@ -100,3 +100,40 @@ flow main() -> string {
                 && requirements.features.kinds.contains(&etas_effects::InterpreterFeatureKind::EffectHandler)
     ));
 }
+
+#[test]
+fn inference_routes_timeout_after_prompt_and_optional_model() {
+    let source = r#"
+module app.main;
+import std.runtime.time.Duration;
+agent Writer(delay: Duration) -> string {
+    let route = perform infer<string>(Prompt.new(), timeout = delay);
+    return perform infer<string>("body", system = Trusted("summary"), model = route, timeout = delay);
+}
+flow write(delay: Duration) -> string {
+    return Writer(delay) with { Agentic.infer<_, string>(_, _) => resume "local"; };
+}
+flow main() -> string { return "ready"; }
+"#;
+    let output = etas_frontend::Frontend
+        .check_project(ProjectInput::single_source(SourceInput::anonymous(source)));
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let checked = output.checked.unwrap();
+    let facts = &checked.types.agent_inferences;
+    assert_eq!(facts.len(), 2);
+    let direct = facts.values().find(|f| f.model.is_none()).unwrap();
+    let routed = facts.values().find(|f| f.model.is_some()).unwrap();
+    assert_eq!(direct.schema, routed.schema);
+    assert_eq!(
+        direct.routed_operands().unwrap(),
+        [direct.prompt, direct.timeout.unwrap()]
+    );
+    assert_eq!(
+        routed.routed_operands().unwrap(),
+        [
+            routed.prompt,
+            routed.model.unwrap(),
+            routed.timeout.unwrap()
+        ]
+    );
+}

@@ -24,12 +24,12 @@ etas_builtin = { git = "https://github.com/etas-project/etas-core.git", version 
 etas_std = { git = "https://github.com/etas-project/etas-core.git", version = ">=0.15.2", package = "etas_std" }
 etas_utils = { git = "https://github.com/etas-project/etas-core.git", version = ">=0.1.3", package = "etas_utils" }
 etas_syntax = { version = ">=0.8.2", path = "crates/etas_syntax" }
-etas_hir = { version = ">=0.8.6", path = "crates/etas_hir" }
+etas_hir = { version = ">=0.8.7", path = "crates/etas_hir" }
 etas_hir_analysis = { version = ">=0.4.1", path = "crates/etas_hir_analysis" }
 etas_package_metadata = { git = "https://github.com/etas-project/etas-core.git", version = ">=0.6.1", package = "etas_package_metadata" }
-etas_types = { version = ">=0.10.15", path = "crates/etas_types" }
+etas_types = { version = ">=0.10.16", path = "crates/etas_types" }
 etas_effects = { version = ">=0.10.12", path = "crates/etas_effects" }
-etas_frontend = { version = ">=0.24.11", path = "crates/etas_frontend" }
+etas_frontend = { version = ">=0.24.12", path = "crates/etas_frontend" }
 
 ariadne = ">=0.5"
 bincode = { version = ">=2", features = ["serde"] }

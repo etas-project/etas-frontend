@@ -11,7 +11,7 @@ pub(super) fn collect_inference<E>(
     expr: HirExprId,
     action: &ResolvedActionRef,
     generic_args: &[HirGenericArg],
-    args: &[HirArg],
+    mut args: &[HirArg],
     span: Span,
     expected: Option<TypeId>,
 ) -> Result<TypeId, E> {
@@ -39,12 +39,15 @@ pub(super) fn collect_inference<E>(
     let [prompt_expected, schema] = signature.params.as_slice() else {
         unreachable!("validated agent inference action signature");
     };
-    let (args, model) = match args.split_last() {
-        Some((HirArg::Named { name, value, .. }, operands)) if name == "model" => {
-            (operands, Some(*value))
+    let mut take_last = |key: &str| match args.split_last() {
+        Some((HirArg::Named { name, value, .. }, rest)) if name == key => {
+            args = rest;
+            Some(*value)
         }
-        _ => (args, None),
+        _ => None,
     };
+    let timeout = take_last("timeout");
+    let model = take_last("model");
     let mut prompt = None;
     for arg in args {
         let (value, valid_name) = match arg {
@@ -58,19 +61,24 @@ pub(super) fn collect_inference<E>(
     }
     if let Some(model) = model {
         let string = ctx.primitive(crate::PrimitiveType::String);
-        let actual = super::expr::collect_expr(ctx, model, Some(string))?;
-        ctx.emit(TypeConstraint::Assignable {
-            from: actual,
-            to: string,
-            origin: ConstraintOrigin { span },
-            reason: crate::AssignabilityReason::Other,
+        collect_option(ctx, model, string)?;
+    }
+    if let Some(timeout) = timeout {
+        let duration = crate::lower::type_ref::selected_source_type(
+            ctx.ctx,
+            &["std", "runtime", "time", "Duration"],
+        )
+        .unwrap_or_else(|| {
+            ctx.ctx
+                .unknown_type(span, "infer timeout requires std.runtime.time.Duration")
         });
+        collect_option(ctx, timeout, duration)?;
     }
     let Some((prompt, prompt_type)) = prompt else {
         ctx.state.validations.push(ValidationRequest::Diagnostic {
             code: TypeDiagnosticCode::TypeMismatch,
             span,
-            message: "perform infer expects a Prompt or (data, system = Trusted<string>)".into(),
+            message: "perform infer expects a Prompt or (data, system = Trusted<string>), followed by optional model and timeout arguments in that order".into(),
         });
         return Ok(output);
     };
@@ -99,6 +107,7 @@ pub(super) fn collect_inference<E>(
         prompt,
         prompt_type,
         model,
+        timeout,
         expected_prompt: *prompt_expected,
         output,
         schema,
@@ -106,4 +115,20 @@ pub(super) fn collect_inference<E>(
         origin: ConstraintOrigin { span },
     });
     Ok(output)
+}
+
+fn collect_option<E>(
+    ctx: &mut BodyCollectContext<'_, '_, E>,
+    expr: HirExprId,
+    expected: TypeId,
+) -> Result<(), E> {
+    let actual = super::expr::collect_expr(ctx, expr, Some(expected))?;
+    let span = ctx.ctx.hir.exprs[expr].span(&ctx.ctx.hir.blocks);
+    ctx.emit(TypeConstraint::Assignable {
+        from: actual,
+        to: expected,
+        origin: ConstraintOrigin { span },
+        reason: crate::AssignabilityReason::Other,
+    });
+    Ok(())
 }
