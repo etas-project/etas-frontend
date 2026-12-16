@@ -275,9 +275,14 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
             analysis_mode,
             EffectAnalysisMode::Replay(_) | EffectAnalysisMode::ReplayPrepared(_)
         );
-        let source_specializations = !replaying
-            && context.input.options.standard_library_mode
-                == crate::StandardLibraryMode::SourceBootstrap;
+        // Checked substitutions can append structural types during inference.
+        // Otherwise a missing nested substitution restarts the entire Effect
+        // pipeline once per layer before task rows can even be refined.
+        let materialize_substitutions = !replaying
+            && (context.input.options.standard_library_mode
+                == crate::StandardLibraryMode::SourceBootstrap
+                || (context.input.options.execution_target == crate::ExecutionTarget::Abc
+                    && context.candidate.is_none()));
         let diagnostics_before = context.diagnostics.len();
         for _ in 0..limit {
             let mut requested = None;
@@ -291,7 +296,7 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                 analysis_mode
             };
             let before = context.types.as_ref().map_or(0, |types| types.store.len());
-            let result = if source_specializations {
+            let result = if materialize_substitutions {
                 let Some(mut input_types) = context.types.clone() else {
                     return PassResult::failed("effect checking requires finalized type output");
                 };
