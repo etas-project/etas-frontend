@@ -259,6 +259,7 @@ impl Pass<ProjectContext> for BuildCheckedProjectPass {
                 context.types = None;
                 context.definition_sources = None;
                 context.parsed_sources.clear();
+                context.prepared_effect_registry = None;
                 data.release_parsed_sources();
             }
             if matches!(

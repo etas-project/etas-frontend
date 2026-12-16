@@ -226,6 +226,7 @@ impl StandardLibrary {
         // shared store, and its definition indices, when the ABI already exists.
         if interner.store().len() != consumer.type_store.len() {
             consumer.type_store = Arc::new(interner.into_store());
+            consumer.definition_catalog_cache = Arc::default();
         }
         Ok(())
     }
@@ -279,6 +280,12 @@ impl StandardLibrary {
             }
             InstantiationError::Interrupted(error) => error.reason,
         })?;
+        // Catalogs hold complete indices for a particular arena. Keep the
+        // current revision's cache, without retaining indices for each
+        // superseded store through subsequent linking iterations.
+        if !Arc::ptr_eq(&consumer.type_store, &prepared_owner.store) {
+            consumer.definition_catalog_cache = Arc::default();
+        }
         consumer.type_store = prepared_owner.store;
         consumer.native_instantiations = prepared_owner.plan;
         let mut calls = Vec::new();
@@ -734,6 +741,7 @@ impl StandardLibrary {
         program.reflection_targets = reflection_targets;
         program.foreign_type_bindings = Arc::new(foreign_type_bindings);
         program.type_store = prepared.store;
+        program.definition_catalog_cache = Arc::default();
         program.native_instantiations = prepared.plan;
         owner::prepare(
             consumer,
