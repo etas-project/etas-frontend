@@ -21,7 +21,7 @@ etas_cache = { git = "https://github.com/etas-project/etas-core.git", version = 
 etas_core = { git = "https://github.com/etas-project/etas-core.git", version = ">=0.2.2", package = "etas_core" }
 etas_code = { git = "https://github.com/etas-project/etas-core.git", version = ">=0.6.2", package = "etas_code" }
 etas_builtin = { git = "https://github.com/etas-project/etas-core.git", version = ">=0.1.1", package = "etas_builtin" }
-etas_std = { git = "https://github.com/etas-project/etas-core.git", version = ">=0.15.0", package = "etas_std" }
+etas_std = { git = "https://github.com/etas-project/etas-core.git", version = ">=0.15.2", package = "etas_std" }
 etas_utils = { git = "https://github.com/etas-project/etas-core.git", version = ">=0.1.2", package = "etas_utils" }
 etas_syntax = { version = ">=0.8.2", path = "crates/etas_syntax" }
 etas_hir = { version = ">=0.8.6", path = "crates/etas_hir" }
