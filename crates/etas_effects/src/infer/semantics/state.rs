@@ -1,4 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
 
 use etas_hir::{HirExprId, HirItemId, SymbolId};
 use etas_utils::{JoinSemiLattice, PartialOrder};
@@ -159,49 +160,34 @@ impl LatentEnv {
 
     pub(crate) fn join_assign(&mut self, other: &Self) -> bool {
         let mut changed = false;
-        macro_rules! join_heap {
-            ($field:ident) => {
-                for (key, sources) in &other.$field {
-                    changed |= !self.$field.contains_key(key);
-                    let values = self.$field.entry(key.clone()).or_default();
-                    let before = values.len();
-                    values.extend(sources.iter().cloned());
-                    changed |= before != values.len();
-                }
+        macro_rules! join {
+            ($($field:ident),+) => {
+                $(
+                    for (key, sources) in &other.$field {
+                        if let Some(current) = self.$field.get_mut(key) {
+                            if current != sources {
+                                let before = current.len();
+                                current.extend(sources.iter().cloned());
+                                changed |= current.len() != before;
+                            }
+                        } else {
+                            self.$field.insert(key.clone(), sources.clone());
+                            changed = true;
+                        }
+                    }
+                )+
             };
         }
-        join_heap!(heap_arguments);
-        join_heap!(heap_argument_edges);
-        join_heap!(heap_argument_projections);
-        join_heap!(heap_states);
-        for (value, sources) in &other.values {
-            changed |= !self.values.contains_key(value);
-            let entry = self.values.entry(*value).or_default();
-            let old_len = entry.len();
-            entry.extend(sources.iter().copied());
-            changed |= entry.len() != old_len;
-        }
-        for (symbol, sources) in &other.symbols {
-            changed |= !self.symbols.contains_key(symbol);
-            let entry = self.symbols.entry(*symbol).or_default();
-            let old_len = entry.len();
-            entry.extend(sources.iter().copied());
-            changed |= entry.len() != old_len;
-        }
-        for (position, sources) in &other.value_projections {
-            changed |= !self.value_projections.contains_key(position);
-            let entry = self.value_projections.entry(position.clone()).or_default();
-            let before = entry.len();
-            entry.extend(sources.iter().copied());
-            changed |= before != entry.len();
-        }
-        for (position, sources) in &other.symbol_projections {
-            changed |= !self.symbol_projections.contains_key(position);
-            let entry = self.symbol_projections.entry(position.clone()).or_default();
-            let before = entry.len();
-            entry.extend(sources.iter().copied());
-            changed |= before != entry.len();
-        }
+        join!(
+            heap_arguments,
+            heap_argument_edges,
+            heap_argument_projections,
+            heap_states,
+            values,
+            symbols,
+            value_projections,
+            symbol_projections
+        );
         changed
     }
 
@@ -220,14 +206,50 @@ impl LatentEnv {
     }
 }
 
+/// Control-flow alternatives share latent origins until a transfer writes
+/// a new binding. The interpreter never moves local state between workers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct LocalValues(Rc<LatentEnv>);
+
+impl Default for LocalValues {
+    fn default() -> Self {
+        thread_local! {
+            static EMPTY: Rc<LatentEnv> = Rc::default();
+        }
+        Self(EMPTY.with(Rc::clone))
+    }
+}
+
+impl std::ops::Deref for LocalValues {
+    type Target = LatentEnv;
+    fn deref(&self) -> &LatentEnv {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for LocalValues {
+    fn deref_mut(&mut self) -> &mut LatentEnv {
+        Rc::make_mut(&mut self.0)
+    }
+}
+
+impl LocalValues {
+    pub(crate) fn join_assign(&mut self, other: &LatentEnv) -> bool {
+        if std::ptr::eq(self.0.as_ref(), other) || other == &LatentEnv::default() {
+            return false;
+        }
+        Rc::make_mut(&mut self.0).join_assign(other)
+    }
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct EffectState {
     pub(crate) unit: Option<EffectUnit>,
     pub(crate) owner: Option<HirItemId>,
     pub(crate) application: Option<etas_code::CodeFingerprint>,
     pub(crate) summary: EffectSummary,
-    pub(crate) local_latent_values: LatentEnv,
-    pub(crate) local_latent_containers: LatentEnv,
+    pub(crate) local_latent_values: LocalValues,
+    pub(crate) local_latent_containers: LocalValues,
     pub(crate) agent_state: BTreeMap<
         (HirExprId, Vec<etas_code::descriptor::ValueProjectionStep>),
         BTreeSet<LatentSource>,
@@ -350,8 +372,8 @@ impl EffectState {
             && self.owner.is_none()
             && self.application.is_none()
             && self.summary == EffectSummary::default()
-            && self.local_latent_values == LatentEnv::default()
-            && self.local_latent_containers == LatentEnv::default()
+            && *self.local_latent_values == LatentEnv::default()
+            && *self.local_latent_containers == LatentEnv::default()
             && self.agent_state.is_empty()
             && self.handler_depth == 0
             && self.latent_definition_depth == 0

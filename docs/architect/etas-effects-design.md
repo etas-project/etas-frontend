@@ -766,6 +766,11 @@ recursive peers. Calls that use only a callee summary are revisited when that
 summary changes. Readers of a published closure capture depend on its exact
 value. Temporary callback inputs are rebuilt in canonical order.
 
+A retry can reuse the fingerprint of an identical external projection root
+and path. The solver checks the current inputs and charges each projection
+to the current graph budget. Control-flow alternatives share latent value
+and container origins until a write separates them.
+
 Independent leaf components can run concurrently within the job limit.
 Workers share immutable indexes, use read-only type lookup and publish results
 in component order. A batch with shared writes, new type requests or

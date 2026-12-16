@@ -90,6 +90,7 @@ pub(crate) struct EffectSemantics<'a> {
         &'a [crate::AnchoredExternalMetadata<crate::ExternalParameterDefaultMetadata>],
     pub(super) loop_traces: crate::infer::ordered_trace::LoopTraces,
     pub(super) trace_equations: crate::infer::recursive_trace::TraceEquations,
+    pub(super) external_projection_nodes: std::cell::Cell<usize>,
     pub(crate) external_parameter_projections: std::cell::RefCell<
         std::sync::Arc<
             std::collections::BTreeMap<
@@ -162,7 +163,7 @@ pub(crate) struct EffectSemantics<'a> {
         std::cell::RefCell<super::return_projection::ProjectionEvaluation>,
     pub(super) parameter_projection_index:
         std::cell::RefCell<super::parameter_projection::NativeParameterProjectionIndex>,
-    pub(super) type_queries: std::rc::Rc<super::type_queries::EffectTypeQueries>,
+    pub(crate) type_queries: std::rc::Rc<super::type_queries::EffectTypeQueries>,
     pub(crate) metadata_callables:
         std::collections::BTreeMap<etas_code::CodeFingerprint, Option<usize>>,
     pub(crate) callable_references:
@@ -352,6 +353,12 @@ impl<'a> EffectSemantics<'a> {
             ),
             parameter_projections: std::cell::RefCell::new(parameter_projections),
             type_queries,
+            external_projection_nodes: std::cell::Cell::new(
+                external_parameter_projections
+                    .values()
+                    .map(|entry| 1 + etas_code::descriptor::ValueProjectionStep::nodes(&entry.path))
+                    .sum(),
+            ),
             external_parameter_projections: std::cell::RefCell::new(external_parameter_projections),
             metadata_callables: Default::default(),
             callable_references: Default::default(),

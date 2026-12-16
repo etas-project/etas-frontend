@@ -114,20 +114,28 @@ impl EffectSemantics<'_> {
         {
             return None;
         }
-        let bytes = serde_json::to_vec(&(root, &path)).ok()?;
-        let id = CodeFingerprint::of_bytes("etas.effects.external-parameter-projection.v1", &bytes);
+        let mut identities = self.type_queries.external_projection_ids.borrow_mut();
+        let paths = identities.entry(root).or_default();
+        let id = if let Some(id) = paths.get(&path) {
+            *id
+        } else {
+            let bytes = serde_json::to_vec(&(root, &path)).ok()?;
+            let id =
+                CodeFingerprint::of_bytes("etas.effects.external-parameter-projection.v1", &bytes);
+            paths.insert(path.clone(), id);
+            id
+        };
         self.dependencies.read(InputFact::ExternalProjection(id));
         let mut projections = self.external_parameter_projections.borrow_mut();
         if !projections.contains_key(&id) {
-            let nodes = projections
-                .values()
-                .map(|entry| 1 + Step::nodes(&entry.path))
-                .sum::<usize>();
-            if nodes.saturating_add(1 + Step::nodes(&path))
-                > etas_package_metadata::MAX_METADATA_GRAPH_NODES
-            {
+            let nodes = self
+                .external_projection_nodes
+                .get()
+                .saturating_add(1 + Step::nodes(&path));
+            if nodes > etas_package_metadata::MAX_METADATA_GRAPH_NODES {
                 return None;
             }
+            self.external_projection_nodes.set(nodes);
             self.dependencies.produces_input();
             std::sync::Arc::make_mut(&mut projections)
                 .insert(id, crate::facts::ExternalParameterProjection { root, path });

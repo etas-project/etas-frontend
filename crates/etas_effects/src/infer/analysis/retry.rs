@@ -15,6 +15,7 @@ use crate::{EffectSummary, EffectUnit};
 type Solved = SummarySolverResult<EffectUnit, EffectSummary>;
 
 pub(crate) struct Retry {
+    projection_ids: crate::infer::semantics::type_queries::ExternalProjectionIds,
     hir: HirRevision,
     units: Vec<EffectUnit>,
     transfers: Transfers,
@@ -85,7 +86,10 @@ impl Retry {
                 dirty.insert(unit.owner()?);
             }
         }
+        let projection_ids =
+            std::mem::take(&mut *semantics.type_queries.external_projection_ids.borrow_mut());
         Some(Self {
+            projection_ids,
             hir: input.hir.clone(),
             units: units.to_vec(),
             transfers: semantics.snapshot(),
@@ -146,6 +150,7 @@ impl Retry {
         input: &mut EffectAnalysisInput<'_>,
         units: &[EffectUnit],
         dirty: &mut HashSet<HirItemId>,
+        queries: &crate::infer::semantics::type_queries::EffectTypeQueries,
     ) -> Option<(Transfers, Solved)> {
         if !Arc::ptr_eq(self.hir.shared_program(), input.hir.shared_program())
             || units != self.units
@@ -153,6 +158,7 @@ impl Retry {
         {
             return None;
         }
+        *queries.external_projection_ids.borrow_mut() = self.projection_ids;
         if let Some(origins) = self.origins {
             input.memory_provenance.reuse(origins);
         }

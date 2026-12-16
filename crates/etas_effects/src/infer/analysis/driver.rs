@@ -18,9 +18,13 @@ pub fn run_effect_analysis<'a>(
     let _fingerprints = crate::infer::domain::TraceFingerprintScope::enter();
     let mut dirty = HashSet::new();
     let initial = input.clone();
+    let type_queries = std::rc::Rc::new(EffectTypeQueries::default());
     let mut previous = session.as_deref_mut().and_then(|s| {
         s.current.affected_units = units.len();
-        let resumed = s.retry.take()?.resume(&mut input, units, &mut dirty);
+        let resumed = s
+            .retry
+            .take()?
+            .resume(&mut input, units, &mut dirty, &type_queries);
         s.current.reused_provenance = input.memory_provenance.solved().is_some();
         resumed
     });
@@ -34,7 +38,6 @@ pub fn run_effect_analysis<'a>(
     let indexes = EffectIndexes::new(input.hir, input.types, control)
         .map_err(EffectPipelineError::Interrupted)?;
     let latent_type_shapes = std::sync::Arc::new(std::sync::OnceLock::new());
-    let type_queries = std::rc::Rc::new(EffectTypeQueries::default());
     let solved = etas_utils::FixpointEngine::default().try_solve(input, |input| {
         if let Some(control) = control {
             control

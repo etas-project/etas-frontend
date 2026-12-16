@@ -21,6 +21,9 @@ pub(crate) struct EffectTypeQueries {
     pub(super) payload_paths: RefCell<HashMap<TypeId, BTreeSet<Vec<ValueProjectionStep>>>>,
     // Successful projection IDs remain in the fact table across solver rounds.
     pub(super) parameter_projection_ids: RefCell<ParameterProjectionIds>,
+    /// Pure hashes of the complete projection record. Reusing the hash does
+    /// not make the typed recipe or any inputs available in the new table.
+    pub(crate) external_projection_ids: RefCell<ExternalProjectionIds>,
     pub(super) confined_agent_constructions: RefCell<HashMap<etas_hir::HirExprId, bool>>,
     pub(super) confined_agent_methods: RefCell<HashMap<TypeId, bool>>,
     pub(super) shared_agent_roots: RefCell<HashMap<TypeId, Option<(HirItemId, SymbolId)>>>,
@@ -38,6 +41,8 @@ impl EffectTypeQueries {
 }
 
 type ValueProjections = HashMap<Vec<ValueProjectionStep>, Option<TypeId>>;
+pub(crate) type ExternalProjectionIds =
+    HashMap<crate::ParameterCallTarget, HashMap<Vec<ValueProjectionStep>, CodeFingerprint>>;
 type ParameterProjectionIds =
     HashMap<(HirItemId, SymbolId), HashMap<Vec<ValueProjectionStep>, CodeFingerprint>>;
 

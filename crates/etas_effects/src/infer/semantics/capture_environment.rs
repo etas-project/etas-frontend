@@ -138,6 +138,18 @@ impl EffectSemantics<'_> {
             .ok_or_else(|| invalid("checked callable environment is missing"))?;
         let mut nodes = 1 + snapshot.generics.len();
         for sources in snapshot.parameters.values_mut() {
+            if !sources
+                .iter()
+                .any(|source| matches!(source, LatentSource::Unavailable { .. }))
+            {
+                nodes += 1 + sources.len();
+                if nodes > etas_package_metadata::MAX_METADATA_GRAPH_NODES {
+                    return Err(invalid(
+                        "resolved callable environment exceeds the analysis node budget",
+                    ));
+                }
+                continue;
+            }
             let mut resolved = BTreeSet::new();
             for source in sources.iter().copied() {
                 if let LatentSource::Unavailable { expr } = source

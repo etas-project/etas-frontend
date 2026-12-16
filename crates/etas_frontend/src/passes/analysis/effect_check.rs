@@ -809,6 +809,68 @@ flow main() -> i32 {
     }
 
     #[test]
+    fn task_row_closure_preserves_independent_callback_environments() {
+        let source = r#"module app;
+import std.task.{run, start, Scheduler};
+flow leaf() -> i32 ![] { return 4; }
+flow capture<T, effect E>(job: () -> T ![E]) -> (() -> T ![E]) ![] {
+    return () => job();
+}
+flow independent() -> i32 ![] {
+    let operation = capture(() => leaf());
+    return operation();
+}
+flow main() -> i32 {
+    return run((scheduler: Scheduler) => {
+        let task = start(() => { return 7; });
+        return independent();
+    });
+}
+"#;
+        let check =
+            || Frontend.check_project(ProjectInput::single_source(SourceInput::anonymous(source)));
+        let incremental = with_effect_workers(1, check);
+        FRESH.set(true);
+        let reference = with_effect_workers(1, check);
+        FRESH.set(false);
+        assert_eq!(incremental.diagnostics, reference.diagnostics);
+        assert!(
+            incremental.checked.is_some(),
+            "{:?}",
+            incremental.diagnostics
+        );
+        let rounds = &incremental
+            .effect_pipeline_artifacts
+            .as_ref()
+            .unwrap()
+            .rounds;
+        assert!(
+            rounds
+                .iter()
+                .any(|round| round.reason == RoundReason::RefineTasks
+                    && round.changed_signatures == 0),
+            "{rounds:?}"
+        );
+        assert!(
+            rounds.last().unwrap().reused_from_previous_round > 0,
+            "{rounds:?}"
+        );
+        let a = &incremental.effects.as_ref().unwrap().facts;
+        let b = &reference.effects.as_ref().unwrap().facts;
+        assert!(!a.callable_environments.is_empty());
+        assert_eq!(a.callable_environments, b.callable_environments);
+        assert_eq!(a.parameter_projections, b.parameter_projections);
+        assert_eq!(
+            a.external_parameter_projections,
+            b.external_parameter_projections
+        );
+        assert_eq!(a.unit_effects, b.unit_effects);
+        assert_eq!(a.task_calls, b.task_calls);
+        assert_eq!(a.generic_effect_rows, b.generic_effect_rows);
+        assert_eq!(a.handle_applications, b.handle_applications);
+    }
+
+    #[test]
     fn effect_resource_exhaustion_preserves_its_operational_failure_kind() {
         let result = pipeline_failure(etas_effects::EffectPipelineError::AnalysisLimitExceeded {
             resource: "metadata callable nodes",
