@@ -201,25 +201,35 @@ flow main() -> i32 { return identity(7); }
     assert_eq!(contract.parameters, vec![contract.output]);
 }
 
+// Loop trip counts are unknown to the work estimator. This acyclic call
+// graph gives it a fixed workload of 4096 leaf calls without a large fixture.
+const BOUNDED_WORK: &str = r#"
+flow tiny(x: i32) -> i32 { return x + 1; }
+flow step4(x: i32) -> i32 { return tiny(tiny(tiny(tiny(x)))); }
+flow step16(x: i32) -> i32 { return step4(step4(step4(step4(x)))); }
+flow step64(x: i32) -> i32 { return step16(step16(step16(step16(x)))); }
+flow step256(x: i32) -> i32 { return step64(step64(step64(step64(x)))); }
+flow step1024(x: i32) -> i32 { return step256(step256(step256(step256(x)))); }
+flow bounded(x: i32) -> i32 { return step1024(step1024(step1024(step1024(x)))); }
+"#;
+
 #[test]
 fn generic_closure_has_its_own_frozen_capture_and_work_contract() {
-    let output = check(
-        r#"
+    let source = r#"
 type Config<T> = { fallback: T, valid: bool };
 flow make<T>(fallback: T) -> ((T) -> T ![]) {
     let config = Config<T> { fallback = fallback, valid = true };
     let values = [fallback];
     return (value: T) => {
         let snapshot = values;
-        var step = 0;
-        while step < 20000 { step = step + 1; }
+        let step = bounded(0);
         if config.valid { return value; }
         return config.fallback;
     };
 }
 flow main() -> i32 { let mapper = make(99); return mapper(7); }
-"#,
-    );
+"#;
+    let output = check(&[BOUNDED_WORK, source].concat());
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let checked = output.checked.unwrap();
     let fact = checked
@@ -271,9 +281,20 @@ fn package_cpu_callable_keeps_its_definition_owner() {
     let mut input = ProjectInput::single_source(SourceInput::anonymous(
         "module app.main; import dependency.jobs.burn; flow main() -> i32 { return burn(7); }",
     ));
-    input.sources.push(SourceInput { id: etas_core::SourceId(1), path: None,
-        text: "module dependency.jobs; public flow burn(value: i32) -> i32 { var step = 0; while step < 20000 { step = step + 1; } return value; }".into(),
-        kind: SourceKind::DependencySourceOverlay { package: dependency, import_root: "dependency".into() } });
+    input.sources.push(SourceInput {
+        id: etas_core::SourceId(1),
+        path: None,
+        text: [
+            "module dependency.jobs;",
+            BOUNDED_WORK,
+            "public flow burn(value: i32) -> i32 { let step = bounded(0); return value; }",
+        ]
+        .concat(),
+        kind: SourceKind::DependencySourceOverlay {
+            package: dependency,
+            import_root: "dependency".into(),
+        },
+    });
     input
         .environment
         .external_packages
@@ -302,7 +323,11 @@ fn package_cpu_callable_keeps_its_definition_owner() {
         .cpu_parallel
         .callables
         .values()
-        .find(|fact| matches!(&fact.origin, Some(CpuCallableOrigin::Package(_))))
+        .find(|fact| {
+            checked.hir.items[fact.owner]
+                .symbol()
+                .is_some_and(|symbol| checked.symbols.get(symbol).unwrap().name == "burn")
+        })
         .unwrap();
     assert!(fact.eligible, "{fact:?}");
     assert!(fact.estimated_work.unwrap() > 10000);
@@ -603,22 +628,15 @@ flow main() -> unit { save("value"); return; }
 
 #[test]
 fn cpu_work_estimates_distinguish_leaf_bounded_and_recursive_calls() {
-    let output = check(
-        r#"
-flow tiny(value: i32) -> i32 { return value + 1; }
-flow bounded(value: i32) -> i32 {
-    var index = 0;
-    while index < 2000 { index = tiny(index); }
-    return value;
-}
+    let source = r#"
 flow wrapper(value: i32) -> i32 { return bounded(value); }
 flow recursive(value: i32) -> i32 {
     if value == 0 { return 0; }
     return recursive(value - 1);
 }
 flow main() -> i32 { return wrapper(1); }
-"#,
-    );
+"#;
+    let output = check(&[BOUNDED_WORK, source].concat());
     assert!(output.diagnostics.is_empty(), "{:#?}", output.diagnostics);
     let checked = output.checked.unwrap();
     let cost = |name: &str| {
