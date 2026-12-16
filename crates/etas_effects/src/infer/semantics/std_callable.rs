@@ -65,14 +65,11 @@ impl EffectSemantics<'_> {
         Ok(true)
     }
 
-    pub(super) fn collect_std_callable_values(&mut self) {
+    pub(super) fn collect_std_callable_values(&mut self, paths: &[HirExprId]) {
         // Retained bodies also need these declaration facts, even when their
         // execution summaries come from a frozen contract.
-        let hir = self.hir;
-        for (expr, value) in hir.exprs.iter() {
-            if matches!(value, HirExpr::Path(_)) {
-                self.record_std_callable_value(expr);
-            }
+        for &expr in paths {
+            self.record_std_callable_value(expr);
         }
     }
 

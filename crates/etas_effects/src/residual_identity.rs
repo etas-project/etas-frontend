@@ -26,7 +26,7 @@ impl std::fmt::Display for ResidualIdentityError {
 
 /// Projects checked, closed generic arguments into portable descriptor
 /// identities. These identities are not residual installation evidence.
-pub trait ResidualIdentityProvider: etas_core::memory::RetainedSize {
+pub trait ResidualIdentityProvider: etas_core::memory::RetainedSize + Sync {
     fn closed_type(
         &self,
         registry: &crate::EffectRegistry,

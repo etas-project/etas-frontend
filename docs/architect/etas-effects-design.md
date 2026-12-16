@@ -4,7 +4,7 @@ Status: `Draft`
 
 Owner: `Architect`
 
-Last updated: `2026-11-24`
+Last updated: `2026-12-16`
 
 ## 1. Purpose
 
@@ -750,6 +750,27 @@ status is a bug.
 Worklist solving may be used when the dependency graph provides precise
 dependents. Private SCC/toposort/worklist implementations are forbidden.
 
+### Retries and scheduling
+
+One prepared frontend check owns an `EffectRoundSession`. A new round can
+materialize missing structural types or close rows on specific Task values.
+`TaskRowChanges` records the original and replacement type IDs per expression
+and local, plus the calls whose bindings or signatures changed. A change to
+the payload representation discards the snapshot.
+
+For the same HIR and unit set, a retry restores the solved graph, summaries,
+body facts and closed traces of unaffected owners. Each owner includes its
+anonymous flows and handler arms. The solver restarts open rows, dynamic
+dispatch, shared input writers and their dependent reads, together with
+recursive peers. Calls that use only a callee summary are revisited when that
+summary changes. Readers of a published closure capture depend on its exact
+value. Temporary callback inputs are rebuilt in canonical order.
+
+Independent leaf components can run concurrently within the job limit.
+Workers share immutable indexes, use read-only type lookup and publish results
+in component order. A batch with shared writes, new type requests or
+diagnostics goes through the ordinary serial solver.
+
 ## 10. Registry And Coverage
 
 `EffectRegistry` is the only source of truth for effect/action identity:
@@ -1123,6 +1144,15 @@ Hard requirements:
 - `MaterializeFactsPass` is a facts-layer projection, not an abstract-domain
   method;
 - partial/fallback summaries are forbidden.
+
+The frontend records every attempt in `EffectPipelineArtifacts.rounds`.
+`affected_units` counts the units initially invalidated for the next attempt.
+`reused_from_previous_round` counts components retained on the first sweep.
+`reused_components` also includes subsequent sweeps. The round duration covers
+the pipeline, Task refinement and retry bookkeeping. The flat pass timings
+record only the uncovered overhead alongside the individual passes, so their
+sum measures all attempts once. Round details stay local to the check and
+leave the installed SDK proof format unchanged.
 
 ## 18. Output Contract
 

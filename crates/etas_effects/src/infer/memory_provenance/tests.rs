@@ -12,8 +12,8 @@ fn copied_origin(source: &str) -> Result<Vec<EffectArgRef>, String> {
     assert!(types.diagnostics.is_empty(), "{:?}", types.diagnostics);
     let context = etas_hir_analysis::HirAnalysisContext::new(&hir);
     let units = crate::infer::unit::collect::EffectUnitCollector::collect_with_context(&context);
-    let provenance =
-        MemoryProvenance::analyze(&types, &etas_std::standard_registry(), &units, &context);
+    let registry = etas_std::standard_registry();
+    let provenance = MemoryProvenanceQuery::new(&types, &registry, &units, &context);
     let expr = hir
         .exprs
         .iter()
@@ -29,7 +29,7 @@ fn copied_origin(source: &str) -> Result<Vec<EffectArgRef>, String> {
             _ => None,
         })
         .unwrap();
-    provenance.arguments(&hir, &types, expr)
+    provenance.arguments(expr)
 }
 
 #[test]
@@ -114,8 +114,11 @@ flow main() -> MemoryWriteIntent<string, string> {
     assert!(types.diagnostics.is_empty(), "{:?}", types.diagnostics);
     let context = etas_hir_analysis::HirAnalysisContext::new(&hir);
     let units = crate::infer::unit::collect::EffectUnitCollector::collect_with_context(&context);
-    let provenance =
-        MemoryProvenance::analyze(&types, &etas_std::standard_registry(), &units, &context);
+    let registry = etas_std::standard_registry();
+    let provenance = MemoryProvenanceQuery::new(&types, &registry, &units, &context);
+    let direct = *types.facts.expr_memory_places.keys().next().unwrap();
+    assert!(provenance.arguments(direct).is_ok());
+    assert!(provenance.solved().is_none());
     let expr = hir
         .exprs
         .iter()
@@ -132,7 +135,7 @@ flow main() -> MemoryWriteIntent<string, string> {
         })
         .unwrap();
     assert_eq!(
-        provenance.arguments(&hir, &types, expr).unwrap(),
+        provenance.arguments(expr).unwrap(),
         vec![EffectArgRef::Path(
             ["app", "main", "Region", "Items"]
                 .map(str::to_owned)

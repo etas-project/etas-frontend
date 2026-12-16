@@ -1,6 +1,9 @@
 use crate::{ProjectContext, project::instantiation};
+use etas_types::pipeline::finalize::task_rows::{
+    TaskRowChanges, refine_task_value_rows_with_changes,
+};
 
-pub(super) fn refine(context: &mut ProjectContext) -> Result<bool, String> {
+pub(super) fn refine(context: &mut ProjectContext) -> Result<TaskRowChanges, String> {
     let hir = &context.hir.as_ref().expect("checked HIR").hir;
     let types = context.types.as_mut().expect("checked types");
     let effects = context.effects.as_ref().expect("solved effects");
@@ -49,5 +52,5 @@ pub(super) fn refine(context: &mut ProjectContext) -> Result<bool, String> {
             bindings,
         });
     }
-    etas_types::pipeline::finalize::task_rows::refine_task_value_rows(hir, types, &solved)
+    refine_task_value_rows_with_changes(hir, types, &solved)
 }

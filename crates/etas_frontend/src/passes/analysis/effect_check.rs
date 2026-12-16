@@ -5,8 +5,9 @@ pub(super) mod residual_identity;
 mod task_rows;
 
 use std::sync::Arc;
+use std::time::Instant;
 
-use etas_effects::pipeline::EffectAnalysisMode;
+use etas_effects::pipeline::{EffectAnalysisMode, EffectRoundSession};
 use etas_utils::{
     ArtifactSet, Pass, PassContext, PassDescriptor, PassKind, PassManager, PassResult,
     PreservedArtifacts,
@@ -284,7 +285,13 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                 || (context.input.options.execution_target == crate::ExecutionTarget::Abc
                     && context.candidate.is_none()));
         let diagnostics_before = context.diagnostics.len();
+        let mut session = EffectRoundSession::default();
         for _ in 0..limit {
+            #[cfg(test)]
+            if tests::FRESH.get() {
+                session = EffectRoundSession::default();
+            }
+            let started = Instant::now();
             let mut requested = None;
             let prepared = std::sync::OnceLock::new();
             let mode = if matches!(
@@ -301,7 +308,14 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                     return PassResult::failed("effect checking requires finalized type output");
                 };
                 let result = input_types.with_specializations(limit, |types| {
-                    self.run_once(context, manager, &mut requested, mode, Some(types))
+                    self.run_once(
+                        context,
+                        manager,
+                        &mut requested,
+                        mode,
+                        Some(types),
+                        &mut session,
+                    )
                 });
                 match result {
                     Ok(result) => {
@@ -315,27 +329,37 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                     }
                 }
             } else {
-                self.run_once(context, manager, &mut requested, mode, None)
+                self.run_once(context, manager, &mut requested, mode, None, &mut session)
             };
+            let run_once_ns = started.elapsed().as_nanos() as u64;
             let Some(requested_types) = requested else {
                 if matches!(&result.control, etas_utils::PassControl::Continue) {
-                    match task_rows::refine(context) {
-                        Ok(true) => {
-                            if replaying {
-                                return PassResult::failed(
-                                    "installed Effect analysis changed task rows on replay",
-                                );
-                            }
-                            // These summaries used the previous task payload ABI.
-                            // Recompute them before publishing any effect proof.
-                            context.effects = None;
-                            context.effect_pipeline_artifacts = None;
-                            context.diagnostics.truncate(diagnostics_before);
-                            continue;
-                        }
-                        Ok(false) => {}
+                    let refine = Instant::now();
+                    let changes = match task_rows::refine(context) {
+                        Ok(changes) => changes,
                         Err(error) => return PassResult::failed(error),
+                    };
+                    session.finish_round(
+                        started,
+                        run_once_ns,
+                        refine.elapsed().as_nanos() as u64,
+                        (before, context.types.as_ref().unwrap().store.len()),
+                        Some(&changes),
+                    );
+                    if !changes.is_empty() {
+                        if replaying {
+                            return PassResult::failed(
+                                "installed Effect analysis changed task rows on replay",
+                            );
+                        }
+                        context.effects = None;
+                        context.effect_pipeline_artifacts = None;
+                        context.diagnostics.truncate(diagnostics_before);
+                        continue;
                     }
+                    session.publish(Arc::make_mut(
+                        context.effect_pipeline_artifacts.as_mut().unwrap(),
+                    ));
                     if context.collect_body_artifacts
                         && let Err(error) = body_artifacts::project(context)
                     {
@@ -381,6 +405,7 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                 "requested type must be absent from the checked store"
             );
             types.store = std::sync::Arc::new(interner.into_store());
+            session.finish_round(started, run_once_ns, 0, (before, types.store.len()), None);
         }
         pipeline_failure(etas_effects::EffectPipelineError::AnalysisLimitExceeded {
             resource: "request and task row materializations",
@@ -397,6 +422,7 @@ impl RunEffectPipelinePass {
         requested: &mut Option<Vec<etas_types::Type>>,
         analysis_mode: EffectAnalysisMode<'_>,
         specialized_types: Option<&etas_types::TypeOutput>,
+        session: &mut EffectRoundSession,
     ) -> PassResult {
         context.residual_plans = None;
         context.residual_support = None;
@@ -584,14 +610,15 @@ impl RunEffectPipelinePass {
             external_artifact_anchors: &external_artifact_anchors,
             reachable_items,
         };
-        let result = etas_effects::RunEffectPipeline::run_prepared_with_analysis(
+        let result = etas_effects::RunEffectPipeline::run_prepared_round(
             input,
             prepared.clone(),
             manager.execution_control_handle(),
             analysis_mode,
+            session,
         );
         let pipeline_output = match result {
-            Ok((output, _)) => output,
+            Ok(output) => output,
             Err(etas_effects::EffectPipelineError::TypeMaterializationRequired(ty)) => {
                 context.prepared_effect_registry = Some(prepared);
                 *requested = Some(ty);
@@ -657,6 +684,129 @@ fn pipeline_failure(error: etas_effects::EffectPipelineError) -> PassResult {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Frontend, ProjectInput, SourceInput};
+    use etas_effects::pipeline::{RoundReason, with_effect_workers};
+
+    thread_local! {
+        pub(super) static FRESH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    }
+
+    #[test]
+    fn reused_task_round_matches_fresh_serial_inference() {
+        let mut source = String::from(
+            r#"module demo;
+import std.task.{Async, Task, Scheduler, run, start, await};
+import std.task.scheduler.{park, requeue};
+effect Echo { action<T, effect E> task(value: Task<T, ![E]>) -> Task<T, ![E]>; }
+flow forward<T, effect E>(value: Task<T, ![E]>) -> Task<T, ![E]> ![Echo.task] {
+    return perform Echo.task(value);
+}
+flow main() -> i32 {
+    return run((scheduler: Scheduler) => {
+        return handle {
+            let task = forward(start(() => 7));
+            let value: i32 = await(task);
+            value
+        } with {
+            Echo.task(value) => { resume value; }
+            Async.await(task) as continuation => { park(scheduler, task, continuation); }
+            Async.yield() as continuation => { requeue(scheduler, continuation, ()); }
+        };
+    });
+}
+"#,
+        );
+        for number in 0..96 {
+            source.push_str(&format!(
+                "flow local{number}(x: i32) -> i32 ![] {{ return x + {number}; }}\n"
+            ));
+        }
+        let compare = |source: &str| {
+            let check = || {
+                Frontend.check_project(ProjectInput::single_source(SourceInput::anonymous(source)))
+            };
+            let incremental = with_effect_workers(4, check);
+            FRESH.set(true);
+            let reference = with_effect_workers(1, check);
+            FRESH.set(false);
+            (incremental, reference)
+        };
+        let (incremental, reference) = compare(&source);
+        assert_eq!(incremental.diagnostics, reference.diagnostics);
+        assert!(
+            incremental.checked.is_some(),
+            "{:?}",
+            incremental.diagnostics
+        );
+        let artifacts = incremental.effect_pipeline_artifacts.as_ref().unwrap();
+        let rounds = &artifacts.rounds;
+        assert_eq!(rounds.len(), 3, "{rounds:?}");
+        assert_eq!(rounds[0].reason, RoundReason::MaterializeTypes);
+        assert_eq!(rounds[1].reason, RoundReason::RefineTasks);
+        assert!(rounds[1].changed_expressions > 0);
+        assert_eq!(rounds[1].changed_signatures, 1);
+        assert!(rounds[0].affected_units < artifacts.units.len());
+        if std::thread::available_parallelism().is_ok_and(|n| n.get() >= 2) {
+            assert!(rounds[0].parallel_components > 0, "{rounds:?}");
+        }
+        assert_eq!(rounds[2].reason, RoundReason::Converged);
+        assert!(rounds[1].reused_from_previous_round >= 96);
+        assert!(rounds[2].reused_from_previous_round >= 96, "{rounds:?}");
+        assert_eq!(
+            artifacts
+                .pass_timings
+                .iter()
+                .filter(|t| t.pass == "effects.solve_summaries")
+                .count(),
+            3
+        );
+        assert_eq!(
+            artifacts
+                .pass_timings
+                .iter()
+                .map(|t| t.duration_ns)
+                .sum::<u64>(),
+            rounds.iter().map(|r| r.elapsed_ns).sum::<u64>()
+        );
+        let a = &incremental.effects.as_ref().unwrap().facts;
+        let b = &reference.effects.as_ref().unwrap().facts;
+        assert_eq!(a.unit_effects, b.unit_effects);
+        assert_eq!(a.expr_effects, b.expr_effects);
+        assert_eq!(a.stmt_effects, b.stmt_effects);
+        assert_eq!(a.generic_effect_rows, b.generic_effect_rows);
+        assert_eq!(a.handler_values, b.handler_values);
+        assert_eq!(a.handle_applications, b.handle_applications);
+        assert_eq!(a.task_calls, b.task_calls);
+        assert_eq!(a.performed_actions, b.performed_actions);
+        let a = &incremental.types.as_ref().unwrap().facts;
+        let b = &reference.types.as_ref().unwrap().facts;
+        assert_eq!(a.expr_types, b.expr_types);
+        assert_eq!(a.generic_instantiations, b.generic_instantiations);
+        assert_eq!(a.action_calls, b.action_calls);
+        assert_eq!(a.std_intrinsic_calls, b.std_intrinsic_calls);
+        assert_eq!(a.checked_method_calls.len(), b.checked_method_calls.len());
+        for (call, method) in &a.checked_method_calls {
+            assert_eq!(method.signature, b.checked_method_calls[call].signature);
+        }
+
+        source.push_str(
+            r#"flow bad() -> unit ![] { perform Console.stdout_write("outside"); return; }"#,
+        );
+        let (incremental, reference) = compare(&source);
+        assert!(incremental.checked.is_none());
+        assert!(
+            incremental
+                .diagnostics
+                .iter()
+                .any(|diagnostic| diagnostic.code
+                    == etas_core::DiagnosticCode::Effect(
+                        etas_core::EffectDiagnosticCode::EffectOutsideDeclaredRow
+                    )),
+            "{:?}",
+            incremental.diagnostics
+        );
+        assert_eq!(incremental.diagnostics, reference.diagnostics);
+    }
 
     #[test]
     fn effect_resource_exhaustion_preserves_its_operational_failure_kind() {

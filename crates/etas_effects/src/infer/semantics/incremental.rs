@@ -1,7 +1,111 @@
 use super::engine::EffectSemantics;
 use crate::{EffectSummary, EffectUnit, infer::analysis::dependencies::InputFact};
 use etas_hir::{HirExprId, HirItemId};
-use std::collections::{HashMap, HashSet};
+use std::cell::RefCell;
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+/// A transfer snapshot has no references to the type store or projector.
+/// Each sweep binds the current inputs and reuses only facts of clean owners.
+pub(crate) struct Transfers {
+    pub(crate) inputs: crate::EffectMaterializationInputs,
+    pure_exprs: HashSet<HirExprId>,
+    pure_stmts: HashSet<etas_hir::HirStmtId>,
+    generic_effect_rows: RefCell<HashMap<HirExprId, Vec<(String, crate::EffectRow)>>>,
+    frozen_call_targets: HashMap<HirExprId, HirItemId>,
+    discovered_spec_targets: RefCell<HashMap<HirExprId, BTreeSet<EffectUnit>>>,
+    discovered_call_results: RefCell<super::state::DiscoveredCallResults>,
+    trace_equations: crate::infer::recursive_trace::TraceEquations,
+    pub(crate) dependencies: crate::infer::analysis::dependencies::RoundDependencies,
+}
+
+impl EffectSemantics<'_> {
+    pub(crate) fn take_transfers(&mut self) -> Transfers {
+        use std::mem::take;
+        Transfers {
+            inputs: take(&mut self.inputs),
+            pure_exprs: take(&mut self.pure_exprs),
+            pure_stmts: take(&mut self.pure_stmts),
+            generic_effect_rows: take(&mut self.generic_effect_rows),
+            frozen_call_targets: take(&mut self.frozen_call_targets),
+            discovered_spec_targets: take(&mut self.discovered_spec_targets),
+            discovered_call_results: take(&mut self.discovered_call_results),
+            trace_equations: take(&mut self.trace_equations),
+            dependencies: take(&mut self.dependencies),
+        }
+    }
+
+    /// A leaf batch is speculative until all its transfers prove local.
+    /// Non-local writes, postponed queries or diagnostics require the ordinary
+    /// traversal with the complete shared state and normal source ordering.
+    pub(crate) fn independent(&self, owners: &HashSet<HirItemId>) -> bool {
+        self.dependencies.independent(self.hir, owners)
+            && self.diagnostics.is_empty()
+            && self.diagnostic_materialization_errors.is_empty()
+            && !self.needs_types()
+            && self.discovered_call_results.borrow().origins == Default::default()
+            && self.discovered_global_values == Default::default()
+            && self.discovered_value_captures.is_empty()
+            && self.discovered_spec_targets.borrow().is_empty()
+            && self.discovered_spec_unit_targets.borrow().is_empty()
+            && self.discovered_external_method_sources.borrow().is_empty()
+            && self.frozen_call_targets.is_empty()
+            && self.inputs.inferred_parameter_effects.is_empty()
+            && self.inputs.deferred_first_class_calls.is_empty()
+            && self.inputs.unresolved_parameter_calls.is_empty()
+            && self.inputs.dynamic_call_sources.is_empty()
+            && self.inputs.iteration_call_sources.is_empty()
+            && self.inputs.metadata_call_targets.is_empty()
+            && self.inputs.latent_realizations.is_empty()
+    }
+
+    pub(crate) fn merge_independent(&mut self, worker: Transfers) {
+        self.pure_exprs.extend(worker.pure_exprs);
+        self.pure_stmts.extend(worker.pure_stmts);
+        self.generic_effect_rows
+            .get_mut()
+            .extend(worker.generic_effect_rows.into_inner());
+        self.dependencies.merge_reads(worker.dependencies);
+        self.trace_equations.merge_closed(worker.trace_equations);
+        macro_rules! merge {
+            ($($field:ident),+ $(,)?) => {$(self.inputs.$field.extend(worker.inputs.$field);)+};
+        }
+        merge!(
+            unit_effects,
+            expr_effects,
+            stmt_effects,
+            native_call_targets,
+            source_call_arguments,
+            contract_method_calls,
+            latent_effects,
+            std_action_calls,
+            try_captures,
+            handled_body_requests,
+            performed_actions,
+            handler_values,
+            handle_applications,
+            handler_action_effects,
+        );
+    }
+
+    pub(crate) fn needs_types(&self) -> bool {
+        !self.requested_types.borrow().is_empty()
+    }
+
+    pub(crate) fn snapshot(&mut self) -> Transfers {
+        // Only the fields needed by output projection remain live.
+        Transfers {
+            inputs: self.inputs.clone(),
+            pure_exprs: self.pure_exprs.clone(),
+            pure_stmts: self.pure_stmts.clone(),
+            generic_effect_rows: self.generic_effect_rows.clone(),
+            frozen_call_targets: self.frozen_call_targets.clone(),
+            discovered_spec_targets: self.discovered_spec_targets.clone(),
+            discovered_call_results: self.discovered_call_results.clone(),
+            trace_equations: self.trace_equations.clone(),
+            dependencies: std::mem::take(&mut self.dependencies),
+        }
+    }
+}
 
 impl EffectSemantics<'_> {
     pub(crate) fn select_reader(&mut self, owner: Option<HirItemId>) {
@@ -43,7 +147,7 @@ impl EffectSemantics<'_> {
     /// which may disappear once a callback target is known.
     pub(crate) fn reuse_clean(
         &mut self,
-        mut old: Self,
+        mut old: Transfers,
         dirty: &HashSet<HirItemId>,
     ) -> HashMap<EffectUnit, EffectSummary> {
         let index = self.hir.index();
@@ -130,5 +234,28 @@ impl EffectSemantics<'_> {
         self.dependencies = old.dependencies;
         self.dependencies.retain(dirty);
         invalidated_summaries
+    }
+}
+
+impl Transfers {
+    pub(crate) fn resume_values(
+        &mut self,
+        input: &mut crate::infer::analysis::EffectAnalysisInput<'_>,
+        dirty: &HashSet<HirItemId>,
+    ) {
+        let results = self.discovered_call_results.get_mut();
+        results.origins.heap_arguments.clear();
+        results.origins.heap_states.clear();
+        results.origins.heap_argument_edges.clear();
+        results.origins.heap_argument_projections.clear();
+        results.retain_values(|expr| {
+            input
+                .hir
+                .index()
+                .expr_item
+                .get(expr)
+                .is_some_and(|owner| !dirty.contains(owner))
+        });
+        input.call_results = std::sync::Arc::new(results.origins.clone());
     }
 }

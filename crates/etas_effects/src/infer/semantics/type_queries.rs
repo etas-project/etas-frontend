@@ -13,6 +13,7 @@ use super::engine::EffectSemantics;
 #[derive(Default)]
 pub(crate) struct EffectTypeQueries {
     pub(super) index: OnceCell<TypeLookupIndex>,
+    pub(super) read_only: bool,
     pub(super) active_agent_methods: OnceCell<BTreeSet<HirItemId>>,
     pub(super) capture_sites: OnceCell<super::capture_environment::CaptureSites>,
     representations: RefCell<HashMap<TypeId, Option<TypeId>>>,
@@ -23,6 +24,17 @@ pub(crate) struct EffectTypeQueries {
     pub(super) confined_agent_constructions: RefCell<HashMap<etas_hir::HirExprId, bool>>,
     pub(super) confined_agent_methods: RefCell<HashMap<TypeId, bool>>,
     pub(super) shared_agent_roots: RefCell<HashMap<TypeId, Option<(HirItemId, SymbolId)>>>,
+}
+
+impl EffectTypeQueries {
+    /// Parallel leaves can only use Types already checked in the shared
+    /// store. New substitutions are always interned in the serial solve.
+    pub(crate) fn read_only() -> Self {
+        Self {
+            read_only: true,
+            ..Self::default()
+        }
+    }
 }
 
 type ValueProjections = HashMap<Vec<ValueProjectionStep>, Option<TypeId>>;

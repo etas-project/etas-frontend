@@ -270,24 +270,25 @@ pub(super) fn external_path(
     path: &ResolvedPath,
     canonical: &HashMap<SymbolId, Vec<String>>,
 ) -> Option<Vec<String>> {
-    let mut symbol = match &path.resolution {
-        ResolveResult::Resolved(symbol) => *symbol,
-        ResolveResult::PartiallyResolved(partial) => {
-            let prefix = partial.resolved_prefix?;
-            let mut path = canonical.get(&prefix).cloned().or_else(|| {
-                match &hir.symbols.get(prefix)?.def {
-                    SymbolDef::ImportAlias { path, .. } => Some(path.clone()),
-                    _ => None,
-                }
-            })?;
-            path.extend(partial.remaining.clone());
-            return Some(path);
-        }
-        _ => return None,
-    };
+    let mut path = path;
     let mut seen = HashSet::new();
     loop {
-        symbol = hir.canonical_source_symbol(symbol)?;
+        let symbol = match &path.resolution {
+            ResolveResult::Resolved(symbol) => *symbol,
+            ResolveResult::PartiallyResolved(partial) => {
+                let prefix = partial.resolved_prefix?;
+                let mut path = canonical.get(&prefix).cloned().or_else(|| {
+                    match &hir.symbols.get(prefix)?.def {
+                        SymbolDef::ImportAlias { path, .. } => Some(path.clone()),
+                        _ => None,
+                    }
+                })?;
+                path.extend(partial.remaining.clone());
+                return Some(path);
+            }
+            _ => return None,
+        };
+        let symbol = hir.canonical_source_symbol(symbol)?;
         if !seen.insert(symbol) {
             return None;
         }
@@ -298,7 +299,7 @@ pub(super) fn external_path(
             SymbolDef::ImportAlias { path, .. } => return Some(path.clone()),
             SymbolDef::Item { item } => match &hir.items[*item] {
                 HirItem::TypeAlias(alias) => match &hir.types[alias.target] {
-                    HirType::Path { path, .. } => return external_path(hir, path, canonical),
+                    HirType::Path { path: next, .. } => path = next,
                     _ => return None,
                 },
                 _ => return None,

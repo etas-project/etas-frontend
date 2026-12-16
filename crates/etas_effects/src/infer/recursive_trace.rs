@@ -34,7 +34,7 @@ impl TraceFact {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct TraceEquations {
     active: BTreeSet<EffectUnit>,
     equation_owners: BTreeMap<CodeFingerprint, EffectUnit>,
@@ -92,6 +92,11 @@ pub(crate) fn defer_context(summary: &mut EffectSummary, call: etas_hir::HirExpr
 }
 
 impl TraceEquations {
+    pub(crate) fn merge_closed(&mut self, other: Self) {
+        self.equation_owners.extend(other.equation_owners);
+        self.bodies.extend(other.bodies);
+    }
+
     pub(crate) fn reuse_closed_equations(
         &mut self,
         mut old: Self,

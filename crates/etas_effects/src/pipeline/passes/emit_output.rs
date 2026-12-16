@@ -79,6 +79,7 @@ impl<'a> Pass<EffectPipelineContext<'a>> for EmitOutputPass {
                 .collect(),
             units,
             pass_timings: Vec::new(),
+            rounds: Vec::new(),
         };
         effects
             .diagnostics

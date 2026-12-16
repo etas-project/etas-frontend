@@ -12,21 +12,49 @@ use crate::{
 
 use super::ResolvedEffectRowInstantiation;
 
-/// Publish solved task-result rows along their checked local value bindings.
-/// A template TypeId may be shared by different starts; refinements therefore
-/// belong to expressions and symbols, never a global `E` or TypeId replacement.
+/// All edits made by a task-row refinement. Two expressions can share the
+/// original TypeId and acquire different payload rows at different call sites.
+#[derive(Default, Debug)]
+pub struct TaskRowChanges {
+    pub expressions: HashMap<HirExprId, (TypeId, TypeId)>,
+    pub locals: HashMap<etas_hir::SymbolId, (TypeId, TypeId)>,
+    pub bindings: HashSet<HirExprId>,
+    pub signatures: HashSet<HirExprId>,
+    /// A nested payload substitution can change the representation consumed
+    /// by alias analysis, even though the outer Task row was only closed.
+    pub payload_abi_changed: bool,
+}
+
+impl TaskRowChanges {
+    pub fn is_empty(&self) -> bool {
+        self.expressions.is_empty() && self.locals.is_empty() && self.bindings.is_empty()
+    }
+}
+
 pub fn refine_task_value_rows(
     hir: &HirProgram,
     output: &mut TypeOutput,
     solved: &[ResolvedEffectRowInstantiation],
 ) -> Result<bool, String> {
+    refine_task_value_rows_with_changes(hir, output, solved).map(|changes| !changes.is_empty())
+}
+
+/// Publish solved task-result rows along their checked local value bindings.
+/// A template TypeId may be shared by different starts; refinements therefore
+/// belong to expressions and symbols, never a global `E` or TypeId replacement.
+pub fn refine_task_value_rows_with_changes(
+    hir: &HirProgram,
+    output: &mut TypeOutput,
+    solved: &[ResolvedEffectRowInstantiation],
+) -> Result<TaskRowChanges, String> {
+    let mut changes = TaskRowChanges::default();
     if !output.facts.generic_instantiations.keys().any(|call| {
         output.facts.expr_types.get(call).is_some_and(|ty| {
             crate::source_execution::task(&output.store, &output.facts.known_std_types, *ty)
                 .is_some()
         })
     }) {
-        return Ok(false);
+        return Ok(changes);
     }
     let known = output.facts.known_std_types.clone();
     let mut next = output.clone();
@@ -36,15 +64,14 @@ pub fn refine_task_value_rows(
         .iter()
         .map(|value| (value.call, &value.bindings))
         .collect::<HashMap<_, _>>();
-    let mut changed_any = false;
+    let mut calls = facts
+        .generic_instantiations
+        .keys()
+        .copied()
+        .collect::<Vec<_>>();
+    calls.sort();
     loop {
         let mut changed = false;
-        let mut calls = facts
-            .generic_instantiations
-            .keys()
-            .copied()
-            .collect::<Vec<_>>();
-        calls.sort();
         for call in &calls {
             let Some(&old) = facts.expr_types.get(call) else {
                 continue;
@@ -72,6 +99,8 @@ pub fn refine_task_value_rows(
                 .is_some_and(|task| task.effects.tail.is_none())
                 && ty != old
             {
+                changes.payload_abi_changed |= !task_refines(interner.store(), &known, old, ty);
+                changes.expressions.insert(*call, (old, ty));
                 facts.expr_types.insert(*call, ty);
                 changed = true;
             }
@@ -102,6 +131,7 @@ pub fn refine_task_value_rows(
                 }) = facts.symbol_types.get_mut(&symbol.id)
                     && task_refines(interner.store(), &known, *old, ty)
                 {
+                    changes.locals.insert(symbol.id, (*old, ty));
                     *old = ty;
                     local_change = true;
                 }
@@ -118,6 +148,7 @@ pub fn refine_task_value_rows(
                     continue;
                 };
                 if task_refines(interner.store(), &known, *old, *ty) {
+                    changes.expressions.insert(expr, (*old, *ty));
                     *old = *ty;
                     local_change = true;
                 }
@@ -127,7 +158,7 @@ pub fn refine_task_value_rows(
             }
             changed = true;
         }
-        for call in calls {
+        for &call in &calls {
             let Some((mut signature, args)) = call_signature(hir, facts, call) else {
                 continue;
             };
@@ -221,6 +252,7 @@ pub fn refine_task_value_rows(
             if !binding_change {
                 continue;
             }
+            changes.bindings.insert(call);
             let mut engine =
                 crate::TypeSubstitutionEngine::materializing(&mut interner, &names, None)
                     .with_effect_arguments(&rows);
@@ -241,14 +273,32 @@ pub fn refine_task_value_rows(
                 .map(|row| engine.substitute_effect_row(row))
                 .transpose()
                 .map_err(|error| error.to_string())?;
+            let mut record_signature = |old: &CallableSignature| {
+                if old != &signature {
+                    changes.signatures.insert(call);
+                    fn abi(sig: &CallableSignature) -> impl Iterator<Item = TypeId> + '_ {
+                        sig.params
+                            .iter()
+                            .copied()
+                            .chain(std::iter::once(sig.output))
+                    }
+                    changes.payload_abi_changed |= old.params.len() != signature.params.len()
+                        || abi(old).zip(abi(&signature)).any(|(old, new)| {
+                            old != new && !task_refines(interner.store(), &known, old, new)
+                        });
+                }
+            };
             if let Some(action) = facts.action_calls.get_mut(&call) {
+                record_signature(&action.signature);
                 action.signature = signature;
             } else if let Some(method) = facts.checked_method_calls.get_mut(&call) {
+                record_signature(&method.signature);
                 method.signature = signature;
                 method.instantiation.effect_row_bindings = fact.effect_row_bindings.clone();
                 method.instantiation.deferred_effect_row_obligations =
                     fact.deferred_effect_row_obligations.clone();
             } else if let Some(native) = facts.std_intrinsic_calls.get_mut(&call) {
+                record_signature(&native.signature);
                 native.signature = signature;
                 native.callable_type = interner.intern(Type::Function(crate::FlowType {
                     input: native.signature.params.clone(),
@@ -261,13 +311,12 @@ pub fn refine_task_value_rows(
         if !changed {
             break;
         }
-        changed_any = true;
     }
-    if changed_any {
+    if !changes.is_empty() {
         next.store = Arc::new(interner.into_store());
         *output = next;
     }
-    Ok(changed_any)
+    Ok(changes)
 }
 
 fn task_refines(

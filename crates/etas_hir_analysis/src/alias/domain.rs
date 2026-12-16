@@ -78,16 +78,22 @@ impl AliasValue {
     }
 
     pub fn join_with_limit(&mut self, other: &Self, limit: usize) -> bool {
-        let old = self.clone();
-        self.may.join_with_limit(&other.may, limit);
-        self.must = match (&old.may, &other.may, &old.must, &other.must) {
-            (AliasSet::Bottom, _, _, right) => right.clone(),
-            (_, AliasSet::Bottom, left, _) => left.clone(),
-            (_, AliasSet::Unknown, _, _) | (AliasSet::Unknown, _, _, _) => None,
-            (_, _, Some(left), Some(right)) if left == right => Some(left.clone()),
-            _ => None,
+        // A must-alias survives only if both reachable paths agree. Decide
+        // that before mutating the may-set, without cloning either tree.
+        let changed_must = match (&self.may, &other.may) {
+            (AliasSet::Bottom, _) => {
+                let changed = self.must != other.must;
+                if changed {
+                    self.must.clone_from(&other.must);
+                }
+                changed
+            }
+            (_, AliasSet::Bottom) => false,
+            (AliasSet::Unknown, _) | (_, AliasSet::Unknown) => self.must.take().is_some(),
+            _ if self.must != other.must => self.must.take().is_some(),
+            _ => false,
         };
-        *self != old
+        self.may.join_with_limit(&other.may, limit) || changed_must
     }
 }
 
@@ -128,23 +134,31 @@ pub enum AliasSet {
 
 impl AliasSet {
     pub fn join_with_limit(&mut self, other: &Self, limit: usize) -> bool {
-        let old = self.clone();
-        let current = self.clone();
-        *self = match (current, other) {
-            (Self::Unknown, _) | (_, Self::Unknown) => Self::Unknown,
-            (Self::Bottom, next) => next.clone(),
-            (current, Self::Bottom) => current.clone(),
+        match (&mut *self, other) {
+            (Self::Unknown, _) | (_, Self::Bottom) => false,
+            (_, Self::Unknown) => {
+                *self = Self::Unknown;
+                true
+            }
+            (Self::Bottom, next) => {
+                *self = next.clone();
+                true
+            }
             (Self::Known(left), Self::Known(right)) => {
-                let mut joined = left.clone();
-                joined.extend(right.iter().cloned());
-                if joined.len() > limit {
-                    Self::Unknown
+                let before = left.len();
+                for value in right {
+                    if !left.contains(value) {
+                        left.insert(value.clone());
+                    }
+                }
+                if left.len() > limit {
+                    *self = Self::Unknown;
+                    true
                 } else {
-                    Self::Known(joined)
+                    before != left.len()
                 }
             }
-        };
-        *self != old
+        }
     }
 
     pub fn places(&self) -> Option<&BTreeSet<Place>> {
@@ -288,7 +302,11 @@ impl JoinSemiLattice for AliasDomain {
         changed |= join_map(&mut self.exprs, &other.exprs, limit);
         changed |= join_map(&mut self.heap, &other.heap, limit);
         let old_escaped = self.escaped.len();
-        self.escaped.extend(other.escaped.iter().cloned());
+        for value in &other.escaped {
+            if !self.escaped.contains(value) {
+                self.escaped.insert(value.clone());
+            }
+        }
         changed |= self.escaped.len() != old_escaped;
         changed |= self
             .return_alias
@@ -321,10 +339,12 @@ where
 {
     let mut changed = false;
     for (key, value) in right {
-        changed |= left
-            .entry(key.clone())
-            .or_default()
-            .join_with_limit(value, limit);
+        if let Some(current) = left.get_mut(key) {
+            changed |= current.join_with_limit(value, limit);
+        } else {
+            changed |= value != &AliasValue::bottom();
+            left.insert(key.clone(), value.clone());
+        }
     }
     changed
 }

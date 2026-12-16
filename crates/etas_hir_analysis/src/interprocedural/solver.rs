@@ -82,6 +82,31 @@ impl SummarySolver {
         S: InterproceduralSemantics
             + HirAnalysisSemantics<Domain = <S as InterproceduralSemantics>::Domain>,
     {
+        self.solve_partitioned(units, semantics, previous, dirty, checkpoint, |_, _, _| {
+            Ok(Vec::new())
+        })
+    }
+
+    /// Offer independent dirty SCCs to a semantic scheduler after discovery.
+    /// The scheduler can decline any component. Accepted components must be
+    /// fully solved and their body facts published before callers run.
+    pub fn solve_partitioned<S, E>(
+        &self,
+        units: impl IntoIterator<Item = S::Unit>,
+        semantics: &mut S,
+        previous: Option<SummarySolverResult<S::Unit, S::Summary>>,
+        dirty: impl Fn(S::Unit) -> bool,
+        checkpoint: &impl Fn() -> Result<(), E>,
+        schedule: impl FnOnce(
+            &mut S,
+            &CallGraph<S::Unit>,
+            &[Vec<S::Unit>],
+        ) -> Result<Vec<SummarySolverResult<S::Unit, S::Summary>>, E>,
+    ) -> Result<SummarySolverResult<S::Unit, S::Summary>, E>
+    where
+        S: InterproceduralSemantics
+            + HirAnalysisSemantics<Domain = <S as InterproceduralSemantics>::Domain>,
+    {
         checkpoint()?;
         let mut units = units.into_iter().collect::<Vec<_>>();
         units.sort();
@@ -122,6 +147,16 @@ impl SummarySolver {
             }
         };
 
+        // The serial order remains canonical, including the convergence
+        // report. Workers return disjoint sets, ordered by component ID below.
+        for batch in schedule(semantics, &call_graph, &components)? {
+            for (unit, summary) in batch.summaries.into_summaries() {
+                summaries.insert(unit, summary);
+            }
+            for component in batch.convergence {
+                retained.insert(component.units[0], component);
+            }
+        }
         let mut convergence = Vec::new();
         for component in components {
             checkpoint()?;

@@ -67,6 +67,7 @@ impl EffectSemantics<'_> {
                         );
                         continue;
                     }
+                    self.dependencies.produces_input();
                     self.record_trace_fact(TraceFact::Parameter(symbol));
                     match self.inputs.inferred_parameter_effects.entry(symbol) {
                         std::collections::hash_map::Entry::Vacant(entry) => {

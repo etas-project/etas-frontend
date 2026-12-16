@@ -52,7 +52,7 @@ pub(crate) struct LatentEnv {
 }
 
 /// Size the discovered origin graph as entries change during a solver sweep.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct DiscoveredCallResults {
     pub(crate) origins: LatentEnv,
     pub(crate) value_nodes: usize,

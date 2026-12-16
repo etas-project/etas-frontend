@@ -125,6 +125,7 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
             && let Some(initializer) = binding.value
             && let Some(sources) = self.latent_sources_for_expr(&state, initializer)
         {
+            self.dependencies.produces_input();
             self.discovered_global_values
                 .record_symbol_sources(binding.symbol, sources);
         }

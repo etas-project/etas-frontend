@@ -117,16 +117,19 @@ impl EffectSemantics<'_> {
                     pending.push(LatentSource::Parameter { owner, symbol })
                 }
                 SymbolDef::Local { .. } | SymbolDef::PatternBinding { .. } => {
-                    if let Some(owner) = unit.owner() {
-                        self.dependencies.read(
-                            crate::infer::analysis::dependencies::InputFact::BodyFacts(owner),
-                        );
-                    }
+                    use crate::infer::analysis::dependencies::InputFact;
+                    // A published capture is immutable during this sweep. Its
+                    // consumers depend on that value, independently of other
+                    // expression facts in the closure's enclosing item.
+                    self.dependencies.read(InputFact::Capture(unit));
                     let sources = self
                         .captured_values
                         .get(&unit)
                         .and_then(|capture| capture.symbol_sources(symbol))
                         .or_else(|| {
+                            if let Some(owner) = unit.owner() {
+                                self.dependencies.read(InputFact::BodyFacts(owner));
+                            }
                             self.discovered_value_captures
                                 .get(&unit)
                                 .and_then(|capture| capture.symbol_sources(symbol))

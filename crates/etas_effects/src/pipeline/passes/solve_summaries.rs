@@ -82,6 +82,7 @@ impl<'a> Pass<EffectPipelineContext<'a>> for SolveSummariesPass {
             },
             units,
             manager.execution_control(),
+            context.session.as_deref_mut(),
         );
         match analysis {
             Ok(analysis) => context.analysis = Some(analysis),

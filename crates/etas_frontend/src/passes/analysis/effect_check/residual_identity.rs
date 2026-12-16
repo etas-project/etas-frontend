@@ -1,4 +1,4 @@
-use std::cell::OnceCell;
+use std::sync::OnceLock;
 
 use etas_code::{
     CodeFingerprint,
@@ -61,10 +61,10 @@ pub(in crate::passes::analysis) struct CheckedResidualIdentities<'a> {
     control: Option<&'a dyn etas_utils::PipelineExecutionControl>,
     foreign_type_bindings: Option<&'a crate::code::definition::ForeignTypeBindings>,
     limits: DescriptorLimits,
-    source_bundle: OnceCell<crate::SourceBundle>,
+    source_bundle: OnceLock<crate::SourceBundle>,
     // The address only prevents reuse with another session-local registry; it
     // is never included in portable identities or serialized artifacts.
-    index: OnceCell<(
+    index: OnceLock<(
         usize,
         Result<DefinitionIdentityIndex, etas_effects::ResidualIdentityError>,
     )>,
@@ -101,8 +101,8 @@ impl<'a> CheckedResidualIdentities<'a> {
             control,
             foreign_type_bindings,
             limits,
-            source_bundle: OnceCell::new(),
-            index: OnceCell::new(),
+            source_bundle: OnceLock::new(),
+            index: OnceLock::new(),
         }
     }
 

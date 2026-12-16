@@ -128,6 +128,7 @@ impl EffectSemantics<'_> {
             {
                 return None;
             }
+            self.dependencies.produces_input();
             std::sync::Arc::make_mut(&mut projections)
                 .insert(id, crate::facts::ExternalParameterProjection { root, path });
         }
@@ -263,6 +264,7 @@ impl EffectSemantics<'_> {
             index.input_users.entry(input).or_default().insert(id);
         }
         paths.insert(path.clone(), id);
+        self.dependencies.produces_input();
         std::sync::Arc::make_mut(&mut self.parameter_projections.borrow_mut()).insert(
             id,
             NativeParameterProjection {

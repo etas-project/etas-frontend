@@ -16,7 +16,7 @@ pub(crate) struct MemoryProvenanceQuery<'a> {
     registry: &'a etas_std::StdRegistry,
     units: Vec<crate::EffectUnit>,
     context: etas_hir_analysis::HirAnalysisContext,
-    origins: std::sync::OnceLock<MemoryProvenance>,
+    origins: std::sync::OnceLock<std::sync::Arc<MemoryProvenance>>,
 }
 
 impl<'a> MemoryProvenanceQuery<'a> {
@@ -36,13 +36,32 @@ impl<'a> MemoryProvenanceQuery<'a> {
     }
 
     pub(crate) fn arguments(&self, expr: HirExprId) -> Result<Vec<EffectArgRef>, String> {
-        self.origins()
-            .arguments(self.context.program(), self.types, expr)
+        // Direct roots/projections are already proven by type checking.
+        if let Some(ty) = self.types.facts.expr_memory_places.get(&expr) {
+            let Some(Type::MemoryPlace(place)) = self.types.store.get(*ty) else {
+                return Err("checked memory place fact has the wrong type".into());
+            };
+            return Ok(vec![EffectArgRef::Path(place.segments.clone())]);
+        }
+        self.origins().arguments(self.context.program(), expr)
+    }
+
+    pub(crate) fn solved(&self) -> Option<std::sync::Arc<MemoryProvenance>> {
+        self.origins.get().cloned()
+    }
+
+    pub(crate) fn reuse(&self, origins: std::sync::Arc<MemoryProvenance>) {
+        self.origins.get_or_init(|| origins);
     }
 
     fn origins(&self) -> &MemoryProvenance {
         self.origins.get_or_init(|| {
-            MemoryProvenance::analyze(self.types, self.registry, &self.units, &self.context)
+            std::sync::Arc::new(MemoryProvenance::analyze(
+                self.types,
+                self.registry,
+                &self.units,
+                &self.context,
+            ))
         })
     }
 
@@ -104,18 +123,10 @@ impl MemoryProvenance {
     pub(crate) fn arguments(
         &self,
         hir: &HirProgram,
-        types: &TypeOutput,
         expr: HirExprId,
     ) -> Result<Vec<EffectArgRef>, String> {
         if !self.converged {
             return Err("memory provenance analysis did not converge".into());
-        }
-        // Direct roots/projections are already proven by type checking.
-        if let Some(ty) = types.facts.expr_memory_places.get(&expr) {
-            let Some(Type::MemoryPlace(place)) = types.store.get(*ty) else {
-                return Err("checked memory place fact has the wrong type".into());
-            };
-            return Ok(vec![EffectArgRef::Path(place.segments.clone())]);
         }
         let value = self
             .facts

@@ -14,7 +14,10 @@ mod artifacts;
 mod context;
 mod passes;
 mod prepared_registry;
+mod rounds;
 pub use prepared_registry::PreparedEffectRegistry;
+pub(crate) use rounds::effect_workers;
+pub use rounds::{EffectRound, EffectRoundSession, RoundReason, with_effect_workers};
 
 use context::{EffectPipelineContext, effect_pipeline};
 
@@ -580,6 +583,9 @@ pub struct EffectPipelineArtifacts {
     pub units: Vec<EffectUnit>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub pass_timings: Vec<EffectPipelinePassTiming>,
+    /// Session profiling only. Do not change the installed proof format.
+    #[serde(skip)]
+    pub rounds: Vec<EffectRound>,
 }
 
 #[derive(
@@ -703,6 +709,7 @@ impl RunEffectPipeline {
             None,
             context::RegistrySource::CheckedTypes,
             EffectAnalysisMode::Compute,
+            None,
         )
         .map(|(output, _)| output)
     }
@@ -716,6 +723,7 @@ impl RunEffectPipeline {
             Some(control),
             context::RegistrySource::CheckedTypes,
             EffectAnalysisMode::Compute,
+            None,
         )
         .map(|(output, _)| output)
     }
@@ -745,7 +753,27 @@ impl RunEffectPipeline {
             control,
             context::RegistrySource::Prepared(Box::new(prepared)),
             mode,
+            None,
         )
+    }
+
+    /// Continue a single prepared check after appending missing types or
+    /// refining local task rows. Never share a session across projects.
+    pub fn run_prepared_round<'a>(
+        input: EffectPipelineInput<'a>,
+        prepared: PreparedEffectRegistry,
+        control: Option<Arc<dyn etas_utils::PipelineExecutionControl>>,
+        mode: EffectAnalysisMode<'a>,
+        session: &'a mut EffectRoundSession,
+    ) -> Result<EffectPipelineOutput, EffectPipelineError> {
+        Self::run_with_control(
+            input,
+            control,
+            context::RegistrySource::Prepared(Box::new(prepared)),
+            mode,
+            Some(session),
+        )
+        .map(|(output, _)| output)
     }
 
     fn run_with_control<'a>(
@@ -753,6 +781,7 @@ impl RunEffectPipeline {
         control: Option<Arc<dyn etas_utils::PipelineExecutionControl>>,
         registry_source: context::RegistrySource,
         mode: EffectAnalysisMode<'a>,
+        session: Option<&'a mut EffectRoundSession>,
     ) -> Result<(EffectPipelineOutput, Option<Arc<EffectAnalysisOutput>>), EffectPipelineError>
     {
         validate_source_snapshot_identities(input.source_snapshots, control.as_deref())?;
@@ -778,6 +807,7 @@ impl RunEffectPipeline {
         let mut context = EffectPipelineContext::new(input);
         context.registry_source = registry_source;
         context.analysis_mode = mode;
+        context.session = session;
         let mut pipeline = match mode {
             EffectAnalysisMode::ReplayPrepared(_) => passes::build_prepared_effect_pipeline(),
             _ => effect_pipeline(matches!(mode, EffectAnalysisMode::Replay(_))),
@@ -787,6 +817,20 @@ impl RunEffectPipeline {
             manager.set_execution_control(control);
         }
         let result = manager.run_global_pipeline(&mut pipeline, &mut context);
+        let timings: Vec<_> = result
+            .records
+            .into_iter()
+            .filter_map(|record| {
+                let timing = record.timing?;
+                Some(EffectPipelinePassTiming {
+                    pass: timing.pass.to_owned(),
+                    duration_ns: timing.duration.as_nanos().min(u128::from(u64::MAX)) as u64,
+                })
+            })
+            .collect();
+        if let Some(session) = context.session.as_deref_mut() {
+            session.pass_timings.extend_from_slice(&timings);
+        }
         match &result.control {
             PassControl::Continue => {}
             PassControl::Stop => return Err(EffectPipelineError::Stopped),
@@ -802,17 +846,7 @@ impl RunEffectPipeline {
         }
         let captured_analysis = context.captured_analysis.take();
         let mut output = context.into_output()?;
-        output.artifacts.pass_timings = result
-            .records
-            .into_iter()
-            .filter_map(|record| {
-                let timing = record.timing?;
-                Some(EffectPipelinePassTiming {
-                    pass: timing.pass.to_owned(),
-                    duration_ns: timing.duration.as_nanos().min(u128::from(u64::MAX)) as u64,
-                })
-            })
-            .collect();
+        output.artifacts.pass_timings = timings;
         Ok((output, captured_analysis))
     }
 

@@ -12,6 +12,7 @@ use std::collections::{HashMap, HashSet};
 pub(crate) enum InputFact {
     Owner(HirItemId),
     BodyFacts(HirItemId),
+    Capture(EffectUnit),
     Parameter(SymbolId),
     Global(SymbolId),
     GlobalProjections(SymbolId),
@@ -27,6 +28,9 @@ pub(crate) enum InputFact {
 
 #[derive(Default)]
 pub(crate) struct RoundDependencies {
+    /// A fresh outer solve must reproduce contributions to shared input
+    /// equations (including writers seen only in a provisional sweep).
+    producers: RefCell<HashSet<HirItemId>>,
     current: Option<HirItemId>,
     /// Environments are published during a sweep. Only a reader which saw an
     /// earlier version needs another transfer when a writer refines the frame.
@@ -53,6 +57,58 @@ impl RoundDependencies {
         }
     }
 
+    pub(crate) fn independent(
+        &self,
+        hir: &etas_hir::HirRevision,
+        owners: &HashSet<HirItemId>,
+    ) -> bool {
+        self.producers.borrow().is_empty()
+            && self.frame_readers.borrow().is_empty()
+            && self.revisit.borrow().is_empty()
+            && self
+                .reads
+                .borrow()
+                .values()
+                .flatten()
+                .all(|read| match read {
+                    InputFact::Owner(owner) | InputFact::BodyFacts(owner) => owners.contains(owner),
+                    InputFact::Value(expr) | InputFact::ValueProjections(expr) => hir
+                        .index()
+                        .expr_item
+                        .get(expr)
+                        .is_some_and(|item| owners.contains(item)),
+                    InputFact::Parameter(symbol)
+                    | InputFact::Global(symbol)
+                    | InputFact::GlobalProjections(symbol) => {
+                        match hir.symbols.get(*symbol).map(|s| &s.def) {
+                            Some(etas_hir::SymbolDef::Param { owner, .. }) => {
+                                owners.contains(owner)
+                            }
+                            Some(etas_hir::SymbolDef::Local { binding, .. }) => hir
+                                .index()
+                                .stmt_item
+                                .get(binding)
+                                .is_some_and(|item| owners.contains(item)),
+                            _ => false,
+                        }
+                    }
+                    InputFact::HeapArgument(_) => true,
+                    _ => false,
+                })
+    }
+
+    pub(crate) fn merge_reads(&mut self, worker: Self) {
+        for (owner, reads) in worker.reads.into_inner() {
+            self.reads.get_mut().entry(owner).or_default().extend(reads);
+        }
+    }
+
+    pub(crate) fn produces_input(&self) {
+        if let Some(owner) = self.current {
+            self.producers.borrow_mut().insert(owner);
+        }
+    }
+
     pub(crate) fn read_frame(&self, id: CallableEnvironmentId) {
         if let Some(owner) = self.current {
             self.frame_readers
@@ -64,6 +120,7 @@ impl RoundDependencies {
     }
 
     pub(crate) fn wrote_frame(&self, id: CallableEnvironmentId) {
+        self.produces_input();
         if let Some(readers) = self.frame_readers.borrow_mut().remove(&id) {
             self.changed_frames.borrow_mut().extend(readers);
         }
@@ -113,6 +170,9 @@ impl RoundDependencies {
         }
         changed_entries!(old.parameter_effects, new.parameter_effects, |s| {
             InputFact::Parameter(*s)
+        });
+        changed_entries!(old.captured_values, new.captured_values, |unit| {
+            InputFact::Capture(*unit)
         });
         dirty.extend(self.changed_frames.borrow().iter().copied());
         changed_entries!(old.global_values.symbols, new.global_values.symbols, |s| {
@@ -258,6 +318,53 @@ impl RoundDependencies {
             }
         }
         dirty.extend(topology);
+        Self::close_dependencies(&mut dirty, components, peers);
+        (dirty, pending_summaries)
+    }
+
+    pub(crate) fn add_shared_inputs(&self, dirty: &mut HashSet<HirItemId>) {
+        dirty.extend(self.producers.borrow().iter().copied());
+        dirty.extend(self.frame_readers.borrow().values().flatten().copied());
+    }
+
+    pub(crate) fn include_peers(
+        &self,
+        hir: &etas_hir::HirRevision,
+        dirty: &mut HashSet<HirItemId>,
+        components: &[etas_hir_analysis::interprocedural::ComponentConvergence<EffectUnit>],
+    ) {
+        let mut peers = HashMap::<HirItemId, Vec<HirItemId>>::new();
+        for (&item, reads) in self.reads.borrow().iter() {
+            for read in reads {
+                match read {
+                    InputFact::BodyFacts(owner) => {
+                        peers.entry(*owner).or_default().push(item);
+                        peers.entry(item).or_default().push(*owner);
+                    }
+                    // Retained value origins are keyed by producing expression.
+                    // Removing an old origin must also invalidate its consumers,
+                    // even if the new transfer produces no value at this site.
+                    InputFact::Value(expr) | InputFact::ValueProjections(expr) => {
+                        if let Some(&owner) = hir.index().expr_item.get(expr) {
+                            if owner != item {
+                                peers.entry(owner).or_default().push(item);
+                            }
+                        } else {
+                            dirty.insert(item);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        Self::close_dependencies(dirty, components, peers);
+    }
+
+    fn close_dependencies(
+        dirty: &mut HashSet<HirItemId>,
+        components: &[etas_hir_analysis::interprocedural::ComponentConvergence<EffectUnit>],
+        mut peers: HashMap<HirItemId, Vec<HirItemId>>,
+    ) {
         // Lexically grouped units can belong to several recursive components.
         for component in components.iter().filter(|c| c.units.len() > 1) {
             let owners: Vec<_> = component.units.iter().filter_map(|u| u.owner()).collect();
@@ -276,7 +383,6 @@ impl RoundDependencies {
                 }
             }
         }
-        (dirty, pending_summaries)
     }
 
     pub(crate) fn retain(&mut self, dirty: &HashSet<HirItemId>) {

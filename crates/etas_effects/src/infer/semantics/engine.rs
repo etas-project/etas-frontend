@@ -17,6 +17,67 @@ use crate::{
 use super::state::EffectState;
 use crate::infer::unit::EffectUnit;
 
+type LexicalScopes =
+    std::sync::Arc<std::collections::HashMap<etas_hir::SymbolId, Option<etas_hir::ScopeId>>>;
+
+/// Immutable views shared by all solver sweeps and workers for one typed program.
+pub(crate) struct EffectIndexes {
+    argument_writes: std::sync::Arc<super::argument_values::ArgumentWrites>,
+    symbol_lexical_scopes: LexicalScopes,
+    spec_facts: std::sync::Arc<etas_types::SpecFacts>,
+    type_symbols: std::sync::Arc<TypeSymbolIndex>,
+    std_paths: Vec<HirExprId>,
+}
+
+impl EffectIndexes {
+    pub(crate) fn new(
+        hir: &etas_hir::HirRevision,
+        types: &TypeOutput,
+        control: Option<&dyn etas_utils::PipelineExecutionControl>,
+    ) -> Result<Self, etas_utils::PipelineInterruption> {
+        let argument_writes = super::argument_values::ArgumentWrites::build(hir, control)?;
+        let std_paths = hir
+            .exprs
+            .iter()
+            .filter_map(|(id, expr)| {
+                let HirExpr::Path(path) = expr else {
+                    return None;
+                };
+                let ResolveResult::Resolved(symbol) = path.resolution else {
+                    return None;
+                };
+                matches!(
+                    hir.symbols.get(symbol)?.def,
+                    etas_hir::SymbolDef::ImportAlias { .. }
+                )
+                .then_some(id)
+            })
+            .collect();
+        Ok(Self {
+            argument_writes: argument_writes.into(),
+            symbol_lexical_scopes: std::sync::Arc::new({
+                let mut scopes = std::collections::HashMap::new();
+                for scope in hir.scopes.iter() {
+                    for symbol in &scope.symbols {
+                        scopes
+                            .entry(*symbol)
+                            .and_modify(|entry| {
+                                if *entry != Some(scope.id) {
+                                    *entry = None;
+                                }
+                            })
+                            .or_insert(Some(scope.id));
+                    }
+                }
+                scopes
+            }),
+            spec_facts: std::sync::Arc::new(etas_types::SpecFacts::from(types.facts.as_ref())),
+            type_symbols: std::sync::Arc::new(TypeSymbolIndex::build(hir)),
+            std_paths,
+        })
+    }
+}
+
 pub(crate) struct EffectSemantics<'a> {
     pub(super) checked_external_graphs: std::cell::RefCell<
         std::collections::BTreeMap<
@@ -37,7 +98,7 @@ pub(crate) struct EffectSemantics<'a> {
             >,
         >,
     >,
-    pub(super) spec_facts: etas_types::SpecFacts,
+    pub(super) spec_facts: std::sync::Arc<etas_types::SpecFacts>,
     pub(crate) spec_method_targets: std::sync::Arc<
         std::collections::HashMap<HirExprId, std::collections::BTreeSet<EffectUnit>>,
     >,
@@ -80,8 +141,7 @@ pub(crate) struct EffectSemantics<'a> {
     pub(crate) discovered_spec_unit_targets: std::cell::RefCell<
         std::collections::HashMap<etas_hir::HirItemId, std::collections::BTreeSet<EffectUnit>>,
     >,
-    pub(crate) symbol_lexical_scopes:
-        std::collections::HashMap<etas_hir::SymbolId, Option<etas_hir::ScopeId>>,
+    pub(crate) symbol_lexical_scopes: LexicalScopes,
     pub(crate) callable_summaries:
         std::cell::RefCell<super::callable_summary::CallableSummaryCache>,
     pub(crate) query_control: Option<&'a dyn etas_utils::PipelineExecutionControl>,
@@ -139,7 +199,7 @@ pub(crate) struct EffectSemantics<'a> {
     pub(crate) std_registry: &'a etas_std::StdRegistry,
     pub(crate) memory_provenance:
         std::sync::Arc<crate::infer::memory_provenance::MemoryProvenanceQuery<'a>>,
-    pub(crate) type_symbols: TypeSymbolIndex,
+    pub(crate) type_symbols: std::sync::Arc<TypeSymbolIndex>,
     pub(crate) registry: &'a EffectRegistry,
     pub(crate) inputs: EffectMaterializationInputs,
     pub(super) pure_exprs: std::collections::HashSet<HirExprId>,
@@ -179,8 +239,7 @@ impl<'a> EffectSemantics<'a> {
                 &units,
                 &context,
             ));
-        let argument_writes =
-            std::sync::Arc::new(super::argument_values::ArgumentWrites::build(hir, None).unwrap());
+        let indexes = EffectIndexes::new(hir, types, None).unwrap();
         let mut semantics = Self::from_input(
             crate::infer::analysis::EffectAnalysisInput {
                 external_defaults: &[],
@@ -208,7 +267,7 @@ impl<'a> EffectSemantics<'a> {
                 external_summaries,
                 memory_provenance,
             },
-            argument_writes,
+            &indexes,
             Default::default(),
         );
         semantics.analysis_units = std::sync::Arc::new(units.into_iter().collect());
@@ -217,7 +276,7 @@ impl<'a> EffectSemantics<'a> {
 
     pub(crate) fn from_input(
         input: crate::infer::analysis::EffectAnalysisInput<'a>,
-        argument_writes: std::sync::Arc<super::argument_values::ArgumentWrites>,
+        indexes: &EffectIndexes,
         type_queries: std::rc::Rc<super::type_queries::EffectTypeQueries>,
     ) -> Self {
         let crate::infer::analysis::EffectAnalysisInput {
@@ -253,7 +312,7 @@ impl<'a> EffectSemantics<'a> {
             spec_unit_targets,
             discovered_spec_unit_targets: Default::default(),
             spec_method_targets,
-            argument_writes,
+            argument_writes: indexes.argument_writes.clone(),
             residual_identity,
             source_snapshots,
             analysis_units: Default::default(),
@@ -266,22 +325,7 @@ impl<'a> EffectSemantics<'a> {
             frozen_graphs,
             generic_effect_rows: Default::default(),
             discovered_spec_targets: Default::default(),
-            symbol_lexical_scopes: {
-                let mut scopes = std::collections::HashMap::new();
-                for scope in hir.scopes.iter() {
-                    for symbol in &scope.symbols {
-                        scopes
-                            .entry(*symbol)
-                            .and_modify(|entry| {
-                                if *entry != Some(scope.id) {
-                                    *entry = None;
-                                }
-                            })
-                            .or_insert(Some(scope.id));
-                    }
-                }
-                scopes
-            },
+            symbol_lexical_scopes: indexes.symbol_lexical_scopes.clone(),
             callable_summaries: Default::default(),
             query_control: None,
             callable_environment_nodes: std::cell::Cell::new(
@@ -327,11 +371,11 @@ impl<'a> EffectSemantics<'a> {
             call_completion_exits: Default::default(),
             hir,
             context: HirAnalysisContext::new(hir),
-            spec_facts: etas_types::SpecFacts::from(types.facts.as_ref()),
+            spec_facts: indexes.spec_facts.clone(),
             types,
             std_registry,
             memory_provenance,
-            type_symbols: TypeSymbolIndex::build(hir),
+            type_symbols: indexes.type_symbols.clone(),
             registry,
             inputs: EffectMaterializationInputs::default(),
             pure_exprs: Default::default(),
@@ -342,7 +386,7 @@ impl<'a> EffectSemantics<'a> {
             tool_bindings,
             external_summaries,
         };
-        semantics.collect_std_callable_values();
+        semantics.collect_std_callable_values(&indexes.std_paths);
         for (index, method) in semantics.external_implementations.iter().enumerate() {
             semantics
                 .implementation_identities
@@ -370,9 +414,13 @@ impl<'a> EffectSemantics<'a> {
     }
 
     pub(crate) fn type_lookup(&self) -> &etas_types::ty::TypeLookupIndex {
-        self.type_queries
-            .index
-            .get_or_init(|| etas_types::ty::TypeLookupIndex::for_substitutions(&self.types.store))
+        self.type_queries.index.get_or_init(|| {
+            if self.type_queries.read_only {
+                etas_types::ty::TypeLookupIndex::new(&self.types.store)
+            } else {
+                etas_types::ty::TypeLookupIndex::for_substitutions(&self.types.store)
+            }
+        })
     }
 
     pub(crate) fn into_parts(

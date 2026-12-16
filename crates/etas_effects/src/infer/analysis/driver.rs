@@ -4,16 +4,26 @@ use std::collections::HashSet;
 use crate::{EffectPipelineError, EffectUnit, facts::EffectAnalysisOutput};
 
 use super::{input::EffectAnalysisInput, output::output_from_result};
-use crate::infer::semantics::{engine::EffectSemantics, type_queries::EffectTypeQueries};
+use crate::infer::semantics::{
+    engine::{EffectIndexes, EffectSemantics},
+    type_queries::EffectTypeQueries,
+};
 
 pub fn run_effect_analysis<'a>(
-    input: EffectAnalysisInput<'a>,
+    mut input: EffectAnalysisInput<'a>,
     units: &[EffectUnit],
     control: Option<&'a dyn etas_utils::PipelineExecutionControl>,
+    mut session: Option<&mut crate::pipeline::EffectRoundSession>,
 ) -> Result<EffectAnalysisOutput, EffectPipelineError> {
     let _fingerprints = crate::infer::domain::TraceFingerprintScope::enter();
-    let mut previous = None;
     let mut dirty = HashSet::new();
+    let initial = input.clone();
+    let mut previous = session.as_deref_mut().and_then(|s| {
+        s.current.affected_units = units.len();
+        let resumed = s.retry.take()?.resume(&mut input, units, &mut dirty);
+        s.current.reused_provenance = input.memory_provenance.solved().is_some();
+        resumed
+    });
     let mut output = None;
     let analysis_units = std::sync::Arc::new(
         units
@@ -21,10 +31,8 @@ pub fn run_effect_analysis<'a>(
             .copied()
             .collect::<std::collections::BTreeSet<_>>(),
     );
-    let argument_writes = std::sync::Arc::new(
-        crate::infer::semantics::argument_values::ArgumentWrites::build(input.hir, control)
-            .map_err(EffectPipelineError::Interrupted)?,
-    );
+    let indexes = EffectIndexes::new(input.hir, input.types, control)
+        .map_err(EffectPipelineError::Interrupted)?;
     let latent_type_shapes = std::sync::Arc::new(std::sync::OnceLock::new());
     let type_queries = std::rc::Rc::new(EffectTypeQueries::default());
     let solved = etas_utils::FixpointEngine::default().try_solve(input, |input| {
@@ -33,11 +41,8 @@ pub fn run_effect_analysis<'a>(
                 .checkpoint()
                 .map_err(EffectPipelineError::Interrupted)?;
         }
-        let mut semantics = EffectSemantics::from_input(
-            input.clone(),
-            argument_writes.clone(),
-            type_queries.clone(),
-        );
+        let mut semantics =
+            EffectSemantics::from_input(input.clone(), &indexes, type_queries.clone());
         semantics.latent_type_shapes = latent_type_shapes.clone();
         semantics.analysis_units = analysis_units.clone();
         semantics.query_control = control;
@@ -48,14 +53,45 @@ pub fn run_effect_analysis<'a>(
             solved
         });
         let result = SummarySolver::default()
-            .solve_incremental(
+            .solve_partitioned(
                 units.iter().copied(),
                 &mut semantics,
                 cached,
                 |unit| first || unit.owner().is_some_and(|item| dirty.contains(&item)),
                 &|| control.map_or(Ok(()), |control| control.checkpoint()),
+                |semantics, graph, components| {
+                    if !first {
+                        return Ok(Vec::new());
+                    }
+                    let batches = super::parallel::solve(
+                        input, &indexes, semantics, graph, components, control,
+                    )?;
+                    if let Some(session) = session.as_deref_mut() {
+                        session.current.parallel_components +=
+                            batches.iter().map(|r| r.convergence.len()).sum::<usize>();
+                    }
+                    Ok(batches)
+                },
             )
             .map_err(EffectPipelineError::Interrupted)?;
+        if let Some(session) = session.as_deref_mut() {
+            session.current.sweeps += 1;
+            for component in &result.convergence {
+                if first
+                    || component
+                        .units
+                        .iter()
+                        .any(|unit| unit.owner().is_some_and(|item| dirty.contains(&item)))
+                {
+                    session.current.solved_components += 1;
+                } else {
+                    session.current.reused_components += 1;
+                    if session.current.sweeps == 1 {
+                        session.current.reused_from_previous_round += 1;
+                    }
+                }
+            }
+        }
         semantics.select_reader(None);
         if let Some(interruption) = semantics
             .callable_summaries
@@ -146,6 +182,10 @@ pub fn run_effect_analysis<'a>(
             // Release both solver snapshots before materializing owned facts.
             // This lets the converged frames move into the public output.
             drop(old);
+            if let Some(session) = session.as_deref_mut() {
+                session.retry =
+                    super::retry::Retry::capture(&mut semantics, input, &initial, units, &result);
+            }
             input.callable_environments = Default::default();
             semantics.inputs.inferred_parameter_effects = (*input.parameter_effects).clone();
             output = Some(output_from_result(semantics, result)?);
@@ -160,7 +200,7 @@ pub fn run_effect_analysis<'a>(
                     .filter_map(EffectUnit::owner),
             );
         }
-        previous = Some((semantics, result));
+        previous = Some((semantics.take_transfers(), result));
         Ok(true)
     })?;
     if solved.status != etas_utils::ConvergenceStatus::Converged {

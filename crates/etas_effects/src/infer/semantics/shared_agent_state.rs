@@ -134,6 +134,7 @@ impl EffectSemantics<'_> {
         };
         for path in self.value_payload_paths(layout).unwrap_or_default() {
             if let Some(sources) = self.projected_sources(value, &path, state) {
+                self.dependencies.produces_input();
                 self.discovered_call_results
                     .borrow_mut()
                     .origins
@@ -167,6 +168,7 @@ impl EffectSemantics<'_> {
             if *value != symbol {
                 break;
             }
+            self.dependencies.produces_input();
             discovered
                 .origins
                 .heap_states

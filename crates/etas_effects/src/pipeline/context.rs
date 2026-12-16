@@ -21,6 +21,7 @@ pub(super) enum RegistrySource {
 pub(super) struct EffectPipelineContext<'a> {
     pub(super) input: EffectPipelineInput<'a>,
     pub(super) registry_source: RegistrySource,
+    pub(super) session: Option<&'a mut super::EffectRoundSession>,
     pub(super) analysis_context: HirAnalysisContext,
     pub(super) registry: Option<EffectRegistry>,
     pub(super) frozen_calls: Option<std::sync::Arc<crate::FrozenCallableEnvironment>>,
@@ -46,6 +47,7 @@ impl<'a> EffectPipelineContext<'a> {
         Self {
             analysis_context: HirAnalysisContext::new(input.hir),
             input,
+            session: None,
             registry_source: RegistrySource::CheckedTypes,
             registry: None,
             frozen_calls: None,

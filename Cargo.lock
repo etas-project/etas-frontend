@@ -209,7 +209,7 @@ dependencies = [
 
 [[package]]
 name = "etas_effects"
-version = "0.10.12"
+version = "0.11.0"
 dependencies = [
  "bincode",
  "etas_builtin",
@@ -228,7 +228,7 @@ dependencies = [
 
 [[package]]
 name = "etas_frontend"
-version = "0.24.12"
+version = "0.25.0"
 dependencies = [
  "bincode",
  "blake3",
@@ -266,7 +266,7 @@ dependencies = [
 
 [[package]]
 name = "etas_hir_analysis"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "etas_core",
  "etas_hir",
@@ -328,7 +328,7 @@ dependencies = [
 
 [[package]]
 name = "etas_types"
-version = "0.10.16"
+version = "0.10.17"
 dependencies = [
  "bincode",
  "blake3",

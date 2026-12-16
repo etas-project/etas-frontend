@@ -84,6 +84,7 @@ impl EffectSemantics<'_> {
                     "metadata method evidence exceeds its resource budget",
                 ));
             }
+            self.dependencies.produces_input();
             std::sync::Arc::make_mut(&mut definitions).insert(key, std::sync::Arc::new(definition));
         }
         Ok(ParameterCallTarget::MetadataSpecMethod {
