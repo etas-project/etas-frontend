@@ -36,6 +36,9 @@ pub struct HirProgram {
     /// A lexical flow name may denote several checked input signatures.
     #[serde(default, serialize_with = "crate::serde_ordered::map")]
     pub flow_overloads: HashMap<crate::SymbolId, Vec<crate::SymbolId>>,
+    /// Explicit type receivers in `Owner<T>::method<U>`, keyed by receiver expression.
+    #[serde(default, serialize_with = "crate::serde_ordered::map")]
+    pub explicit_method_owners: HashMap<crate::HirExprId, crate::HirTypeId>,
     pub exprs: HirExprArena,
     pub handler_arms: HirHandlerArmArena,
     pub stmts: HirStmtArena,

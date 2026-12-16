@@ -591,12 +591,35 @@ impl LowerCtx {
                     continue;
                 }
             }
-            let namespace_call = self.lower_std_namespace_callee(receiver, &call.method);
-            let generic_args = call
-                .generic_args
-                .iter()
-                .map(|arg| self.lower_generic_arg(arg, scope, item_id))
-                .collect();
+            let namespace_call =
+                self.lower_std_namespace_callee(receiver, &call.method, call.associated);
+            let mut generic_args = Vec::new();
+            if !call.owner_args.is_empty() {
+                if namespace_call {
+                    // Enum constructors use the enum's parameters as their own.
+                    generic_args.extend(
+                        call.owner_args
+                            .iter()
+                            .map(|arg| HirGenericArg::Type(self.lower_type(arg, scope, item_id))),
+                    );
+                } else if let Expr::Path(path) = call.receiver.as_ref() {
+                    let ty = self.lower_type(
+                        &TypeExpr::Path {
+                            path: path.clone(),
+                            args: call.owner_args.clone(),
+                            span: path.span.cover(call.owner_args.last().unwrap().span()),
+                        },
+                        scope,
+                        item_id,
+                    );
+                    self.hir.explicit_method_owners.insert(receiver, ty);
+                }
+            }
+            generic_args.extend(
+                call.generic_args
+                    .iter()
+                    .map(|arg| self.lower_generic_arg(arg, scope, item_id)),
+            );
             let args = call
                 .args
                 .iter()

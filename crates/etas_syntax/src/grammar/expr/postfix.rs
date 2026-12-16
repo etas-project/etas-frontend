@@ -113,6 +113,7 @@ impl Parser<'_> {
                     let span = expr.span().cover(self.previous_span());
                     expr = Expr::MethodCall(MethodCallExpr {
                         associated,
+                        owner_args: Vec::new(),
                         receiver: Box::new(expr),
                         method: name,
                         generic_args,

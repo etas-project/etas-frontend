@@ -355,10 +355,10 @@ impl Parser<'_> {
 
     pub(crate) fn path_or_record_expr(&mut self) -> Expr {
         let mut path = self.expr_path();
-        let mut owner_args = if self.cursor.at_punct(Punct::Lt)
+        let owner_args = if self.cursor.at_punct(Punct::Lt)
             && self.bracket_group_followed_by(Punct::ColonColon)
         {
-            self.generic_args()
+            self.type_args()
         } else {
             vec![]
         };
@@ -369,14 +369,15 @@ impl Parser<'_> {
             if !owner_args.is_empty() && self.call_follows_generic_arguments(2) {
                 self.cursor.bump();
                 let method = self.name("expected associated method");
-                owner_args.extend(self.generic_args());
+                let generic_args = self.generic_args();
                 let args = self.arg_list();
                 let span = path.span.cover(self.previous_span());
                 return Expr::MethodCall(MethodCallExpr {
                     receiver: Box::new(Expr::Path(path)),
                     associated: true,
                     method,
-                    generic_args: owner_args,
+                    owner_args,
+                    generic_args,
                     args,
                     span,
                 });
@@ -386,7 +387,7 @@ impl Parser<'_> {
             }
         }
         let generic_args = if !owner_args.is_empty() {
-            owner_args
+            owner_args.into_iter().map(GenericArg::Type).collect()
         } else if self.record_expr_enabled
             && self.cursor.at_punct(Punct::Lt)
             && self.bracket_group_followed_by(Punct::LBrace)

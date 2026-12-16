@@ -41,6 +41,7 @@ fn obsolete_dotted_members_are_rejected() {
         "flow f() -> Answer = Answer.Yes;",
         "flow f(a: Answer) -> i32 = match a { Answer.Yes => 1, Answer::No => 0 };",
         "flow f() -> Boxed = Boxed.make(0);",
+        r#"flow f() -> string = std.text::join(["a", "b"], ",");"#,
     ] {
         let output = check(&format!("{DECLARATIONS}\n{item}"));
         assert!(
@@ -106,4 +107,19 @@ fn contracts_and_reflection_require_member_syntax() {
             output.diagnostics
         );
     }
+}
+
+#[test]
+fn explicit_owner_arguments_are_independent_from_method_arguments() {
+    let source = r#"
+type Bucket<T> = { value: T };
+impl Bucket<T> {
+    public flow make<U>(value: T, tag: U) -> Bucket<T> = Bucket { value };
+}
+flow f() -> i32 = Bucket<i32>::make<bool>(3, true).value;
+"#;
+    let output = check(source);
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let wrong_owner = check(&source.replace("Bucket<i32>::", "Bucket<string>::"));
+    assert!(wrong_owner.checked.is_none());
 }

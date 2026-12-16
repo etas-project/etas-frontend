@@ -155,6 +155,7 @@ pub struct CallExpr {
 #[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
 pub struct MethodCallExpr {
     pub associated: bool,
+    pub owner_args: Vec<TypeExpr>,
     pub receiver: Box<Expr>,
     pub method: Name,
     pub generic_args: Vec<GenericArg>,

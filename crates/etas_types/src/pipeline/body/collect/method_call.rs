@@ -140,7 +140,10 @@ pub(super) fn collect_selected<E>(
             HirArg::Named { name, .. } => Some(name.clone()),
         }))
         .collect::<Vec<_>>();
-    let associated_receiver = if associated_owner.is_some() {
+    let explicit_owner = ctx.ctx.hir.explicit_method_owners.get(&receiver).copied();
+    let associated_receiver = if let Some(owner) = explicit_owner {
+        crate::lower::type_ref::lower_type_ref(ctx.ctx, owner)
+    } else if associated_owner.is_some() {
         associated_owner
     } else if matches!(selection, MethodSelection::Associated) {
         let etas_hir::HirExpr::Path(path) = &ctx.ctx.hir.exprs[receiver] else {
@@ -198,7 +201,11 @@ pub(super) fn collect_selected<E>(
         if entry.receiver == MethodReceiver::Associated {
             signature.params.insert(
                 0,
-                associated_receiver.expect("associated owner has a checked type fact"),
+                if explicit_owner.is_some() {
+                    entry.receiver_type
+                } else {
+                    associated_receiver.expect("associated owner has a checked type fact")
+                },
             );
             if let Some(parameters) = &mut signature.parameter_interface {
                 parameters.insert(

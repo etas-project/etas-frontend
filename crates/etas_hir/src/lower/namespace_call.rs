@@ -8,6 +8,7 @@ impl LowerCtx {
         &mut self,
         receiver: HirExprId,
         member: &ast::Name,
+        associated: bool,
     ) -> bool {
         let HirExpr::Path(path) = &self.hir.exprs[receiver] else {
             return false;
@@ -67,6 +68,13 @@ impl LowerCtx {
             && !enum_constructor
         {
             return false;
+        }
+        if associated && !enum_constructor {
+            self.diagnostics.push(etas_core::Diagnostic::syntax(
+                etas_core::SyntaxDiagnosticCode::InvalidExpression,
+                member.span,
+                "use `.` to select a module item, reserving `::` for members",
+            ));
         }
         qualified.push(member.text.clone());
         let mut path = path.clone();
