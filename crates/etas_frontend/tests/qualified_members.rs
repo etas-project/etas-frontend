@@ -123,3 +123,56 @@ flow f() -> i32 = Bucket<i32>::make<bool>(3, true).value;
     let wrong_owner = check(&source.replace("Bucket<i32>::", "Bucket<string>::"));
     assert!(wrong_owner.checked.is_none());
 }
+
+#[test]
+fn agent_method_contexts_in_nested_type_arguments() {
+    let output = check(
+        r#"
+agent Writer = {};
+impl Writer {
+    public flow run(self) -> string {
+        return handle (perform infer<string>(Prompt::new())) with {
+            Agentic::step<Writer::run, string>(history, schema) => {
+                let step: std.agent.StepResult<Writer::run, string> =
+                    perform Agentic::step<Writer::run, string>(history, schema);
+                resume step;
+            };
+        };
+    }
+}
+flow nested(
+    step: Result<std.agent.StepResult<Writer::run, string>, std.runtime.error.BudgetExceeded>,
+    tools: Array<std.agent.ToolResult<Writer::run>>
+) -> unit {}
+"#,
+    );
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+}
+
+#[test]
+fn inferred_action_result_fields_inside_retry() {
+    let output = check(
+        r#"
+import std.runtime.limits.Attempts;
+agent Writer = {};
+impl Writer {
+    public flow run(self) -> string {
+        return handle (perform infer<string>(Prompt::new())) with {
+            Agentic::step<Writer::run, string>(history, schema) => {
+                @limits([Attempts(1)]) retry {
+                    let step = perform Agentic::step<Writer::run, string>(history, schema);
+                    let usage = step.usage;
+                    match step.decision {
+                        std.agent.StepDecision::Stopped(_) => { finish "stopped"; },
+                        _ => { resume step; },
+                    }
+                }
+                abort("missing step")
+            };
+        };
+    }
+}
+"#,
+    );
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+}

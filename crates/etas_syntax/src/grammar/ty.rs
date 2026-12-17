@@ -265,7 +265,7 @@ impl Parser<'_> {
             return Vec::new();
         }
         self.cursor.bump();
-        let args = self.comma_list(Punct::Gt, |this| this.type_expr());
+        let args = self.comma_list(Punct::Gt, |this| this.static_argument());
         self.expect_punct(Punct::Gt, "expected `>` after type arguments");
         args
     }

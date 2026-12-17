@@ -22,6 +22,17 @@ pub(super) fn run<E>(
             .copied()
             .chain(state.provisional.stmt_types.values().copied())
             .chain(state.provisional.pat_types.values().copied())
+            // A perform has no callee expression. Until unification, its concrete
+            // result may only be reachable through the specialized signature.
+            .chain(
+                state
+                    .constraints
+                    .iter()
+                    .filter_map(|constraint| match constraint {
+                        crate::TypeConstraint::Callable { callee, .. } => Some(*callee),
+                        _ => None,
+                    }),
+            )
             .chain(
                 state
                     .constraints
