@@ -86,7 +86,12 @@ impl<E> BodyCollectContext<'_, '_, E> {
             crate::TypeConstraint::MethodCall {
                 binding: Some(_), ..
             } => None,
-            crate::TypeConstraint::MethodCall {
+            // Overloaded wrappers also need a request-summary proof. A direct
+            // perform or verified forwarder replaces this opaque call by ID.
+            crate::TypeConstraint::OverloadedCall {
+                expr, candidates, ..
+            }
+            | crate::TypeConstraint::MethodCall {
                 expr, candidates, ..
             } => {
                 let pure = !candidates.is_empty()

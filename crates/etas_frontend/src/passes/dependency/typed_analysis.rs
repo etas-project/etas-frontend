@@ -190,6 +190,24 @@ fn checked_targets(
                     _ => {}
                 }
             }
+            // A reflected source callable can later be compiled and invoked.
+            // Analyze its frozen contract, without adding a runtime call edge.
+            if let etas_hir::HirExpr::Reflect(_) = expr.data()
+                && let Some(etas_types::CheckedReflectionTarget::Callable { declaration }) = self
+                    .facts
+                    .reflections
+                    .get(&expr.id())
+                    .map(|fact| &fact.target)
+                && let Some(symbol) = self.hir.canonical_source_symbol(*declaration)
+                && let Some(etas_hir::SymbolDef::Item { item }) =
+                    self.hir.symbols.get(symbol).map(|symbol| &symbol.def)
+                && matches!(
+                    self.hir.items.get(*item),
+                    Some(etas_hir::HirItem::Flow(_) | etas_hir::HirItem::Tool(_))
+                )
+            {
+                self.items.insert(*item);
+            }
             if let etas_hir::HirExpr::Path(path) = expr.data()
                 && let Some(mut symbol) = match &path.resolution {
                     etas_hir::ResolveResult::Resolved(symbol) => Some(*symbol),

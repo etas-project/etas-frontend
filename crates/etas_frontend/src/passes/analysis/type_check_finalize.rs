@@ -68,6 +68,11 @@ impl Pass<ProjectContext> for FinalizeTypeFactsPass {
                         &output,
                     ));
                 let hir = &context.hir.as_ref().unwrap().hir;
+                context.diagnostics.extend(super::field_visibility::check(
+                    hir,
+                    &output,
+                    context.input.options.standard_library_mode,
+                ));
                 let layouts =
                     match etas_hir_analysis::closures::analyze_runtime_captures(&hir.view()) {
                         Ok(layouts) => layouts,

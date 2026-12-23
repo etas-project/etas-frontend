@@ -2,6 +2,9 @@ use etas_types::{Type, TypeId, facts::reflection::CheckedReflectionTarget};
 
 use super::{engine::EffectSemantics, shared::*};
 
+#[cfg(test)]
+mod tests;
+
 impl EffectSemantics<'_> {
     pub(super) fn symbolic_contract_expr(&self, state: &EffectState, expr: HirExprId) -> bool {
         self.types.facts.expr_types.get(&expr).is_some_and(|ty| {
@@ -150,6 +153,7 @@ impl EffectSemantics<'_> {
             .definition_operations
             .get(&expr)
             .map(|recipe| recipe.input)
+            .or_else(|| self.source_with_body_input(expr))
             .or_else(|| self.source_compile_input(expr));
         if let Some(input) = input {
             // Both operations preserve the frozen contract. The compile request
@@ -204,6 +208,28 @@ impl EffectSemantics<'_> {
                 .external_reflection_metadata(expr)
                 .map(|_| vec![LatentSource::ExternalFrozen { reflection: expr }]),
         }
+    }
+
+    fn source_with_body_input(&self, expr: HirExprId) -> Option<HirExprId> {
+        // Source SDK methods are resolved by their execution role. An ordinary
+        // method with the same spelling or return type may replace its input.
+        let facts = &self.types.facts;
+        let call = facts.checked_method_calls.get(&expr)?;
+        let code = &facts.known_std_types.code;
+        let family = match etas_types::method::execution_role(self.hir, facts, &call.target)? {
+            etas_std::StdExecutionRole::AgentWithBody => code.agent_definition?,
+            etas_std::StdExecutionRole::CallableWithBody => code.callable_definition?,
+            _ => return None,
+        };
+        let receiver = etas_types::method::argument_expression(self.hir, expr, call, 0)?;
+        let ty = *facts.expr_types.get(&receiver)?;
+        let Type::Applied { constructor, args } = self.types.store.get(ty)? else {
+            return None;
+        };
+        (family == TypeId(constructor.0)
+            && args.len() == 1
+            && facts.expr_types.get(&expr) == Some(&ty))
+        .then_some(receiver)
     }
 
     fn source_compile_input(&self, expr: HirExprId) -> Option<HirExprId> {

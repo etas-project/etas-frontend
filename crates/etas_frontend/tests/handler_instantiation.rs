@@ -276,6 +276,73 @@ flow main() -> Worker ![Error<CompileError>] {
 }
 
 #[test]
+fn overloaded_wrappers_validate_annotated_payloads_against_every_selected_request() {
+    // Both overloads produce the same report. Only the selected wrapper's
+    // checked requests distinguish the two Code::check payload signatures.
+    for (body, annotation, valid) in [
+        ("let result = relay(^Worker);", "AgentDef<Worker>", true),
+        ("let result = relay(^target);", "CallableDef<Task>", true),
+        ("let result = relay(^Worker);", "CallableDef<Task>", false),
+        ("let result = relay(^Worker);", "AgentDef<Other>", false),
+        (
+            "let direct = perform Code::check(^Worker); let result = relay(^target);",
+            "AgentDef<Worker>",
+            false,
+        ),
+    ] {
+        let source = format!(
+            r#"
+module main;
+import std.compiler.{{AgentDef, CallableDef, CheckReport, CompileError}};
+alias Task = (i32) -> i32 ![];
+agent Worker(value: i32) -> i32 ![] {{ return value + 1; }}
+agent Other(value: i32) -> i32 ![] {{ return value; }}
+flow target(value: i32) -> i32 ![] {{ return value; }}
+flow relay(definition: AgentDef<Worker>) -> CheckReport ![Error<CompileError>] {{
+    return perform Code::check(definition);
+}}
+flow relay(definition: CallableDef<Task>) -> CheckReport ![Error<CompileError>] {{
+    return perform Code::check(definition);
+}}
+flow main() -> i32 {{
+    return handle {{ {body} 1 }} with {{
+        Code::check(definition) => {{
+            let known: {annotation} = definition;
+            let revision = known.revision;
+            finish 0;
+        }}
+    }};
+}}
+"#
+        );
+        let output =
+            Frontend.check_project(ProjectInput::single_source(SourceInput::anonymous(source)));
+        assert_eq!(
+            output.checked.is_some(),
+            valid,
+            "{body} as {annotation}: {:?}",
+            output.diagnostics,
+        );
+        if let Some(checked) = output.checked {
+            assert!(checked.types.deferred_handler_instantiations.is_empty());
+        } else {
+            assert!(
+                output.diagnostics.iter().any(|diagnostic| diagnostic.code
+                    == DiagnosticCode::Type(TypeDiagnosticCode::TypeMismatch)
+                    && (diagnostic
+                        .message
+                        .contains("every reachable request signature")
+                        || diagnostic
+                            .message
+                            .contains("different action input overloads"))),
+                "{body} as {annotation}: {:?}",
+                output.diagnostics
+            );
+        }
+    }
+}
+
+#[test]
 fn changing_a_wrappers_request_type_revalidates_a_reused_handler_body() {
     use etas_frontend::{
         CheckRequest, FrontendSession, ProjectChangeSet, ProjectRevision, SourceChange,

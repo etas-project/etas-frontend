@@ -366,6 +366,50 @@ fn replacing_environment_updates_session_source_set_fingerprints() {
     );
 }
 
+#[test]
+fn external_field_reads_follow_the_imported_constructor_contract() {
+    use etas_package_metadata::{ConstructorContract, ConstructorField, TypeKind};
+    for public in [true, false] {
+        let mut input = ProjectInput::single_source(SourceInput::anonymous(
+            r#"module app.main;
+            import dep.math.Number as Imported;
+            type Wrapper = { number: Imported };
+            flow read(w: Wrapper) -> i32 ![] { return w.number.value; }
+            flow main() -> unit { return; }"#,
+        ));
+        input.environment = external_environment();
+        let metadata = &mut input.environment.external_public_metadata[0];
+        metadata.constructor_contracts.push(ConstructorContract {
+            path: metadata.types[0].path.clone(),
+            generic_params: vec![],
+            agent: false,
+            fields: vec![ConstructorField {
+                name: "value".into(),
+                public,
+                ty: etas_package_metadata::Type {
+                    kind: TypeKind::Primitive,
+                    name: "i32".into(),
+                    ..Default::default()
+                },
+                injection: None,
+            }],
+        });
+        let output = Frontend.check_project(input);
+        assert_eq!(output.checked.is_some(), public, "{:?}", output.diagnostics);
+        if !public {
+            assert!(
+                output
+                    .diagnostics
+                    .iter()
+                    .any(|d| d.message.contains("dep.math.Number")
+                        && d.message.contains("private to its defining module")),
+                "{:?}",
+                output.diagnostics,
+            );
+        }
+    }
+}
+
 fn external_environment() -> ProjectEnvironmentInput {
     ProjectEnvironmentInput {
         external_packages: vec![ProjectExternalPackageInput {

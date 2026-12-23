@@ -4,6 +4,7 @@ mod cpu_parallel;
 mod definition_sources;
 mod effect_check;
 mod external_metadata_validation;
+mod field_visibility;
 mod generic_effect_rows;
 mod handler_instantiation;
 pub use handler_instantiation::ValidateHandlerInstantiationsPass;

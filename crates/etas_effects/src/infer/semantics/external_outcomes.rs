@@ -36,6 +36,30 @@ fn resolve_alias(
     None
 }
 
+/// A method's checked signature still contains its implementation's type
+/// parameters here. Match the two templates before applying the call-site
+/// substitutions in prepare_metadata_value_summary. These parameters are
+/// deliberately absent from the method's own generic parameter list.
+fn bind_implementation_parameters(
+    graph: &DescriptorGraph,
+    method: &etas_code::MethodId,
+    store: &etas_types::TypeStore,
+    binders: &mut std::collections::BTreeMap<etas_code::descriptor::GenericParameterRef, TypeId>,
+) {
+    use etas_code::descriptor::{GenericOwner, GenericParameterKind, GenericParameterRef};
+    use etas_types::ty::CanonicalTypeParameterIdentity;
+    for (index, binder) in graph.data().binders.iter().enumerate() {
+        if binder.kind == GenericParameterKind::Type
+            && matches!(&binder.owner, GenericOwner::Implementation(owner) if owner == method.implementation())
+            && let Ok(key) =
+                CanonicalTypeParameterIdentity::new_scoped(binder.owner.clone(), binder.position)
+            && let Some(subject) = store.canonical_parameter(&key)
+        {
+            binders.insert(GenericParameterRef(index as u32), subject);
+        }
+    }
+}
+
 impl EffectSemantics<'_> {
     /// Replays only outcome branches whose portable control flow and checked
     /// callback interface can be proved exactly. Other shapes remain unknown.
@@ -112,6 +136,7 @@ impl EffectSemantics<'_> {
                 ),
             }
         }
+        let mut method = contract.header.id.as_method();
         for (parameter, actual) in portable.parameters.iter().zip(&signature.input) {
             let is_definition = matches!(
                 resolve_alias(&graph, parameter.ty).ok_or(
@@ -122,20 +147,24 @@ impl EffectSemantics<'_> {
                     ..
                 }
             );
-            if is_definition
-                && !etas_types::checked_descriptor_type_matches_with_bindings(
-                    self.types,
-                    &graph,
-                    *actual,
-                    parameter.ty,
-                    &binders,
-                    &names,
-                    &effect_binders,
-                )
-                .map_err(|_| {
-                    super::specialize::EffectSpecializationError::InvalidCallableParameterInterface
-                })?
-            {
+            if !is_definition {
+                continue;
+            }
+            if let Some(method) = method.take() {
+                bind_implementation_parameters(&graph, method, &self.types.store, &mut binders);
+            }
+            if !etas_types::checked_descriptor_type_matches_with_bindings(
+                self.types,
+                &graph,
+                *actual,
+                parameter.ty,
+                &binders,
+                &names,
+                &effect_binders,
+            )
+            .map_err(|_| {
+                super::specialize::EffectSpecializationError::InvalidCallableParameterInterface
+            })? {
                 return Err(
                     super::specialize::EffectSpecializationError::InvalidCallableParameterInterface,
                 );

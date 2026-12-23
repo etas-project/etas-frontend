@@ -27,9 +27,9 @@ etas_syntax = { version = ">=0.9.1", path = "crates/etas_syntax" }
 etas_hir = { version = ">=0.9.0", path = "crates/etas_hir" }
 etas_hir_analysis = { version = ">=0.4.2", path = "crates/etas_hir_analysis" }
 etas_package_metadata = { git = "https://github.com/etas-project/etas-core.git", version = ">=0.6.1", package = "etas_package_metadata" }
-etas_types = { version = ">=0.11.1", path = "crates/etas_types" }
-etas_effects = { version = ">=0.11.0", path = "crates/etas_effects" }
-etas_frontend = { version = ">=0.26.1", path = "crates/etas_frontend" }
+etas_types = { version = ">=0.11.2", path = "crates/etas_types" }
+etas_effects = { version = ">=0.11.1", path = "crates/etas_effects" }
+etas_frontend = { version = ">=0.26.2", path = "crates/etas_frontend" }
 
 ariadne = ">=0.5"
 bincode = { version = ">=2", features = ["serde"] }

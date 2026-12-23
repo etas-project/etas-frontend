@@ -148,6 +148,102 @@ fn selected_callable_rejects_missing_solved_analysis() {
 }
 
 #[test]
+fn entry_analysis_checks_the_frozen_callable_without_a_direct_invocation() {
+    use etas_frontend::FrontendSession;
+    for target in [
+        "flow target(value: i32) -> i32 ![] { return value + 1; }",
+        "flow target<T>(value: T) -> T ![] { return value; }",
+    ] {
+        let input = ProjectInput::single_source(SourceInput::anonymous(format!(
+            r#"
+module app;
+import std.compiler.{{compile, CallableDef, CompileError}};
+{target}
+flow unrelated() -> i32 {{ return false; }}
+flow main(args: Array<string>) -> i32 ![Error<CompileError>] {{
+    let definition: CallableDef<(i32) -> i32 ![]> = ^target;
+    let rebuilt = compile(definition);
+    return rebuilt(41);
+}}
+"#
+        )));
+        let output = FrontendSession::new()
+            .check_entry_for_fir(input, false)
+            .unwrap()
+            .output;
+        assert!(
+            output.diagnostics.is_empty(),
+            "{target}: {:?}",
+            output.diagnostics
+        );
+        let checked = output.checked.unwrap();
+        let item = flow(&checked, "target");
+        assert!(checked.reachability.analysis_items.contains(&item));
+        assert!(checked.effects.item_effects.contains_key(&item));
+        assert!(
+            !checked
+                .reachability
+                .analysis_items
+                .contains(&flow(&checked, "unrelated"))
+        );
+    }
+}
+
+#[test]
+fn reflecting_a_source_flow_does_not_request_its_actions_or_link_its_body() {
+    use etas_frontend::FrontendSession;
+    let input = ProjectInput::single_source(SourceInput::anonymous(
+        r#"
+module app;
+import std.io.println;
+flow helper() -> unit ![] { println("only on invocation")?; return; }
+flow observed() -> unit ![] { helper(); return; }
+flow unrelated() -> i32 { return false; }
+flow main(args: Array<string>) -> i32 ![] { let definition = ^observed; return 0; }
+"#,
+    ));
+    let output = FrontendSession::new()
+        .check_entry_for_fir(input, false)
+        .unwrap()
+        .output;
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let checked = output.checked.unwrap();
+    let main = checked.entry.unwrap();
+    for name in ["observed", "helper"] {
+        let item = flow(&checked, name);
+        assert!(checked.reachability.analysis_items.contains(&item));
+        assert!(!checked.reachability.reachable_items.contains(&item));
+        assert!(
+            !checked.effects.item_effects[&item]
+                .requested_actions
+                .is_empty()
+        );
+    }
+    assert!(
+        checked.effects.item_effects[&main]
+            .requested_actions
+            .is_empty()
+    );
+    assert_eq!(
+        checked.checked_call_reachability(main).unwrap(),
+        BTreeSet::from([main])
+    );
+    assert!(
+        checked
+            .reachability
+            .runtime_source_requirements
+            .dependencies
+            .is_empty()
+    );
+    assert!(
+        !checked
+            .reachability
+            .analysis_items
+            .contains(&flow(&checked, "unrelated"))
+    );
+}
+
+#[test]
 fn first_class_source_references_have_latent_analysis_without_executing_their_effects() {
     use etas_frontend::{CheckRequest, CheckScope, FrontendSession};
     let source = r#"
