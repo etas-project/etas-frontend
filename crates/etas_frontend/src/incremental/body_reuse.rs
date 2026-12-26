@@ -5,7 +5,7 @@ use etas_types::BodyTypeOutput;
 use crate::artifact::{FrontendArtifactDependency, FrontendArtifactManifest};
 use crate::{AstItemKind, SourceSet, UnitId, UnitKind, UnitTarget, UnitTree};
 
-#[derive(Clone, Debug, Eq, etas_core::RetainedSize)]
+#[derive(Clone, Debug, Eq, etas_core::RetainedSize, serde::Serialize)]
 pub(crate) struct BodyArtifactIdentity {
     pub source: SourceId,
     pub item_index: usize,
@@ -45,17 +45,6 @@ impl BodyArtifactIdentity {
             impl_member: body.impl_member,
             text,
         })
-    }
-
-    pub(crate) fn fingerprint_parts(&self, unit: UnitId) -> Vec<String> {
-        vec![
-            format!("unit:{}", unit.0),
-            format!("source:{}", self.source.0),
-            format!("item_index:{}", self.item_index),
-            format!("item_kind:{:?}", self.item_kind),
-            format!("impl_member:{:?}", self.impl_member),
-            self.text.clone(),
-        ]
     }
 }
 

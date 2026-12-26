@@ -564,8 +564,14 @@ impl FrontendArtifactManifest {
                     kind,
                     etas_utils::UnitKey::new(BODY_UNIT_KIND, unit.0 as u64),
                 );
-                let body_signature_dependencies =
-                    body_signature_dependencies(output, unit, &referenced_items, &item_signatures);
+                let (digest, references) = body_inputs(output, unit);
+                let body_signature_dependencies = body_signature_dependencies(
+                    output,
+                    unit,
+                    &referenced_items,
+                    &item_signatures,
+                    references,
+                );
                 let dependencies = dependency_inputs
                     .common
                     .iter()
@@ -579,7 +585,7 @@ impl FrontendArtifactManifest {
                     .chain(body_signature_dependencies.iter())
                     .filter_map(|dependency| self.dependency_record(dependency.clone()))
                     .collect::<Vec<_>>();
-                let body_parts = body_fingerprint_parts(output, unit);
+                let body_parts = vec![digest.to_string()];
                 self.record(FrontendArtifactRecord {
                     fingerprint: self.fingerprint_for_with_parts(kind, &dependencies, body_parts),
                     key: key.clone(),
@@ -674,7 +680,7 @@ impl FrontendArtifactManifest {
                 if let Some(dependency) = self.dependency_record(body_type_facts) {
                     dependencies.push(dependency);
                 }
-                let body_parts = body_fingerprint_parts(output, unit);
+                let body_parts = vec![body_inputs(output, unit).0.to_string()];
                 self.record(FrontendArtifactRecord {
                     fingerprint: self.fingerprint_for_with_parts(
                         FrontendArtifactKind::EffectFacts,
@@ -711,7 +717,7 @@ impl FrontendArtifactManifest {
             .filter_map(|unit| {
                 let unit_key = etas_utils::UnitKey::new(BODY_UNIT_KIND, unit.0 as u64);
                 let key = FrontendArtifactKey::unit(FrontendArtifactKind::HirBody, unit_key);
-                let body_parts = body_fingerprint_parts(output, unit);
+                let body_parts = vec![body_inputs(output, unit).0.to_string()];
                 let identity = BodyArtifactIdentity::for_unit(
                     unit,
                     output.units.as_ref().expect("unit tree should exist"),
@@ -843,44 +849,16 @@ pub(super) fn fir_body_fingerprints(
         hash.update(&environment);
         let owner = FrontendArtifactKey::item(FrontendArtifactKind::SignatureFacts, *item);
         hash.update(signatures_by_item[&owner].as_bytes());
-        for key in body_signature_dependencies(&output, unit, &references, &signature_keys) {
+        let (digest, type_items) = body_inputs(&output, unit);
+        for key in
+            body_signature_dependencies(&output, unit, &references, &signature_keys, type_items)
+        {
             hash.update(signatures_by_item[&key].as_bytes());
         }
-        let parts = body_fingerprint_parts(&output, unit);
-        hash.update(
-            &fingerprint_text(&parts.iter().map(String::as_str).collect::<Vec<_>>()).bytes(),
-        );
+        hash.update(digest.as_bytes());
         keys.insert(unit, *hash.finalize().as_bytes());
     }
     Ok(keys)
-}
-
-fn body_fingerprint_parts(output: &ArtifactManifestInput<'_>, unit: UnitId) -> Vec<String> {
-    let units = output.units.as_ref().expect("unit tree should exist");
-    let sources = output.sources.as_ref().expect("source set should exist");
-    let mut parts = BodyArtifactIdentity::for_unit(unit, units, sources)
-        .expect("body artifact unit must resolve to a source-backed AST body")
-        .fingerprint_parts(unit);
-    // Cached facts contain revision-local HIR IDs. Unchanged source text alone
-    // cannot establish reuse when an earlier body's edit relocates those IDs.
-    if let (Some(hir), Some(bindings)) = (&output.hir, &output.hir_body_bindings)
-        && let Some(node) = units.nodes.get(unit)
-        && let crate::UnitTarget::AstBody(body) = &node.target
-    {
-        if let Some(item) = bindings.body_items.get(body) {
-            parts.push(format!("hir-item:{item:?}:{:?}", hir.hir.items.get(*item)));
-        }
-        for block in bindings.body_blocks.get(body).into_iter().flatten() {
-            parts.push(format!(
-                "hir-block:{block:?}:{:?}",
-                hir.hir.blocks.get(*block)
-            ));
-        }
-        for expr in bindings.body_exprs.get(body).into_iter().flatten() {
-            parts.push(format!("hir-expr:{expr:?}:{:?}", hir.hir.exprs.get(*expr)));
-        }
-    }
-    parts
 }
 
 fn effect_pipeline_fingerprint_parts(output: &ArtifactManifestInput<'_>) -> Vec<String> {
@@ -951,28 +929,17 @@ fn body_signature_dependencies(
     unit: UnitId,
     references: &HashMap<crate::AstBodyRef, Vec<HirItemId>>,
     item_signatures: &std::collections::HashSet<&FrontendArtifactKey>,
+    mut items: Vec<HirItemId>,
 ) -> Vec<FrontendArtifactKey> {
-    let Some(units) = output.units.as_ref() else {
-        return Vec::new();
-    };
-    let Some(node) = units.nodes.get(unit) else {
-        return Vec::new();
-    };
-    let UnitTarget::AstBody(body) = &node.target else {
-        return Vec::new();
-    };
-    if output.resolved_paths.is_none() || output.hir_body_bindings.is_none() {
-        return Vec::new();
+    if let Some(node) = output
+        .units
+        .as_ref()
+        .and_then(|units| units.nodes.get(unit))
+        && let UnitTarget::AstBody(body) = &node.target
+        && let Some(exprs) = references.get(body)
+    {
+        items.extend_from_slice(exprs);
     }
-    let Some(item_bindings) = output.hir_item_bindings.as_ref() else {
-        return Vec::new();
-    };
-    let Some(hir) = output.hir.as_ref().map(|hir| &hir.hir) else {
-        return Vec::new();
-    };
-
-    let mut items = references.get(body).cloned().unwrap_or_default();
-    items.extend(body_type_referenced_items(output, body, hir, item_bindings));
     items.sort_by_key(|item| item.0);
     items.dedup();
     items
@@ -982,40 +949,53 @@ fn body_signature_dependencies(
         .collect()
 }
 
-fn body_type_referenced_items(
-    output: &ArtifactManifestInput<'_>,
-    body: &crate::AstBodyRef,
-    hir: &HirProgram,
-    item_bindings: &crate::HirItemBindings,
-) -> Vec<HirItemId> {
-    let Some(body_bindings) = output.hir_body_bindings.as_ref() else {
-        return Vec::new();
+/// A body delta is indexed by local arena IDs, including those carried
+/// indirectly by a statement, pattern or declared type. Fingerprint both the
+/// ID and its resolved node while collecting source signature dependencies.
+/// An edit in another file may renumber these nodes without changing this
+/// body's text or its expression IDs.
+fn body_inputs(output: &ArtifactManifestInput<'_>, unit: UnitId) -> (blake3::Hash, Vec<HirItemId>) {
+    let units = output.units.as_ref().expect("body units");
+    let identity =
+        BodyArtifactIdentity::for_unit(unit, units, output.sources.as_ref().expect("body sources"))
+            .expect("body artifact must resolve to a source-backed AST body");
+    let mut bytes = Vec::with_capacity(1024);
+    bincode::serde::encode_into_std_write(
+        (unit, identity),
+        &mut bytes,
+        bincode::config::standard(),
+    )
+    .expect("encode source identity in memory");
+    let (Some(hir), Some(bindings), Some(item_bindings)) = (
+        output.hir,
+        output.hir_body_bindings,
+        output.hir_item_bindings,
+    ) else {
+        return (blake3::hash(&bytes), Vec::new());
     };
+    let UnitTarget::AstBody(body) = &units.nodes[unit].target else {
+        unreachable!()
+    };
+    let hir = &hir.hir;
     let mut collector = BodySignatureReferenceCollector {
         output,
         hir,
         item_bindings,
         items: Vec::new(),
+        bytes,
+        symbols: Default::default(),
+        types: Default::default(),
     };
-    for block in body_bindings
-        .body_blocks
-        .get(body)
-        .into_iter()
-        .flatten()
-        .copied()
-    {
+    if let Some(&id) = bindings.body_items.get(body) {
+        collector.visit_declaration(id);
+    }
+    for &block in bindings.body_blocks.get(body).into_iter().flatten() {
         collector.visit_block_types(block);
     }
-    for expr in body_bindings
-        .body_exprs
-        .get(body)
-        .into_iter()
-        .flatten()
-        .copied()
-    {
+    for &expr in bindings.body_exprs.get(body).into_iter().flatten() {
         collector.visit_expr_type_references(expr);
     }
-    collector.items
+    (blake3::hash(&collector.bytes), collector.items)
 }
 
 struct BodySignatureReferenceCollector<'a> {
@@ -1023,19 +1003,184 @@ struct BodySignatureReferenceCollector<'a> {
     hir: &'a HirProgram,
     item_bindings: &'a crate::HirItemBindings,
     items: Vec<HirItemId>,
+    bytes: Vec<u8>,
+    symbols: std::collections::HashSet<SymbolId>,
+    types: std::collections::HashSet<HirTypeId>,
 }
 
 impl BodySignatureReferenceCollector<'_> {
+    fn encode(&mut self, kind: &'static str, value: impl serde::Serialize) {
+        bincode::serde::encode_into_std_write(
+            (kind, value),
+            &mut self.bytes,
+            bincode::config::standard(),
+        )
+        .expect("encode checked HIR node in memory");
+    }
+
+    fn visit_declaration(&mut self, id: HirItemId) {
+        let item = &self.hir.items[id];
+        self.encode("item", (id, item, self.hir.item_annotations.get(&id)));
+        if let Some(symbol) = item.symbol() {
+            self.visit_symbol(symbol);
+        }
+        let (scope, result, effects, conformances) = match item {
+            HirItem::Flow(flow) => (
+                flow.scope,
+                flow.return_type,
+                &flow.effects,
+                &flow.conformances,
+            ),
+            HirItem::Agent(agent) => {
+                if let Some(state) = agent.state {
+                    self.visit_type(state);
+                }
+                (
+                    agent.scope,
+                    agent.output_type,
+                    &agent.effects,
+                    &agent.conformances,
+                )
+            }
+            HirItem::Tool(tool) => (
+                tool.scope,
+                Some(tool.return_type),
+                &tool.effects,
+                &tool.conformances,
+            ),
+            HirItem::TopLevelLet(value) => {
+                if let Some(ty) = value.type_annotation {
+                    self.visit_type(ty);
+                }
+                return;
+            }
+            _ => return,
+        };
+        self.visit_scope(scope);
+        if let Some(ty) = result {
+            self.visit_type(ty);
+        }
+        if let Some(effects) = effects {
+            self.visit_effect_row(effects);
+        }
+        for conformance in conformances {
+            use etas_hir::HirDeclarationConformanceTarget as Target;
+            match &conformance.target {
+                Target::Path(spec) => {
+                    self.push_path_source_item(&spec.spec_path);
+                    for &ty in &spec.spec_args {
+                        self.visit_type(ty);
+                    }
+                }
+                Target::InlineTraceSpec(spec) => self.visit_spec(spec),
+                Target::Error { .. } => {}
+            }
+        }
+    }
+
+    fn visit_spec(&mut self, spec: &etas_hir::HirSpecExpr) {
+        use etas_hir::HirSpecExpr::*;
+        match spec {
+            Atom(pattern) | Allow { pattern, .. } | Deny { pattern, .. } => {
+                self.visit_effect(pattern)
+            }
+            And { lhs, rhs, .. }
+            | Or { lhs, rhs, .. }
+            | Before {
+                before: lhs,
+                after: rhs,
+                ..
+            }
+            | After {
+                before: lhs,
+                after: rhs,
+                ..
+            } => {
+                self.visit_spec(lhs);
+                self.visit_spec(rhs);
+            }
+        }
+    }
+
+    fn visit_scope(&mut self, id: etas_hir::ScopeId) {
+        let Some(scope) = self.hir.scopes.get(id) else {
+            return;
+        };
+        self.encode("scope", scope);
+        for &symbol in scope.symbols.iter() {
+            self.visit_symbol(symbol);
+        }
+    }
+
+    fn visit_symbol(&mut self, id: SymbolId) {
+        if !self.symbols.insert(id) {
+            return;
+        }
+        let Some(symbol) = self.hir.symbols.get(id) else {
+            return;
+        };
+        self.encode(
+            "symbol",
+            (
+                symbol,
+                self.hir.source_import_targets.get(&id),
+                self.hir.standard_action_targets.get(&id),
+                self.hir.flow_overloads.get(&id),
+                self.hir.parameter_defaults.get(&id),
+                self.hir.parameter_injections.contains(&id),
+            ),
+        );
+        if let Some(ty) = symbol.declared_type {
+            self.visit_type(ty);
+        }
+        match &symbol.def {
+            SymbolDef::Param {
+                pattern: Some(pat), ..
+            } => self.visit_pat_type_references(*pat),
+            SymbolDef::TypeParam { bounds, .. } => self.visit_bounds(bounds),
+            _ => {}
+        }
+    }
+
+    fn visit_bounds(&mut self, bounds: &[etas_hir::HirTypeParamBound]) {
+        for bound in bounds {
+            self.push_path_source_item(&bound.path);
+            for &ty in &bound.args {
+                self.visit_type(ty);
+            }
+        }
+    }
+
+    fn visit_alias(&mut self, resolution: &ResolveResult) {
+        let alias = match resolution {
+            ResolveResult::Resolved(symbol) => Some(*symbol),
+            ResolveResult::PartiallyResolved(partial) => partial.resolved_prefix,
+            _ => None,
+        };
+        if let Some(symbol) = alias
+            && self
+                .hir
+                .symbols
+                .get(symbol)
+                .is_some_and(|s| matches!(s.def, SymbolDef::ImportAlias { .. }))
+        {
+            self.visit_symbol(symbol);
+        }
+    }
+
     fn visit_block_types(&mut self, block: HirBlockId) {
         let Some(block) = self.hir.blocks.get(block) else {
             return;
         };
+        self.encode("block", block);
+        self.visit_scope(block.scope);
         for stmt in &block.stmts {
             self.visit_stmt_type_references(*stmt);
         }
     }
 
     fn visit_stmt_type_references(&mut self, stmt: etas_hir::HirStmtId) {
+        self.encode("stmt", (stmt, self.hir.stmts.get(stmt)));
         let Some(stmt) = self.hir.stmts.get(stmt) else {
             return;
         };
@@ -1072,10 +1217,22 @@ impl BodySignatureReferenceCollector<'_> {
     }
 
     fn visit_expr_type_references(&mut self, expr: HirExprId) {
+        let owner = self.hir.explicit_method_owners.get(&expr);
+        self.encode("expr", (expr, self.hir.exprs.get(expr), owner));
+        if let Some(&ty) = owner {
+            self.visit_type(ty);
+        }
         let Some(expr) = self.hir.exprs.get(expr) else {
             return;
         };
         match expr {
+            HirExpr::Path(path) => self.visit_alias(&path.resolution),
+            HirExpr::Match { arms, .. } => {
+                for arm in arms {
+                    self.visit_scope(arm.scope);
+                    self.visit_pat_type_references(arm.pat);
+                }
+            }
             HirExpr::Limited { .. } => {}
             HirExpr::Reflect(reflection) => {
                 for path in reflection.target.paths() {
@@ -1089,6 +1246,14 @@ impl BodySignatureReferenceCollector<'_> {
                 }
             }
             HirExpr::Record(record) => {
+                for arg in &record.generic_args {
+                    self.visit_generic_arg(arg);
+                }
+                for field in &record.fields {
+                    if let etas_hir::HirFieldInit::Shorthand { resolution, .. } = field {
+                        self.visit_alias(resolution);
+                    }
+                }
                 if let Some(path) = &record.path {
                     self.push_path_source_item(path);
                 }
@@ -1117,7 +1282,8 @@ impl BodySignatureReferenceCollector<'_> {
                 generic_args,
                 ..
             } => {
-                self.push_path_source_item(&action.effect.path);
+                self.visit_effect(&action.effect);
+                self.visit_alias(&action.action_symbol);
                 for arg in generic_args {
                     self.visit_generic_arg(arg);
                 }
@@ -1126,20 +1292,13 @@ impl BodySignatureReferenceCollector<'_> {
                 self.visit_handler_arms(handlers);
             }
             HirExpr::Handle { .. } => {}
-            HirExpr::Lambda { params, .. } => {
-                for param in params {
-                    if let Some(ty) = self
-                        .hir
-                        .symbols
-                        .get(*param)
-                        .and_then(|symbol| symbol.declared_type)
-                    {
-                        self.visit_type(ty);
-                    }
+            HirExpr::Lambda { params, scope, .. } => {
+                self.visit_scope(*scope);
+                for &id in params {
+                    self.visit_symbol(id);
                 }
             }
             HirExpr::Literal(_)
-            | HirExpr::Path(_)
             | HirExpr::EmptyRecordOrMap { .. }
             | HirExpr::Tuple { .. }
             | HirExpr::Array { .. }
@@ -1158,13 +1317,13 @@ impl BodySignatureReferenceCollector<'_> {
             | HirExpr::Unary { .. }
             | HirExpr::Binary { .. }
             | HirExpr::If { .. }
-            | HirExpr::Match { .. }
             | HirExpr::Block(_)
             | HirExpr::Error { .. } => {}
         }
     }
 
     fn visit_pat_type_references(&mut self, pat: HirPatId) {
+        self.encode("pattern", (pat, self.hir.pats.get(pat)));
         let Some(pat) = self.hir.pats.get(pat) else {
             return;
         };
@@ -1194,8 +1353,8 @@ impl BodySignatureReferenceCollector<'_> {
                     self.visit_pat_type_references(*arg);
                 }
             }
-            HirPat::Binding { .. }
-            | HirPat::EmptyList { .. }
+            HirPat::Binding { symbol, .. } => self.visit_symbol(*symbol),
+            HirPat::EmptyList { .. }
             | HirPat::Wildcard { .. }
             | HirPat::Literal(_)
             | HirPat::Error { .. } => {}
@@ -1204,8 +1363,11 @@ impl BodySignatureReferenceCollector<'_> {
 
     fn visit_handler_arms(&mut self, handlers: &[etas_hir::HirHandlerArmId]) {
         for handler in handlers {
+            self.encode("handler", (handler, &self.hir.handler_arms[*handler]));
             let handler = &self.hir.handler_arms[*handler];
-            self.push_path_source_item(&handler.action.effect.path);
+            self.visit_scope(handler.scope);
+            self.visit_effect(&handler.action.effect);
+            self.visit_alias(&handler.action.action_symbol);
             for arg in &handler.generic_args {
                 self.visit_generic_arg(arg);
             }
@@ -1227,18 +1389,15 @@ impl BodySignatureReferenceCollector<'_> {
     }
 
     fn visit_type(&mut self, ty: HirTypeId) {
+        if !self.types.insert(ty) {
+            return;
+        }
+        self.encode("type", (ty, self.hir.types.get(ty)));
         let Some(ty) = self.hir.types.get(ty) else {
             return;
         };
         match ty {
-            HirType::Existential { bounds, .. } => {
-                for bound in bounds {
-                    self.push_path_source_item(&bound.path);
-                    for argument in &bound.args {
-                        self.visit_type(*argument);
-                    }
-                }
-            }
+            HirType::Existential { bounds, .. } => self.visit_bounds(bounds),
             HirType::Handler {
                 handled,
                 produced,
@@ -1273,6 +1432,7 @@ impl BodySignatureReferenceCollector<'_> {
             }
             HirType::Record { fields, .. } => {
                 for field in fields {
+                    self.visit_symbol(field.symbol);
                     self.visit_type(field.ty);
                     for annotation in &field.annotations {
                         for argument in &annotation.args {
@@ -1301,16 +1461,27 @@ impl BodySignatureReferenceCollector<'_> {
 
     fn visit_effect_row(&mut self, row: &etas_hir::HirEffectRow) {
         for effect in &row.effects {
-            self.push_path_source_item(&effect.path);
-            for arg in &effect.args {
-                if let HirEffectArg::Type(ty) = arg {
-                    self.visit_type(*ty);
-                }
+            self.visit_effect(effect);
+        }
+        if let Some(tail) = &row.tail {
+            self.push_path_source_item(tail);
+        }
+    }
+
+    fn visit_effect(&mut self, effect: &etas_hir::HirEffectRef) {
+        self.push_path_source_item(&effect.path);
+        for arg in &effect.args {
+            match arg {
+                HirEffectArg::Type(ty) => self.visit_type(*ty),
+                HirEffectArg::Path(path) => self.push_path_source_item(path),
+                HirEffectArg::PatternBinding { bounds, .. } => self.visit_bounds(bounds),
+                _ => {}
             }
         }
     }
 
     fn push_path_source_item(&mut self, path: &etas_hir::ResolvedPath) {
+        self.visit_alias(&path.resolution);
         if let Some(item) = source_item_for_path(path, self.output, self.hir, self.item_bindings) {
             self.items.push(item);
         }

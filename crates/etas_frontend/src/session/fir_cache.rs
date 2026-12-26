@@ -82,7 +82,7 @@ impl EntryCache {
             return None;
         }
         let identity = (
-            "etas.frontend.fir-entry.v1",
+            "etas.frontend.fir-entry.v2",
             crate::artifact::FRONTEND_COMPILER_VERSION,
             frontend_std_version(registry),
             input.options.canonical_options_fingerprint(),
