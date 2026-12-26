@@ -526,3 +526,60 @@ fn fir_entry_cache_rechecks_only_the_edited_body_across_sessions() {
     assert!(next.output.type_body_outputs.is_empty());
     assert!(next.output.parsed_sources.is_empty());
 }
+
+#[test]
+fn fir_entry_cache_reuses_impl_methods_when_typed_reachability_expands() {
+    let mut source = String::from("type Row = { value:i32 }; impl Row {");
+    for i in 0..32 {
+        source.push_str(&format!(
+            "flow read{i}(self) -> i32 {{ return self.value + {i}; }}"
+        ));
+    }
+    source.push_str(
+        "} flow sharedHelper(a:i32) -> i32 { return a + 4; }
+        flow main() -> i32 { let v = Row { value = VALUE };
+        var sum:i32 = sharedHelper(0);",
+    );
+    for i in 0..32 {
+        source.push_str(&format!("sum = sum + v.read{i}();"));
+    }
+    source.push_str("return sum; }");
+    let mut previous = None;
+    for revision in ["0", "1", "2"] {
+        let mut input =
+            ProjectInput::single_source(SourceInput::anonymous(source.replace("VALUE", revision)));
+        input.options.execution_target = crate::ExecutionTarget::Abc;
+        let (response, snapshot) = FrontendSession::new()
+            .check_entry_for_fir_incremental(input.clone(), false, previous.as_deref(), true)
+            .unwrap();
+        let checked = response
+            .output
+            .checked
+            .as_ref()
+            .unwrap_or_else(|| panic!("{:?}", response.output.diagnostics));
+        let expected = if previous.is_some() { 1 } else { 34 };
+        assert_eq!(response.body_counts.type_checked, expected);
+        assert_eq!(response.body_counts.type_reused, 34 - expected);
+        assert_eq!(
+            response
+                .pipeline_records
+                .iter()
+                .filter(|record| record.pass == "TypeCheckBodyPass")
+                .count(),
+            expected
+        );
+        let cold = FrontendSession::new()
+            .check_entry_for_fir(input, false)
+            .unwrap();
+        let cold = cold.output.checked.as_ref().unwrap();
+        let serialize = |program: &crate::CheckedProgram| {
+            bincode::serde::encode_to_vec(
+                (&program.types, &program.type_store),
+                bincode::config::standard(),
+            )
+            .unwrap()
+        };
+        assert_eq!(serialize(checked), serialize(cold));
+        previous = Some(snapshot.unwrap());
+    }
+}

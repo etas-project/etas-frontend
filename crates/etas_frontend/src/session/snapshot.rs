@@ -1,6 +1,8 @@
 use std::{collections::HashMap, sync::Arc};
 
 mod generic_signature;
+mod overloads;
+use overloads::Overloads;
 mod type_environment;
 mod type_fingerprint;
 use type_fingerprint::{effect_row_part, type_part as type_fingerprint_part};
@@ -29,6 +31,7 @@ struct BodyFactDependencyInputs<'a> {
     common: &'a [FrontendArtifactKey],
     body_hir: &'a [FrontendArtifactKey],
     item_signatures: &'a [FrontendArtifactKey],
+    overloads: &'a Overloads,
 }
 
 #[derive(Clone, Debug, etas_core::RetainedSize)]
@@ -320,8 +323,13 @@ impl FrontendArtifactManifest {
             output.signature_types.is_some(),
             vec![resolved_paths.clone(), hir_program.clone()],
         );
-        let item_signature_facts =
-            manifest.record_item_signature_facts(revision, output, signature_facts.clone())?;
+        let overloads = Overloads::new(output);
+        let item_signature_facts = manifest.record_item_signature_facts(
+            revision,
+            output,
+            signature_facts.clone(),
+            &overloads,
+        )?;
         if let Some(signatures) = output.signature_types {
             let dependencies = manifest
                 .dependency_edge(signature_facts.clone())
@@ -367,6 +375,7 @@ impl FrontendArtifactManifest {
                 common: &[type_environment],
                 body_hir: &body_hir,
                 item_signatures: &item_signature_facts,
+                overloads: &overloads,
             },
             output,
         )?;
@@ -559,19 +568,20 @@ impl FrontendArtifactManifest {
         units.sort_by_key(|unit| unit.0);
         Ok(units
             .into_iter()
-            .map(|unit| {
+            .filter_map(|unit| {
                 let key = FrontendArtifactKey::unit(
                     kind,
                     etas_utils::UnitKey::new(BODY_UNIT_KIND, unit.0 as u64),
                 );
-                let (digest, references) = body_inputs(output, unit);
+                let (digest, references) = body_inputs(output, unit)?;
                 let body_signature_dependencies = body_signature_dependencies(
                     output,
                     unit,
                     &referenced_items,
                     &item_signatures,
                     references,
-                );
+                    dependency_inputs.overloads,
+                )?;
                 let dependencies = dependency_inputs
                     .common
                     .iter()
@@ -593,7 +603,7 @@ impl FrontendArtifactManifest {
                     dependencies,
                     diagnostics: Vec::new(),
                 });
-                key
+                Some(key)
             })
             .collect())
     }
@@ -603,6 +613,7 @@ impl FrontendArtifactManifest {
         revision: ProjectRevision,
         output: &ArtifactManifestInput<'_>,
         project_signature_key: FrontendArtifactKey,
+        overloads: &Overloads,
     ) -> Result<Vec<FrontendArtifactKey>, String> {
         let Some(signature_types) = output.signature_types.as_ref() else {
             return Ok(Vec::new());
@@ -612,43 +623,41 @@ impl FrontendArtifactManifest {
         };
         let mut items = hir.items.iter().map(|(item, _)| item).collect::<Vec<_>>();
         items.sort_by_key(|item| item.0);
-        items
-            .into_iter()
-            .map(|item| {
-                let key = FrontendArtifactKey::item(FrontendArtifactKind::SignatureFacts, item);
-                let dependencies = self
-                    .dependency_edge(project_signature_key.clone())
-                    .into_iter()
-                    .collect::<Vec<_>>();
-                let parts =
-                    if let Some(signature) = signature_types.facts.item_signatures.get(&item) {
-                        item_signature_fingerprint_parts(item, signature, &signature_types.store)?
-                    } else {
-                        hir_item_signature_fingerprint_parts(
-                            item,
-                            hir.items.get(item).ok_or_else(|| {
-                                format!(
-                                    "signature fingerprint references missing HIR item {}",
-                                    item.0
-                                )
-                            })?,
-                            hir,
-                        )?
-                    };
-                self.record(FrontendArtifactRecord {
-                    fingerprint: self.fingerprint_for_with_parts(
-                        FrontendArtifactKind::SignatureFacts,
-                        &dependencies,
-                        parts,
-                    ),
-                    key: key.clone(),
-                    revision,
-                    dependencies,
-                    diagnostics: Vec::new(),
-                });
-                Ok(key)
-            })
-            .collect()
+        let mut keys = Vec::with_capacity(items.len());
+        for item in items {
+            let declaration = &hir.items[item];
+            let signature = signature_types.facts.item_signatures.get(&item);
+            let mut parts = if let Some(signature) = signature {
+                item_signature_fingerprint_parts(item, signature, &signature_types.store)?
+            } else {
+                hir_item_signature_fingerprint_parts(item, declaration, hir)?
+            };
+            if let HirItem::Flow(flow) = declaration {
+                let Some(inputs) = overloads.inputs(output, item, flow) else {
+                    continue;
+                };
+                parts.extend(generic_signature::parts(&flow.type_params, hir)?);
+                parts.push(inputs.to_string());
+            }
+            let key = FrontendArtifactKey::item(FrontendArtifactKind::SignatureFacts, item);
+            let dependencies = self
+                .dependency_edge(project_signature_key.clone())
+                .into_iter()
+                .collect::<Vec<_>>();
+            self.record(FrontendArtifactRecord {
+                fingerprint: self.fingerprint_for_with_parts(
+                    FrontendArtifactKind::SignatureFacts,
+                    &dependencies,
+                    parts,
+                ),
+                key: key.clone(),
+                revision,
+                dependencies,
+                diagnostics: Vec::new(),
+            });
+            keys.push(key);
+        }
+        Ok(keys)
     }
 
     fn record_body_effect_facts(
@@ -661,7 +670,7 @@ impl FrontendArtifactManifest {
         units.sort_by_key(|unit| unit.0);
         units
             .into_iter()
-            .map(|unit| {
+            .filter_map(|unit| {
                 let body_unit = etas_utils::UnitKey::new(BODY_UNIT_KIND, unit.0 as u64);
                 let key = FrontendArtifactKey::unit(FrontendArtifactKind::EffectFacts, body_unit);
                 let mut dependencies = body_hir
@@ -677,10 +686,8 @@ impl FrontendArtifactManifest {
                     .collect::<Vec<_>>();
                 let body_type_facts =
                     FrontendArtifactKey::unit(FrontendArtifactKind::TypeFacts, body_unit);
-                if let Some(dependency) = self.dependency_record(body_type_facts) {
-                    dependencies.push(dependency);
-                }
-                let body_parts = vec![body_inputs(output, unit).0.to_string()];
+                dependencies.push(self.dependency_record(body_type_facts)?);
+                let body_parts = vec![body_inputs(output, unit)?.0.to_string()];
                 self.record(FrontendArtifactRecord {
                     fingerprint: self.fingerprint_for_with_parts(
                         FrontendArtifactKind::EffectFacts,
@@ -692,7 +699,7 @@ impl FrontendArtifactManifest {
                     dependencies,
                     diagnostics: Vec::new(),
                 });
-                key
+                Some(key)
             })
             .collect()
     }
@@ -717,7 +724,7 @@ impl FrontendArtifactManifest {
             .filter_map(|unit| {
                 let unit_key = etas_utils::UnitKey::new(BODY_UNIT_KIND, unit.0 as u64);
                 let key = FrontendArtifactKey::unit(FrontendArtifactKind::HirBody, unit_key);
-                let body_parts = vec![body_inputs(output, unit).0.to_string()];
+                let body_parts = vec![body_inputs(output, unit)?.0.to_string()];
                 let identity = BodyArtifactIdentity::for_unit(
                     unit,
                     output.units.as_ref().expect("unit tree should exist"),
@@ -813,14 +820,24 @@ pub(super) fn fir_body_fingerprints(
     let units = output.units.as_ref().ok_or("no body units")?;
     let hir = &output.hir.as_ref().ok_or("no body HIR")?.hir;
     let environment = type_environment::fingerprint(&signatures.facts)?.bytes();
+    let overloads = Overloads::new(&output);
     let mut signatures_by_item = HashMap::new();
     for (item, declaration) in hir.items.iter() {
         // Body deltas must match the exact type base. Its IDs are valid in
         // this key, including parameter names, defaults and generic bounds.
         let mut hash = blake3::Hasher::new();
+        let signature = if let HirItem::Flow(flow) = declaration {
+            let Some(inputs) = overloads.inputs(&output, item, flow) else {
+                continue;
+            };
+            hash.update(inputs.as_bytes());
+            None // The flow inputs already include the checked signature.
+        } else {
+            signatures.facts.item_signatures.get(&item)
+        };
         let declaration = hir_item_signature_fingerprint_parts(item, declaration, hir)?;
         bincode::serde::encode_into_std_write(
-            (declaration, signatures.facts.item_signatures.get(&item)),
+            (declaration, signature),
             &mut hash,
             bincode::config::standard(),
         )
@@ -835,24 +852,30 @@ pub(super) fn fir_body_fingerprints(
         let UnitTarget::AstBody(body) = &node.target else {
             continue;
         };
-        if context
-            .reachability
-            .as_ref()
-            .is_some_and(|facts| !facts.analysis_bodies.contains(&unit))
-        {
-            continue;
-        }
         let Some(item) = bindings.body_items.get(body) else {
             continue;
         };
         let mut hash = blake3::Hasher::new();
         hash.update(&environment);
         let owner = FrontendArtifactKey::item(FrontendArtifactKind::SignatureFacts, *item);
-        hash.update(signatures_by_item[&owner].as_bytes());
-        let (digest, type_items) = body_inputs(&output, unit);
-        for key in
-            body_signature_dependencies(&output, unit, &references, &signature_keys, type_items)
-        {
+        let Some(owner_hash) = signatures_by_item.get(&owner) else {
+            continue;
+        };
+        hash.update(owner_hash.as_bytes());
+        let Some((digest, type_items)) = body_inputs(&output, unit) else {
+            continue;
+        };
+        let Some(dependencies) = body_signature_dependencies(
+            &output,
+            unit,
+            &references,
+            &signature_keys,
+            type_items,
+            &overloads,
+        ) else {
+            continue;
+        };
+        for key in dependencies {
             hash.update(signatures_by_item[&key].as_bytes());
         }
         hash.update(digest.as_bytes());
@@ -930,7 +953,8 @@ fn body_signature_dependencies(
     references: &HashMap<crate::AstBodyRef, Vec<HirItemId>>,
     item_signatures: &std::collections::HashSet<&FrontendArtifactKey>,
     mut items: Vec<HirItemId>,
-) -> Vec<FrontendArtifactKey> {
+    overloads: &Overloads,
+) -> Option<Vec<FrontendArtifactKey>> {
     if let Some(node) = output
         .units
         .as_ref()
@@ -940,12 +964,21 @@ fn body_signature_dependencies(
     {
         items.extend_from_slice(exprs);
     }
+    // Expand before deduplication: the resolved path is just the entry to
+    // the overload set, not necessarily the declaration bound by the solver.
+    for index in 0..items.len() {
+        if let Some(group) = overloads.members(items[index]) {
+            items.extend_from_slice(group);
+        }
+    }
     items.sort_by_key(|item| item.0);
     items.dedup();
     items
         .into_iter()
-        .map(|item| FrontendArtifactKey::item(FrontendArtifactKind::SignatureFacts, item))
-        .filter(|key| item_signatures.contains(key))
+        .map(|item| {
+            let key = FrontendArtifactKey::item(FrontendArtifactKind::SignatureFacts, item);
+            item_signatures.contains(&key).then_some(key)
+        })
         .collect()
 }
 
@@ -954,11 +987,12 @@ fn body_signature_dependencies(
 /// ID and its resolved node while collecting source signature dependencies.
 /// An edit in another file may renumber these nodes without changing this
 /// body's text or its expression IDs.
-fn body_inputs(output: &ArtifactManifestInput<'_>, unit: UnitId) -> (blake3::Hash, Vec<HirItemId>) {
-    let units = output.units.as_ref().expect("body units");
-    let identity =
-        BodyArtifactIdentity::for_unit(unit, units, output.sources.as_ref().expect("body sources"))
-            .expect("body artifact must resolve to a source-backed AST body");
+fn body_inputs(
+    output: &ArtifactManifestInput<'_>,
+    unit: UnitId,
+) -> Option<(blake3::Hash, Vec<HirItemId>)> {
+    let units = output.units.as_ref()?;
+    let identity = BodyArtifactIdentity::for_unit(unit, units, output.sources.as_ref()?)?;
     let mut bytes = Vec::with_capacity(1024);
     bincode::serde::encode_into_std_write(
         (unit, identity),
@@ -966,17 +1000,14 @@ fn body_inputs(output: &ArtifactManifestInput<'_>, unit: UnitId) -> (blake3::Has
         bincode::config::standard(),
     )
     .expect("encode source identity in memory");
-    let (Some(hir), Some(bindings), Some(item_bindings)) = (
-        output.hir,
-        output.hir_body_bindings,
-        output.hir_item_bindings,
-    ) else {
-        return (blake3::hash(&bytes), Vec::new());
-    };
+    // Partial project views do not prove the caller's dependency set.
+    output.resolved_paths.as_ref()?;
+    let hir = &output.hir.as_ref()?.hir;
+    let bindings = output.hir_body_bindings.as_ref()?;
+    let item_bindings = output.hir_item_bindings.as_ref()?;
     let UnitTarget::AstBody(body) = &units.nodes[unit].target else {
-        unreachable!()
+        return None;
     };
-    let hir = &hir.hir;
     let mut collector = BodySignatureReferenceCollector {
         output,
         hir,
@@ -986,16 +1017,14 @@ fn body_inputs(output: &ArtifactManifestInput<'_>, unit: UnitId) -> (blake3::Has
         symbols: Default::default(),
         types: Default::default(),
     };
-    if let Some(&id) = bindings.body_items.get(body) {
-        collector.visit_declaration(id);
-    }
-    for &block in bindings.body_blocks.get(body).into_iter().flatten() {
+    collector.visit_declaration(*bindings.body_items.get(body)?);
+    for &block in bindings.body_blocks.get(body)? {
         collector.visit_block_types(block);
     }
-    for &expr in bindings.body_exprs.get(body).into_iter().flatten() {
+    for &expr in bindings.body_exprs.get(body)? {
         collector.visit_expr_type_references(expr);
     }
-    (blake3::hash(&collector.bytes), collector.items)
+    Some((blake3::hash(&collector.bytes), collector.items))
 }
 
 struct BodySignatureReferenceCollector<'a> {
@@ -1226,7 +1255,17 @@ impl BodySignatureReferenceCollector<'_> {
             return;
         };
         match expr {
-            HirExpr::Path(path) => self.visit_alias(&path.resolution),
+            HirExpr::Path(path) => {
+                self.visit_alias(&path.resolution);
+                // The solver follows HIR source aliases even when the path
+                // index reports a module or import instead of a declaration.
+                if let ResolveResult::Resolved(symbol) = path.resolution
+                    && let Some(target) = self.hir.canonical_source_symbol(symbol)
+                    && let Some(item) = symbol_source_item(target, self.hir)
+                {
+                    self.items.push(item);
+                }
+            }
             HirExpr::Match { arms, .. } => {
                 for arm in arms {
                     self.visit_scope(arm.scope);

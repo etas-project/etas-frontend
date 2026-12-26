@@ -139,6 +139,14 @@ impl Pass<ProjectContext> for CompleteTypedAnalysisReachabilityPass {
             changed = true;
             let mut body = Pipeline::new("frontend.type_body").pass(TypeCheckBodyPass);
             for unit in &added {
+                // ExtendTypeFactsPass still merges all newly reachable bodies
+                // in order, regardless of how their type deltas were obtained.
+                if let Some(artifact) =
+                    crate::session::fir_cache::restore_newly_reachable(context, *unit)
+                {
+                    manager.mark_artifact_ref_available(artifact);
+                    continue;
+                }
                 let unit = Some(UnitKey::new(BODY_UNIT_KIND, unit.0.into()));
                 let control = manager.run_nested_pipeline(&mut body, context, unit);
                 if control != PassControl::Continue {

@@ -105,8 +105,31 @@ impl<S: FrontendArtifactStore> super::FrontendSession<S> {
         previous: Option<&[u8]>,
         persist: bool,
     ) -> Result<(CheckResponse, Option<Vec<u8>>), FrontendSessionError> {
-        let cache =
-            super::fir_cache::EntryCache::prepare(&input, &self.std_registry, previous, persist);
+        self.check_entry_for_fir_incremental_profiled(
+            input,
+            collect_timing,
+            previous,
+            persist,
+            &etas_utils::ProfileHandle::disabled(),
+        )
+    }
+
+    /// Like [Self::check_entry_for_fir_incremental], with cache phase counters.
+    pub fn check_entry_for_fir_incremental_profiled(
+        &self,
+        input: ProjectInput,
+        collect_timing: bool,
+        previous: Option<&[u8]>,
+        persist: bool,
+        profile: &etas_utils::ProfileHandle,
+    ) -> Result<(CheckResponse, Option<Vec<u8>>), FrontendSessionError> {
+        let cache = super::fir_cache::EntryCache::prepare(
+            &input,
+            &self.std_registry,
+            previous,
+            persist,
+            profile,
+        );
         let writer = cache.as_ref().and_then(|cache| cache.writer.clone());
         let response = self.check_entry(input, collect_timing, true, cache)?;
         let snapshot = if response.output.checked.is_some()
@@ -141,7 +164,7 @@ impl<S: FrontendArtifactStore> super::FrontendSession<S> {
         let incremental = !parsed_source_reuse.is_empty()
             || fir_cache
                 .as_ref()
-                .is_some_and(|cache| !cache.previous.is_empty());
+                .is_some_and(|cache| cache.has_previous_bodies());
         let changed_sources = if incremental {
             input
                 .sources
