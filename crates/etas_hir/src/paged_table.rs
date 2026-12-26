@@ -4,6 +4,9 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::sync::OnceLock;
 
 const DEFAULT_PAGE: usize = 64;
+// Tiny rows already benefit from the outer entry frame. A zero decoded length
+// identifies inline bytes, so decoding them needs no second zstd context.
+const INLINE_BYTES: usize = 1024;
 const MAX_BYTES: usize = 512 * 1024 * 1024;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -27,7 +30,7 @@ impl<T: Serialize, const PAGE: usize> PagedTable<T, PAGE> {
         T: 'a,
     {
         let mut pages = Vec::with_capacity(rows.len().div_ceil(PAGE));
-        let mut compressor = zstd::bulk::Compressor::new(1).map_err(|e| e.to_string())?;
+        let mut compressor = None;
         let mut batch = Vec::with_capacity(PAGE);
         let mut raw = Vec::new();
         while rows.len() > 0 {
@@ -41,9 +44,21 @@ impl<T: Serialize, const PAGE: usize> PagedTable<T, PAGE> {
             if raw.len() > MAX_BYTES {
                 return Err("runtime layout page exceeds the artifact size limit".into());
             }
-            let data = compressor.compress(&raw).map_err(|e| e.to_string())?;
+            let (raw_len, data) = if raw.len() <= INLINE_BYTES {
+                (0, raw.clone())
+            } else {
+                let compressor = match &mut compressor {
+                    Some(c) => c,
+                    None => compressor
+                        .insert(zstd::bulk::Compressor::new(1).map_err(|e| e.to_string())?),
+                };
+                (
+                    raw.len() as u32,
+                    compressor.compress(&raw).map_err(|e| e.to_string())?,
+                )
+            };
             pages.push(Page {
-                raw_len: raw.len() as u32,
+                raw_len,
                 data: ByteBuffer(data),
                 decoded: OnceLock::new(),
             });
@@ -84,8 +99,11 @@ impl PageDecoder {
 
 impl<T: DeserializeOwned> Page<T> {
     fn decode<const PAGE: usize>(&self, decoder: &mut PageDecoder) -> Option<Box<[T]>> {
-        let len = self.raw_len as usize;
-        let raw = decoder.unpack(&self.data.0, len)?;
+        let raw = match self.raw_len {
+            0 if self.data.0.len() <= INLINE_BYTES => self.data.0.as_slice(),
+            0 => return None,
+            len => decoder.unpack(&self.data.0, len as usize)?,
+        };
         let (values, used): (Box<[T]>, _) =
             crate::with_hir_image_mode(crate::HirImageMode::Compiler, || {
                 let _operands = crate::hir::arguments::OperandScope::enter();
@@ -95,7 +113,7 @@ impl<T: DeserializeOwned> Page<T> {
                 )
             })
             .ok()?;
-        (used == len && values.len() <= PAGE).then_some(values)
+        (used == raw.len() && values.len() <= PAGE).then_some(values)
     }
 }
 
@@ -112,8 +130,15 @@ impl<T: DeserializeOwned, const PAGE: usize> PagedTable<T, PAGE> {
     }
 
     // Arenas also provide infallible indexing and iteration. Validate their
-    // pages at the load boundary without retaining the decoded objects.
+    // pages at the load boundary. Keep a single small page so the first lookup
+    // can reuse the rows already decoded by validation.
     pub(crate) fn validate(&self, valid: impl Fn(usize, &[T]) -> bool) -> Option<usize> {
+        if let [page] = self.pages.as_slice()
+            && page.raw_len == 0
+        {
+            let rows = self.page(0)?;
+            return (!rows.is_empty() && valid(0, rows)).then_some(rows.len());
+        }
         let mut decoder = PageDecoder::default();
         let mut len = 0usize;
         for (i, page) in self.pages.iter().enumerate() {
