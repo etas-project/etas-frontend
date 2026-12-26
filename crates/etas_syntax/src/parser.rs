@@ -8,6 +8,40 @@ pub fn parse_program(source: SourceFile) -> Parse<Program> {
     parse_source(&source, |parser| parser.program())
 }
 
+/// Dependency discovery only. Parse the same header grammar as a full
+/// program, leaving diagnostics and item parsing to the checked source pass.
+pub fn parse_header(source: &SourceFile) -> (Option<ModuleDecl>, Vec<ImportDecl>) {
+    let mut diagnostics = Vec::new();
+    let mut in_declaration = false;
+    let tokens = crate::lexer::lex_prefix(
+        source,
+        &mut diagnostics,
+        &|| Ok::<_, std::convert::Infallible>(()),
+        |kind| {
+            if in_declaration {
+                in_declaration = *kind != TokenKind::Punct(Punct::Semi);
+            } else if matches!(kind, TokenKind::Keyword(Keyword::Module | Keyword::Import)) {
+                in_declaration = true;
+            } else if !kind.is_trivia()
+                && !matches!(kind, TokenKind::Keyword(Keyword::Public | Keyword::Private))
+            {
+                return false;
+            }
+            true
+        },
+    )
+    .unwrap_or_else(|never| match never {});
+    Parser {
+        source,
+        cursor: Cursor::new(tokens.significant_tokens().cloned()),
+        diagnostics,
+        delimiters: Vec::new(),
+        record_expr_enabled: true,
+        body_budget: None,
+    }
+    .header()
+}
+
 pub fn parse_program_bounded<E>(
     source: &SourceFile,
     limits: BodyParseLimits,

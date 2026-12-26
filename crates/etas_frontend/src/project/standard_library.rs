@@ -15,10 +15,7 @@ use etas_types::{
 use super::instantiation::{self, InstantiationError, NativeGenericArgument, NativeInstantiation};
 use crate::{
     CheckedProgramData, StandardLibrary,
-    code::{
-        definition::{DefinitionCatalog, NativeTypeCorrespondence},
-        identity::{DefinitionOrigins, standard_package_key},
-    },
+    code::definition::{DefinitionCatalog, NativeTypeCorrespondence},
 };
 
 impl CheckedProgramData {
@@ -67,10 +64,17 @@ impl StandardLibrary {
         &self,
         consumer: &mut CheckedProgramData,
     ) -> Result<(), String> {
+        if consumer
+            .standard_library_requirements()
+            .executable_roots
+            .is_empty()
+        {
+            return Ok(());
+        }
         let _all = self.profile.span("std.consumer.public_abis", "std");
         let source = {
             let _phase = self.profile.span("std.consumer.body_catalog", "std");
-            catalog(self.program.clone())?
+            DefinitionCatalog::for_execution_profiled(&self.program, &self.profile)?
         };
         let target = {
             let _phase = self.profile.span("std.consumer.caller_catalog", "std");
@@ -208,7 +212,8 @@ impl StandardLibrary {
         // shared store, and its definition indices, when the ABI already exists.
         if interner.store().len() != consumer.type_store.len() {
             consumer.type_store = Arc::new(interner.into_store());
-            consumer.definition_catalog_cache = Arc::default();
+            consumer.definition_catalog_cache =
+                crate::code::definition::DefinitionCatalogCache::invalidated("abi_types");
         }
         Ok(())
     }
@@ -271,7 +276,8 @@ impl StandardLibrary {
                     .type_store
                     .is_checked_prefix_of(&prepared_owner.store))
         {
-            consumer.definition_catalog_cache = Arc::default();
+            consumer.definition_catalog_cache =
+                crate::code::definition::DefinitionCatalogCache::invalidated("invocation_types");
             consumer.type_store = prepared_owner.store;
         } else {
             drop(prepared_owner.store);
@@ -312,8 +318,8 @@ impl StandardLibrary {
         }
         calls.sort_by_key(|(site, _, _)| *site);
         let source = Arc::new(catalog(Arc::new(consumer.clone()))?);
-        let base_program = effects::import(&source, &self.program)?;
-        let target = catalog(base_program.clone())?;
+        let base_program = effects::import(&source, &self.program, &self.profile)?;
+        let target = DefinitionCatalog::for_execution_profiled(&base_program, &self.profile)?;
         let mut correspondence =
             NativeTypeCorrespondence::build(&source, &target).map_err(|e| e.to_string())?;
         // Callback actions may carry caller-owned selectors that do not appear
@@ -717,7 +723,8 @@ impl StandardLibrary {
         program.reflection_targets = reflection_targets;
         program.foreign_type_bindings = Arc::new(foreign_type_bindings);
         program.type_store = prepared.store;
-        program.definition_catalog_cache = Arc::default();
+        program.definition_catalog_cache =
+            crate::code::definition::DefinitionCatalogCache::invalidated("consumer_bindings");
         program.native_instantiations = prepared.plan;
         owner::prepare(
             consumer,
@@ -768,13 +775,5 @@ impl etas_utils::PipelineExecutionControl for Continue {
 }
 
 pub(crate) fn catalog(program: crate::CheckedProgram) -> Result<DefinitionCatalog, String> {
-    let origins = DefinitionOrigins {
-        source_modules: DefinitionOrigins::checked_source_modules(&program)
-            .map_err(|e| e.to_string())?,
-        standard_package: standard_package_key(&program.std_registry).map_err(|e| e.to_string())?,
-        external_definitions: DefinitionOrigins::checked_external_definitions(&program)
-            .map_err(|e| e.to_string())?,
-    };
-    DefinitionCatalog::build_for_execution(program, &origins, Default::default())
-        .map_err(|e| e.to_string())
+    DefinitionCatalog::for_execution(&program)
 }

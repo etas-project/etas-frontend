@@ -741,8 +741,17 @@ pub(crate) fn prepare_from_targets(
             other => other,
         })?;
     }
+    // Preserve the checked arena and its requirement proofs if preparation
+    // only interned existing layouts. Identity includes nominal and binder keys.
+    let store = if types.store.len() == interner.store().len()
+        && types.store.is_checked_prefix_of(interner.store())
+    {
+        types.store.clone()
+    } else {
+        Arc::new(interner.into_store())
+    };
     Ok(PreparedInstantiations {
-        store: Arc::new(interner.into_store()),
+        store,
         plan: Arc::new(plan),
         method_bodies,
         foreign_methods,

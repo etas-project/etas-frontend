@@ -18,6 +18,13 @@ pub enum FrontendSessionStore {
 impl FrontendSessionStore {
     pub fn from_options(options: &FrontendSessionOptions) -> CacheResult<Self> {
         match &options.cache {
+            #[cfg(feature = "disk-cache")]
+            FrontendCacheConfig::Disk {
+                access: DiskCacheAccess::Disabled,
+                ..
+            } => Ok(Self::Memory(MemoryArtifactStore::with_byte_budget(
+                options.memory_cache_byte_budget,
+            ))),
             FrontendCacheConfig::MemoryOnly => Ok(Self::Memory(
                 MemoryArtifactStore::with_byte_budget(options.memory_cache_byte_budget),
             )),

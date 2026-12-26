@@ -37,6 +37,6 @@ pub use etas_core::{
 pub use format::{BodyFormatError, BodyFormatOptions, ControlledBodyFormatError};
 pub use lexer::lex;
 pub use parse::Parse;
-pub use parser::{parse_body_contents, parse_program, parse_program_bounded};
+pub use parser::{parse_body_contents, parse_header, parse_program, parse_program_bounded};
 pub use token::{CommentKind, Keyword, Punct, Token, TokenKind, TokenStream};
 pub use trivia::{Trivia, TriviaKind};

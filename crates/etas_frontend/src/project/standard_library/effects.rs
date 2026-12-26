@@ -5,8 +5,9 @@ use super::*;
 pub(super) fn import(
     caller: &Arc<DefinitionCatalog>,
     program: &Arc<CheckedProgramData>,
+    profile: &etas_utils::ProfileHandle,
 ) -> Result<Arc<CheckedProgramData>, String> {
-    let target = catalog(program.clone())?;
+    let target = DefinitionCatalog::for_execution_profiled(program, profile)?;
     let mut known = program
         .effect_registry
         .tags()
@@ -17,8 +18,8 @@ pub(super) fn import(
                 .map_err(|e| e.to_string())
         })
         .collect::<Result<std::collections::BTreeMap<_, _>, _>>()?;
-    let mut registry = program.effect_registry.as_ref().clone();
-    let mut bindings = program.foreign_type_bindings.as_ref().clone();
+    let mut registry = program.effect_registry.clone();
+    let mut bindings = program.foreign_type_bindings.clone();
     let mut tags = std::collections::BTreeMap::new();
     for tag in caller.checked_program().effect_registry.tags() {
         let identity = caller
@@ -27,9 +28,9 @@ pub(super) fn import(
         let target_tag = if let Some(target) = known.get(identity) {
             *target
         } else {
-            let target = registry
+            let target = Arc::make_mut(&mut registry)
                 .register_carried_effect(tag, format!("$etas.effect.{}", identity.fingerprint()));
-            bindings
+            Arc::make_mut(&mut bindings)
                 .bind_effect(caller, tag.id, target)
                 .map_err(|e| e.to_string())?;
             known.insert(identity.clone(), target);
@@ -39,16 +40,29 @@ pub(super) fn import(
     }
     let source = &caller.checked_program().effect_registry;
     for (action, name) in source.action_identities() {
-        registry.register_carried_action(
-            tags[&action.tag],
-            name,
-            source
-                .action_selectors(&action)
-                .ok_or("carried action has no checked selector shape")?,
-        );
+        let tag = tags[&action.tag];
+        let selectors = source
+            .action_selectors(&action)
+            .ok_or("carried action has no checked selector shape")?;
+        let owner = registry
+            .tag_name(tag)
+            .ok_or("missing carried action owner")?;
+        if registry
+            .action_by_name(&format!("{owner}.{name}"))
+            .is_none()
+        {
+            Arc::make_mut(&mut registry).register_carried_action(tag, name, selectors);
+        }
+    }
+    if Arc::ptr_eq(&registry, &program.effect_registry) {
+        return Ok(program.clone());
     }
     let mut result = program.as_ref().clone();
-    result.effect_registry = Arc::new(registry);
-    result.foreign_type_bindings = Arc::new(bindings);
+    // The linked registry and foreign identities are local to this consumer.
+    // Never append this revision to the shared SDK's cache.
+    result.definition_catalog_cache =
+        crate::code::definition::DefinitionCatalogCache::invalidated("effect_bindings");
+    result.effect_registry = registry;
+    result.foreign_type_bindings = bindings;
     Ok(Arc::new(result))
 }

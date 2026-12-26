@@ -303,9 +303,9 @@ impl etas_core::memory::RetainedSize for ArchivedPrefix {
     }
 }
 
-/// Populated on demand for an already checked program. A mutable compiler
-/// store continues to use its interner and its explicit inference index.
-#[derive(Debug, Default)]
+/// Shared only by clones of this arena. Structural mutation invalidates the
+/// local handle. In-flight Effect substitutions have a separate suffix.
+#[derive(Clone, Debug, Default)]
 struct CheckedTypeLookup(std::sync::OnceLock<Arc<TypePrefixIndex>>);
 
 impl etas_core::memory::RetainedSize for CheckedTypeLookup {
@@ -327,6 +327,9 @@ pub struct TypeLookupIndex {
 
 #[derive(Debug, Clone, Default, etas_core::RetainedSize)]
 struct TypePrefixIndex {
+    // One immutable index for the common prefix, plus private suffix maps.
+    // Never retain the checked program or a chain of historical revisions.
+    inherited: Option<Arc<TypePrefixIndex>>,
     base: Option<SharedTypeBase>,
     first: HashMap<u64, TypeId>,
     collisions: HashMap<u64, Vec<TypeId>>,
@@ -339,9 +342,8 @@ impl TypeLookupIndex {
             prefix: store
                 .checked_lookup
                 .0
-                .get()
-                .cloned()
-                .unwrap_or_else(|| Arc::new(TypePrefixIndex::new(store))),
+                .get_or_init(|| Arc::new(TypePrefixIndex::new(store)))
+                .clone(),
             materializing: false,
             appended: Default::default(),
         }
@@ -350,12 +352,6 @@ impl TypeLookupIndex {
     /// Share the frozen index with substitutions that validate callable
     /// signatures and host values in the same checked program.
     pub fn for_checked(store: &TypeStore) -> Self {
-        if store.specializations.is_none() {
-            store
-                .checked_lookup
-                .0
-                .get_or_init(|| Arc::new(TypePrefixIndex::new(store)));
-        }
         Self::new(store)
     }
 
@@ -386,6 +382,9 @@ impl TypeLookupIndex {
     /// types, including their canonical identities, must remain unchanged.
     pub fn include_appended_types(&mut self, store: &TypeStore) {
         if self.prefix.indexed_len < store.len() {
+            if Arc::get_mut(&mut self.prefix).is_none() && self.prefix.inherited.is_none() {
+                self.prefix = Arc::new(TypePrefixIndex::extend(self.prefix.clone()));
+            }
             Arc::make_mut(&mut self.prefix).include_appended_types(store);
         }
     }
@@ -413,6 +412,7 @@ impl TypeLookupIndex {
 impl TypePrefixIndex {
     fn new(store: &TypeStore) -> Self {
         let mut index = Self {
+            inherited: None,
             base: store.base.clone(),
             first: HashMap::with_capacity(store.len() - store.base_len()),
             collisions: HashMap::new(),
@@ -422,8 +422,20 @@ impl TypePrefixIndex {
         index
     }
 
+    fn extend(index: Arc<Self>) -> Self {
+        if index.inherited.is_some() || Arc::strong_count(&index) == 1 {
+            return Arc::unwrap_or_clone(index);
+        }
+        Self {
+            base: index.base.clone(),
+            indexed_len: index.indexed_len,
+            inherited: Some(index),
+            ..Default::default()
+        }
+    }
+
     fn include_appended_types(&mut self, store: &TypeStore) {
-        let end = store.len();
+        let end = store.prefix_len();
         for index in self.indexed_len..end {
             let id = TypeId(index as u32);
             if store.nominal_identity(id).is_some() || store.parameter_identity(id).is_some() {
@@ -444,6 +456,13 @@ impl TypePrefixIndex {
     }
 
     fn local(&self, store: &TypeStore, ty: &Type, key: u64) -> Option<TypeId> {
+        if let Some(id) = self
+            .inherited
+            .as_ref()
+            .and_then(|prefix| prefix.local(store, ty, key))
+        {
+            return Some(id);
+        }
         let first = *self.first.get(&key)?;
         if store.get(first) == Some(ty) {
             return Some(first);
@@ -475,6 +494,12 @@ impl TypePrefixIndex {
     }
 
     fn remove(&mut self, key: u64, id: TypeId) {
+        if let Some(prefix) = &mut self.inherited
+            && (id.0 as usize) < prefix.indexed_len
+        {
+            Arc::make_mut(prefix).remove(key, id);
+            return;
+        }
         if self.first.get(&key) == Some(&id) {
             if let Some(next) = self.collisions.get_mut(&key).and_then(Vec::pop) {
                 self.first.insert(key, next);
@@ -509,7 +534,11 @@ impl Clone for TypeStore {
         let mut types = self.types.clone();
         types.extend(self.derived_types().cloned());
         Self {
-            checked_lookup: Default::default(),
+            checked_lookup: if self.specializations.is_none() {
+                self.checked_lookup.clone()
+            } else {
+                Default::default()
+            },
             specializations: None,
             types,
             archived_prefix: self.archived_prefix.clone(),
@@ -529,8 +558,8 @@ impl TypeStore {
 
     pub(super) fn existing_structural_type(&self, ty: &Type) -> Option<TypeId> {
         match self.checked_lookup.0.get() {
-            Some(index) => index.get(self, ty),
-            None => self
+            Some(index) if self.specializations.is_none() => index.get(self, ty),
+            _ => self
                 .iter()
                 .find_map(|(id, candidate)| (candidate == ty).then_some(id)),
         }
@@ -538,7 +567,6 @@ impl TypeStore {
 
     pub(crate) fn begin_specializations(&mut self, limit: usize) {
         self.detach_prefix();
-        self.checked_lookup.0.take();
         assert!(self.specializations.is_none());
         self.specializations = Some(Box::new(Specializations::new(
             limit.min(u32::MAX as usize - self.len()),
@@ -549,6 +577,13 @@ impl TypeStore {
         if let Some(derived) = self.specializations.take() {
             self.types
                 .extend((0..derived.len()).map(|i| derived.get(i).unwrap().clone()));
+            if derived.len() > 0
+                && let Some(index) = self.checked_lookup.0.take()
+            {
+                let mut index = TypePrefixIndex::extend(index);
+                index.include_appended_types(self);
+                self.checked_lookup.0 = Arc::new(index).into();
+            }
         }
     }
 
@@ -679,6 +714,24 @@ impl TypeStore {
             .unwrap_or_default();
         identities.extend(self.parameter_identities.clone());
         identities
+    }
+
+    /// Length of the checked prefix whose index is shared with another
+    /// revision. No identity claim is made for the caller-specific suffix.
+    pub fn shared_index_prefix_len(&self) -> usize {
+        self.checked_lookup
+            .0
+            .get()
+            .map_or(self.base_len(), |index| {
+                if Arc::strong_count(index) > 1 {
+                    index.indexed_len
+                } else {
+                    index
+                        .inherited
+                        .as_ref()
+                        .map_or(self.base_len(), |base| base.indexed_len)
+                }
+            })
     }
 
     pub fn base_len(&self) -> usize {
@@ -981,6 +1034,12 @@ impl TypeInterner {
     /// Extend a checked revision without duplicating its type nodes. Repeated
     /// links copy only the local suffix and keep the original flat owner.
     pub fn from_checked_store(owner: &Arc<TypeStore>) -> Self {
+        if owner.specializations.is_none() {
+            owner
+                .checked_lookup
+                .0
+                .get_or_init(|| Arc::new(TypePrefixIndex::new(owner)));
+        }
         if owner.archived_prefix.is_some()
             || owner.specializations.is_some()
             || owner.types.is_empty()
@@ -989,6 +1048,7 @@ impl TypeInterner {
         }
         Self::from_store(TypeStore {
             base: owner.base.clone(),
+            checked_lookup: owner.checked_lookup.clone(),
             archived_prefix: Some(ArchivedPrefix::new(owner.clone(), owner.types.len())),
             nominal_identities: owner.nominal_identities.clone(),
             parameter_identities: owner.parameter_identities.clone(),
@@ -999,7 +1059,12 @@ impl TypeInterner {
 
     pub fn from_store(mut store: TypeStore) -> Self {
         store.finish_specializations();
-        let types = TypePrefixIndex::new(&store);
+        let types = store
+            .checked_lookup
+            .0
+            .take()
+            .map(TypePrefixIndex::extend)
+            .unwrap_or_else(|| TypePrefixIndex::new(&store));
         let canonical_nominals = store
             .nominal_identities()
             .into_iter()
@@ -1131,7 +1196,9 @@ impl TypeInterner {
     pub fn store(&self) -> &TypeStore {
         &self.store
     }
-    pub fn into_store(self) -> TypeStore {
+    pub fn into_store(mut self) -> TypeStore {
+        self.types.indexed_len = self.store.len();
+        self.store.checked_lookup.0 = Arc::new(self.types).into();
         self.store
     }
 }

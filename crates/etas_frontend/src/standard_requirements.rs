@@ -122,7 +122,8 @@ impl CheckedProgramData {
 
     pub fn requires_definition_catalog(&self) -> bool {
         // An archived executable can answer this without restoring call sites.
-        StandardLibraryRequirements::definition_catalog(&self.types).is_some()
+        !self.types.reflections.is_empty()
+            || StandardLibraryRequirements::dynamic_catalog(&self.types).is_some()
     }
 
     pub fn requires_executable_standard_library(&self) -> bool {
@@ -153,9 +154,20 @@ impl StandardLibraryRequirements {
             .filter(|id| id.as_method().is_none() || source.item_owner(id).is_some())
     }
 
-    fn definition_catalog(types: &etas_types::TypeFacts) -> Option<StandardLibraryCatalogReason> {
+    // Static targets are resolved by the consumer's own checked catalog,
+    // including external declarations from its authenticated descriptor sets.
+    // Only values whose concrete declaration is decided at run time can
+    // require arbitrary additional SDK bodies.
+    fn dynamic_catalog(types: &etas_types::TypeFacts) -> Option<StandardLibraryCatalogReason> {
         use etas_std::intrinsic::runtime::{AGENT_STEP, TOOL_INVOKE, TOOL_REFERENCE};
-        if !types.reflections.is_empty() {
+        use etas_types::CheckedReflectionTarget;
+        if types.reflections.values().any(|fact| {
+            matches!(
+                fact.target,
+                CheckedReflectionTarget::CallableValue { .. }
+                    | CheckedReflectionTarget::AgentValue { .. }
+            )
+        }) {
             Some(StandardLibraryCatalogReason::Reflection)
         } else if !types.agent_inferences.is_empty()
             || types
@@ -217,7 +229,7 @@ impl StandardLibraryRequirements {
             referenced_symbols.insert(call.symbol);
             executable_roots.insert(call.callable.clone());
         }
-        let mut catalog_reason = Self::definition_catalog(types)
+        let mut catalog_reason = Self::dynamic_catalog(types)
             .or_else(|| (!types.definition_operations.is_empty()).then_some(DefinitionOperation))
             .or_else(|| (!types.action_calls.is_empty()).then_some(Action));
         let mut aliases = BTreeMap::new();
@@ -238,6 +250,10 @@ impl StandardLibraryRequirements {
         required_methods.extend(types.value_equality_dependencies(store));
         executable_roots.extend(required_methods.iter().cloned().map(CallableId::method));
         let generic_witnesses = if types.definition_operations.is_empty()
+            && types
+                .methods
+                .entries()
+                .any(|method| matches!(method.target, MethodTarget::External { .. }))
             && (!types.generic_instantiations.is_empty()
                 || types
                     .checked_method_calls

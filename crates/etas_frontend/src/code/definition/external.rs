@@ -104,7 +104,13 @@ impl DefinitionCatalog {
             .checked
             .standard_library
             .as_ref()
-            .map(|library| library.descriptors.clone());
+            .map(|library| library.descriptors.clone())
+            .or_else(|| {
+                self.checked
+                    .standard_library_interface
+                    .as_ref()
+                    .map(|interface| interface.descriptors.clone())
+            });
         for set in self
             .checked
             .external_definition_origins()

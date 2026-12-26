@@ -3,7 +3,7 @@
 use super::LibraryHirImage;
 use crate::project::CheckedSemanticDependencies;
 use etas_hir::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
 #[derive(Clone, Debug)]
@@ -14,11 +14,11 @@ pub struct LibrarySlicePlan {
 
 #[derive(Default)]
 struct Nodes {
-    expressions: BTreeSet<HirExprId>,
-    blocks: BTreeSet<HirBlockId>,
-    statements: BTreeSet<HirStmtId>,
-    patterns: BTreeSet<HirPatId>,
-    arms: BTreeSet<HirHandlerArmId>,
+    expressions: HashSet<HirExprId>,
+    blocks: HashSet<HirBlockId>,
+    statements: HashSet<HirStmtId>,
+    patterns: HashSet<HirPatId>,
+    arms: HashSet<HirHandlerArmId>,
 }
 impl<'v, 'h> HirVisitor<'v, 'h> for Nodes {
     fn enter_expr(&mut self, node: ExprView<'v, 'h>) {
@@ -148,7 +148,7 @@ impl LibraryHirImage {
                 | ScopeOwner::MatchArm(expression) => nodes.expressions.contains(&expression),
             })
             .map(|scope| scope.id)
-            .collect::<BTreeSet<_>>();
+            .collect::<HashSet<_>>();
         let mut pending = scopes.iter().copied().collect::<Vec<_>>();
         while let Some(scope) = pending.pop() {
             if let Some(parent) = program.scopes.get(scope).and_then(|scope| scope.parent)
@@ -190,7 +190,7 @@ impl LibraryHirImage {
             .syntax_to_hir
             .keys()
             .copied()
-            .collect::<BTreeSet<_>>();
+            .collect::<HashSet<_>>();
         let mut pending = syntax.iter().copied().collect::<Vec<_>>();
         while let Some(node) = pending.pop() {
             if let Some(parent) = sources.syntax_nodes.get(&node).and_then(|node| node.parent)
@@ -436,9 +436,19 @@ impl LibraryHirImage {
         let closure = image
             .semantic_dependencies
             .execution_closure(definitions.iter().copied());
-        Arc::make_mut(&mut image.semantic_dependencies)
-            .edges
-            .retain(|node, _| closure.contains(node));
+        // The checked object index usually owns the complete graph. Clone
+        // only reachable edges instead of copying and retiring the whole SDK.
+        if let Some(graph) = Arc::get_mut(&mut image.semantic_dependencies) {
+            graph.edges.retain(|node, _| closure.contains(node));
+        } else {
+            let edges = &image.semantic_dependencies.edges;
+            image.semantic_dependencies = Arc::new(CheckedSemanticDependencies {
+                edges: closure
+                    .into_iter()
+                    .filter_map(|node| edges.get(&node).map(|targets| (node, targets.clone())))
+                    .collect(),
+            });
+        }
         image
     }
 }

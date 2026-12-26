@@ -90,7 +90,12 @@ impl FrontendDiskArtifactStore {
         namespace: CacheNamespace,
         access: DiskCacheAccess,
     ) -> CacheResult<Self> {
-        let disk = DiskArtifactStore::open_with_policy(
+        let open = if access.can_write() {
+            DiskArtifactStore::open_with_policy
+        } else {
+            DiskArtifactStore::open_read_only_with_policy
+        };
+        let disk = open(
             root,
             DiskArtifactStoreOptions {
                 compiler_version: FRONTEND_COMPILER_VERSION.to_owned(),

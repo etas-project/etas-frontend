@@ -145,7 +145,6 @@ impl FrontendSession<FrontendSessionStore> {
         options: FrontendSessionOptions,
         std_registry: Arc<etas_std::StdRegistry>,
     ) -> Result<Self, FrontendSessionError> {
-        FrontendSessionStore::from_options(&options).map_err(cache_error)?;
         Ok(Self {
             next_project: 0,
             projects: HashMap::new(),

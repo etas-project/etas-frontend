@@ -1908,9 +1908,7 @@ impl CheckedProgramData {
     /// backend. Linked library bodies remain available for lowering.
     pub fn prepare_for_fir(&mut self) {
         self.toolchain_base = None;
-        self.definition_catalog_cache = Default::default();
-        self.release_parsed_sources();
-        self.release_inference_for_fir(false);
+        crate::code::definition::DefinitionCatalogCache::handoff_for_fir(self);
     }
 
     /// The executable image supplies method targets, dictionaries and packing instructions.

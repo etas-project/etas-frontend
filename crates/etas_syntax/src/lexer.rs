@@ -23,12 +23,28 @@ pub(crate) fn lex_with_checkpoint<E>(
     diagnostics: &mut Vec<Diagnostic>,
     checkpoint: &impl Fn() -> Result<(), E>,
 ) -> Result<TokenStream, E> {
+    lex_prefix(source, diagnostics, checkpoint, |_| true)
+}
+
+// The header parser needs only the first token of the next declaration.
+// Keep comments, strings, whitespace and UTF-8 handling in the normal lexer.
+pub(crate) fn lex_prefix<E>(
+    source: &SourceFile,
+    diagnostics: &mut Vec<Diagnostic>,
+    checkpoint: &impl Fn() -> Result<(), E>,
+    mut keep_going: impl FnMut(&TokenKind) -> bool,
+) -> Result<TokenStream, E> {
     checkpoint()?;
     let text = source.text();
-    let mut tokens = Vec::new();
+    let mut tokens: Vec<Token> = Vec::new();
     let mut offset = 0;
 
     while offset < text.len() {
+        if let Some(token) = tokens.last()
+            && !keep_going(&token.kind)
+        {
+            break;
+        }
         checkpoint()?;
         let rest = &text[offset..];
         let Some(ch) = rest.chars().next() else {
@@ -255,7 +271,7 @@ pub(crate) fn lex_with_checkpoint<E>(
         });
     }
 
-    let eof = Span::empty(source.id, TextSize::new(text.len()));
+    let eof = Span::empty(source.id, TextSize::new(offset));
     tokens.push(Token {
         kind: TokenKind::Eof,
         span: eof,

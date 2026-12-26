@@ -5,14 +5,7 @@ use crate::parser::Parser;
 impl Parser<'_> {
     pub(crate) fn program(&mut self) -> Program {
         let start = self.cursor.peek().span;
-        let module = self
-            .cursor
-            .at_keyword(Keyword::Module)
-            .then(|| self.module_decl());
-        let mut imports = Vec::new();
-        while self.at_import_decl_start() {
-            imports.push(self.import_decl());
-        }
+        let (module, imports) = self.header();
 
         let mut items = Vec::new();
         while !self.cursor.at_eof() {
@@ -28,6 +21,19 @@ impl Parser<'_> {
             items,
             span: start.cover(end),
         }
+    }
+
+    pub(crate) fn header(&mut self) -> (Option<ModuleDecl>, Vec<ImportDecl>) {
+        let module = self
+            .cursor
+            .at_keyword(Keyword::Module)
+            .then(|| self.module_decl());
+        let mut imports = Vec::new();
+        while self.at_import_decl_start() {
+            imports.push(self.import_decl());
+        }
+
+        (module, imports)
     }
 
     pub(crate) fn module_decl(&mut self) -> ModuleDecl {

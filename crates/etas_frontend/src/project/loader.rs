@@ -205,16 +205,12 @@ impl<L: SourceLoader> ProjectSourceLoader<L> {
 
     fn discover(&self, path: PathBuf) -> io::Result<DiscoveredFile> {
         let (path, source) = self.read_source(path)?;
-        let parsed = etas_syntax::parse_program(source.clone()).value;
+        let (module, imports) = etas_syntax::parse_header(&source);
         Ok(DiscoveredFile {
             path,
             source,
-            module: parsed
-                .module
-                .as_ref()
-                .map(|m| ModulePath::from_ast(&m.path)),
-            imports: parsed
-                .imports
+            module: module.as_ref().map(|m| ModulePath::from_ast(&m.path)),
+            imports: imports
                 .iter()
                 .flat_map(|i| import_module_candidates(&i.tree))
                 .collect(),

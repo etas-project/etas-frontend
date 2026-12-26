@@ -528,7 +528,7 @@ impl LibraryHirImage {
     }
 
     pub fn from_checked_objects(
-        shared: &[u8],
+        shared: impl AsRef<[u8]>,
         index: &LibraryObjectIndex,
         modules: impl IntoIterator<Item = impl AsRef<[u8]>>,
         definitions: &BTreeSet<HirItemId>,
@@ -536,8 +536,11 @@ impl LibraryHirImage {
     ) -> Result<Self, LibraryHirImageError> {
         let mut image = {
             let _phase = profile.span("std.decode_shared_object", "std");
-            Self::decode_prepared(shared)?
+            Self::decode_prepared(shared.as_ref())?
         };
+        // The decoder owns its result. Let callers move the verified buffers
+        // in and retire the last pack reference before building HIR indices.
+        drop(shared);
         image.semantic_dependencies = index.dependencies.clone();
         image.declarations = index.declarations.clone();
         image.methods = index.methods.clone();
