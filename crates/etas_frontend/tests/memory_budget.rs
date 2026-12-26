@@ -136,7 +136,7 @@ fn zero_and_small_cache_budgets_preserve_last_good_and_recompute_evicted_facts()
             assert!(weak.upgrade().is_none());
             assert!(session.memory_usage(project).is_none());
             drop(session);
-            if disk {
+            if mode == 1 {
                 std::fs::remove_dir_all(root).unwrap();
             }
         }
