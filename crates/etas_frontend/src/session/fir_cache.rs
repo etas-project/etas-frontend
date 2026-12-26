@@ -133,6 +133,14 @@ pub(crate) struct EntryCache {
     pub(super) writer: Option<Arc<OnceLock<Vec<u8>>>>,
 }
 
+impl ProjectInput {
+    /// Check before prefetching a previous snapshot, using the same source
+    /// budget as the one-shot FIR entry checker.
+    pub fn supports_fir_snapshot(&self) -> bool {
+        self.sources.iter().map(|s| s.text.len()).sum::<usize>() <= SOURCE_BUDGET
+    }
+}
+
 impl EntryCache {
     pub(super) fn has_previous_bodies(&self) -> bool {
         !self.previous.is_empty()
@@ -145,14 +153,7 @@ impl EntryCache {
         persist: bool,
         profile: &ProfileHandle,
     ) -> Option<Self> {
-        if (!persist && previous.is_none())
-            || input
-                .sources
-                .iter()
-                .map(|source| source.text.len())
-                .sum::<usize>()
-                > SOURCE_BUDGET
-        {
+        if (!persist && previous.is_none()) || !input.supports_fir_snapshot() {
             return None;
         }
         let mut timings = Timings {
@@ -161,7 +162,7 @@ impl EntryCache {
         };
         let start = timings.start();
         let identity = (
-            "etas.frontend.fir-entry.v3",
+            "etas.frontend.fir-entry.v4",
             crate::artifact::FRONTEND_COMPILER_VERSION,
             frontend_std_version(registry),
             input.options.canonical_options_fingerprint(),
@@ -290,7 +291,7 @@ impl EntryCache {
             return None;
         }
         let body = self.timings.decode::<Arc<BodyTypeOutput>>(&bytes.0)?;
-        if !context.type_environment.as_ref()?.accepts(&body) {
+        if !context.type_environment.as_ref()?.can_reuse(&body) {
             return None;
         }
         if self.writer.is_some() {

@@ -277,7 +277,7 @@ pub fn collect_expr<E>(
                 };
                 let base_ty = super::field::agent_field_base(ctx, base_ty, receiver, &field, span);
                 let hint = super::field::declared_field_hint(ctx, base_ty, &field, span);
-                if hint.is_none() && super::method_call::has_bindable_method(ctx, &field) {
+                if hint.is_none() && super::method_call::has_bindable_method(ctx, base_ty, &field) {
                     let output = super::method_call::collect_bound_method(
                         ctx,
                         expr,
@@ -993,7 +993,7 @@ fn collect_path<E>(
                     let hint = super::field::declared_field_hint(ctx, current, member, path.span());
                     if member_index + 1 == partial.remaining.len()
                         && hint.is_none()
-                        && super::method_call::has_bindable_method(ctx, member)
+                        && super::method_call::has_bindable_method(ctx, current, member)
                     {
                         let output = super::method_call::collect_bound_method(
                             ctx,

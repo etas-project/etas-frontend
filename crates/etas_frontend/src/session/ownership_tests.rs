@@ -583,3 +583,95 @@ fn fir_entry_cache_reuses_impl_methods_when_typed_reachability_expands() {
         previous = Some(snapshot.unwrap());
     }
 }
+
+#[test]
+fn editing_an_impl_signature_rechecks_its_callers_on_the_matching_receiver() {
+    let mut source = String::from(
+        "type Row = { value:i32 }; type Other = { value:i32 };
+        impl Row { flow read(self, PARAMS) -> i32 { return x; }",
+    );
+    for i in 0..30 {
+        source.push_str(&format!(
+            "flow next{i}(self) -> i32 {{return self.value + {i};}}"
+        ));
+    }
+    source.push_str(
+        "} impl Other { flow read(self, x:i32, y:i32) -> i32 { return y; } }
+        flow keep(r:Other) -> i32 { return r.read(x=1, y=2); }
+        flow main() -> i32 { let r = Row { value=0 }; let o = Other { value=0 };
+        var sum:i32 = keep(o) + r.read(x=5, y=7);",
+    );
+    for i in 0..30 {
+        source.push_str(&format!("sum = sum + r.next{i}();"));
+    }
+    source.push_str("return sum; }");
+    let input = |params| {
+        let mut input =
+            ProjectInput::single_source(SourceInput::anonymous(source.replace("PARAMS", params)));
+        input.options.execution_target = crate::ExecutionTarget::Abc;
+        input
+    };
+    let initial = input("x:i32,y:i32");
+    let edited = input("y:i32,x:i32");
+    let (first, previous) = FrontendSession::new()
+        .check_entry_for_fir_incremental(initial.clone(), false, None, true)
+        .unwrap();
+    assert_eq!(
+        first.body_counts.type_checked, 34,
+        "{:?}",
+        first.output.diagnostics
+    );
+    let (warm, _) = FrontendSession::new()
+        .check_entry_for_fir_incremental(edited.clone(), false, Some(&previous.unwrap()), false)
+        .unwrap();
+    let cold = FrontendSession::new()
+        .check_entry_for_fir(edited.clone(), false)
+        .unwrap();
+    let compare = |warm: &crate::CheckResponse, cold: &crate::CheckResponse| {
+        assert_eq!(
+            warm.body_counts.type_checked, 2,
+            "{:?}",
+            warm.output.diagnostics
+        );
+        assert_eq!(warm.body_counts.type_reused, 32);
+        let facts = |result: &crate::CheckResponse| {
+            let program = result.output.checked.as_ref().expect("checked");
+            bincode::serde::encode_to_vec(
+                (&program.types, &program.type_store),
+                bincode::config::standard(),
+            )
+            .unwrap()
+        };
+        assert_eq!(facts(warm), facts(cold));
+    };
+    compare(&warm, &cold);
+
+    let mut session = FrontendSession::new();
+    let project = session.open_project(initial);
+    session
+        .check(project, CheckRequest::full_project())
+        .unwrap();
+    session
+        .apply_changes(
+            project,
+            ProjectChangeSet {
+                revision: ProjectRevision(1),
+                source_changes: vec![SourceChange::Replace {
+                    source: SourceId(0),
+                    version: SourceVersion(1),
+                    text: edited.sources[0].text.clone(),
+                }],
+                dependency_overlay_changes: vec![],
+                environment_change: None,
+                option_changes: vec![],
+            },
+        )
+        .unwrap();
+    let warm = session.check(project, CheckRequest::incremental()).unwrap();
+    let mut clean = FrontendSession::new();
+    let project = clean.open_project(edited);
+    compare(
+        &warm,
+        &clean.check(project, CheckRequest::full_project()).unwrap(),
+    );
+}

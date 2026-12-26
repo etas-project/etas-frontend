@@ -28,6 +28,7 @@ pub(crate) fn run_with_checkpoint<E>(
     };
     let facts = Arc::new(std::mem::take(&mut ctx.signature_facts));
     let base = crate::SignatureEnvironment {
+        track_methods: false,
         types: crate::ty::SharedTypeBase::new(std::mem::take(&mut ctx.interner).into_store()),
         specs: Arc::new(crate::SpecFacts::from(facts.as_ref())),
         facts,

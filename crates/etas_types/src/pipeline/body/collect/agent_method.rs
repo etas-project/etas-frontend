@@ -48,11 +48,19 @@ pub fn receiver_component<E>(
     ctx: &BodyCollectContext<'_, '_, E>,
     receiver: HirExprId,
 ) -> Option<TypeId> {
+    known_receiver_type(ctx, receiver).and_then(|ty| {
+        ctx.ctx
+            .agent_signature(ty)
+            .map(|signature| signature.component)
+    })
+}
+
+pub(super) fn known_receiver_type<E>(
+    ctx: &BodyCollectContext<'_, '_, E>,
+    receiver: HirExprId,
+) -> Option<TypeId> {
     if let Some(ty) = ctx.state.provisional.expr_types.get(&receiver) {
-        return ctx
-            .ctx
-            .agent_signature(*ty)
-            .map(|signature| signature.component);
+        return Some(*ty);
     }
     let HirExpr::Path(path) = ctx.ctx.hir.exprs.get(receiver)? else {
         return None;
@@ -60,10 +68,10 @@ pub fn receiver_component<E>(
     let ResolveResult::Resolved(symbol) = path.resolution else {
         return None;
     };
-    symbol_component(ctx, symbol)
+    symbol_type(ctx, symbol)
 }
 
-fn symbol_component<E>(
+fn symbol_type<E>(
     ctx: &BodyCollectContext<'_, '_, E>,
     symbol: etas_hir::SymbolId,
 ) -> Option<TypeId> {
@@ -78,10 +86,7 @@ fn symbol_component<E>(
         SymbolTypeFact::Param { ty }
         | SymbolTypeFact::Local { ty, .. }
         | SymbolTypeFact::Value { ty }
-        | SymbolTypeFact::TopLevelLet { ty, .. } => ctx
-            .ctx
-            .agent_signature(*ty)
-            .map(|signature| signature.component),
+        | SymbolTypeFact::TopLevelLet { ty, .. } => Some(*ty),
         _ => None,
     }
 }
@@ -124,7 +129,12 @@ pub fn collect_agent_path_call<E>(
     let name = name.clone();
     let Some(component) = partial
         .resolved_prefix
-        .and_then(|symbol| symbol_component(ctx, symbol))
+        .and_then(|symbol| symbol_type(ctx, symbol))
+        .and_then(|ty| {
+            ctx.ctx
+                .agent_signature(ty)
+                .map(|signature| signature.component)
+        })
     else {
         return Ok(None);
     };

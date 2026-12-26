@@ -45,6 +45,7 @@ pub fn check_top_level_items(
         signature_facts: std::sync::Arc::unwrap_or_clone(seed.facts),
         symbols: std::sync::Arc::new(symbols::TypeSymbolIndex::build(hir)),
         signature_base: None,
+        method_reads: None,
         body_parameters: None,
         construction_parameters: std::collections::HashMap::new(),
         external_type_parameters: std::collections::HashMap::new(),
@@ -119,6 +120,7 @@ fn body_delta_output(
     let (types, nominal_identities, parameter_identities) =
         ctx.interner.into_store().into_local_parts();
     crate::BodyTypeOutput {
+        method_reads: ctx.method_reads.map(|reads| reads.seal(base)),
         owner: item,
         base: base.types.identity(),
         base_len: base.types.len(),
@@ -173,6 +175,7 @@ fn infer_outputs_with_checkpoint<E>(
         signature_facts: std::sync::Arc::unwrap_or_clone(seed.facts),
         symbols: std::sync::Arc::new(symbols::TypeSymbolIndex::build(hir)),
         signature_base: None,
+        method_reads: None,
         body_parameters: None,
         construction_parameters: std::collections::HashMap::new(),
         external_type_parameters: std::collections::HashMap::new(),

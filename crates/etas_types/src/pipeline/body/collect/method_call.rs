@@ -3,7 +3,10 @@ use etas_hir::{HirArg, HirExprId, HirGenericArg};
 use crate::{
     AssignabilityReason, CallableCandidate, CallableCandidateOperation, ConstraintOrigin, FlowType,
     Type, TypeConstraint, TypeId,
-    method::{MethodEvidence, MethodReceiver, MethodSelection},
+    method::{
+        MethodEvidence, MethodReceiver, MethodSelection,
+        lookup::{Lookup, Selection},
+    },
     pipeline::context::BodyCollectContext,
 };
 
@@ -65,12 +68,22 @@ pub fn collect_method_call<E>(
     )
 }
 
-pub(super) fn has_bindable_method<E>(ctx: &BodyCollectContext<'_, '_, E>, method: &str) -> bool {
-    ctx.ctx.methods().member(method).any(|(_, entry)| {
-        (matches!(entry.receiver, MethodReceiver::Value { .. })
-            || matches!(entry.owner, crate::method::MethodOwner::Agent(_)))
-            && !matches!(entry.target, crate::method::MethodTarget::Standard { .. })
-    })
+pub(super) fn has_bindable_method<E>(
+    ctx: &mut BodyCollectContext<'_, '_, E>,
+    receiver: TypeId,
+    method: &str,
+) -> bool {
+    let store = ctx.ctx.interner.store();
+    let lookup = Lookup::new(store, Some(receiver), Selection::Binding);
+    // Record even an empty bucket: a later declaration can change how
+    // the same field projection is resolved.
+    if let Some(reads) = &mut ctx.ctx.method_reads {
+        reads.record(lookup, method);
+    }
+    lookup
+        .candidates(ctx.ctx.methods(), store, method)
+        .next()
+        .is_some()
 }
 
 pub(super) fn collect_bound_method<E>(
@@ -154,45 +167,30 @@ pub(super) fn collect_selected<E>(
     } else {
         None
     };
-    // An unrelated associated function with the same name and arity cannot
-    // supply contextual argument types (notably an existential packing target).
-    let store = ctx.ctx.interner.store();
-    let nominal_head = |ty| match store.get(ty) {
-        Some(Type::Applied { constructor, .. }) => Some(crate::TypeId(constructor.0)),
-        Some(Type::Nominal(_) | Type::Enum(_)) => Some(ty),
-        _ => None,
+    // Only a receiver already known before collecting the arguments can
+    // narrow contextual hints. Lookup replay uses the exact same filter.
+    let known = associated_receiver
+        .or_else(|| binding.as_ref().map(|(ty, _)| *ty))
+        .or_else(|| super::agent_method::known_receiver_type(ctx, receiver));
+    let mode = if binding.is_some() {
+        Selection::Binding
+    } else if matches!(selection, MethodSelection::Associated) {
+        Selection::Associated
+    } else {
+        Selection::Instance
     };
-    let associated_head = associated_receiver.and_then(nominal_head);
-    let entries = ctx
-        .ctx
-        .methods()
-        .member(method)
-        .filter(|(_, entry)| {
-            !matches!(
-                (associated_head, nominal_head(entry.receiver_type)),
-                (Some(requested), Some(candidate)) if requested != candidate
-            )
-        })
-        .filter(|(_, entry)| {
-            matches!(
-                (&selection, entry.receiver),
-                (MethodSelection::Associated, MethodReceiver::Associated)
-            ) || (!matches!(selection, MethodSelection::Associated)
-                && entry.receiver != MethodReceiver::Associated)
-        })
+    let store = ctx.ctx.interner.store();
+    let lookup = Lookup::new(store, known, mode);
+    if let Some(reads) = &mut ctx.ctx.method_reads {
+        reads.record(lookup, method);
+    }
+    let entries = lookup
+        .candidates(ctx.ctx.methods(), store, method)
         .map(|(id, entry)| (id, entry.clone()))
         .collect::<Vec<_>>();
     let mut candidates = Vec::with_capacity(entries.len());
     let mut candidate_hints = Vec::with_capacity(entries.len());
     for (index, entry) in entries {
-        if binding.is_some()
-            && (!(matches!(entry.receiver, MethodReceiver::Value { .. })
-                || (entry.receiver.is_updating()
-                    && matches!(entry.owner, crate::method::MethodOwner::Agent(_))))
-                || matches!(entry.target, crate::method::MethodTarget::Standard { .. }))
-        {
-            continue;
-        }
         let owner_count = entry.owner_params.len();
         let mut signature = entry.signature.clone();
         signature

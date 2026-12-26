@@ -36,8 +36,11 @@ impl Pass<ProjectContext> for PrepareBodyTypeEnvironmentPass {
         let (Some(hir), Some(signatures)) = (&context.hir, &context.signature_types) else {
             return PassResult::failed("body type environment requires HIR and signature facts");
         };
-        context.type_environment =
-            Some(etas_types::SignatureEnvironment::new(&hir.hir, signatures));
+        let mut base = etas_types::SignatureEnvironment::new(&hir.hir, signatures);
+        if context.collect_body_artifacts || context.fir_cache.is_some() {
+            base.track_method_dependencies();
+        }
+        context.type_environment = Some(base);
         PassResult::changed(PreservedArtifacts::All, ArtifactSet::one(TYPE_ENVIRONMENT))
     }
 }

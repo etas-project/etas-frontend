@@ -78,7 +78,7 @@ impl Pass<ProjectContext> for ReuseTypeBodyFactsPass {
             if !dependency_fingerprints_match(&artifact.dependencies, &current_manifest) {
                 continue;
             }
-            if !base.accepts(&artifact.output) {
+            if !base.can_reuse(&artifact.output) {
                 continue;
             }
             context.body_counts.type_reused += 1;

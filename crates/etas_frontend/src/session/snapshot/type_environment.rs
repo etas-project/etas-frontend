@@ -1,17 +1,58 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::artifact::fingerprint_text;
 use etas_cache::ArtifactFingerprint;
-use etas_types::TypeFacts;
+use etas_types::{
+    TypeFacts,
+    method::{MethodReceiver, MethodTarget},
+};
 use serde::Serialize;
 
 pub(super) fn fingerprint(facts: &TypeFacts) -> Result<ArtifactFingerprint, String> {
     let mut parts = Vec::new();
     append(&mut parts, "known-std-types", &facts.known_std_types)?;
+    // Task-owner analysis also visits scope calls in enclosing bodies. Its
+    // fallback lookup requires a unique associated candidate for this owner
+    // and name, so retain that bucket even when another method joins it.
+    let scoped = facts
+        .methods
+        .entries()
+        .filter(|entry| {
+            entry.receiver == MethodReceiver::Associated
+                && match &entry.target {
+                    MethodTarget::Source { symbol, .. } => {
+                        facts.scoped_callbacks.contains_key(symbol)
+                    }
+                    MethodTarget::External { identity } => {
+                        facts.external_scoped_methods.contains_key(identity)
+                            || facts.external_resource_boundaries.contains_key(identity)
+                    }
+                    _ => false,
+                }
+        })
+        .map(|entry| (entry.receiver_type, entry.name.as_str()))
+        .collect::<HashSet<_>>();
     append(
         &mut parts,
-        "method-environment-v1",
-        facts.methods.entries().collect::<Vec<_>>(),
+        "scoped-callbacks",
+        (
+            sorted(&facts.scoped_callbacks),
+            sorted(&facts.external_scoped_methods),
+            sorted(&facts.external_resource_boundaries),
+        ),
+    )?;
+    append(
+        &mut parts,
+        "shared-method-environment-v2",
+        facts
+            .methods
+            .entries()
+            .filter(|entry| {
+                !entry.is_local_inherent()
+                    || (entry.receiver == MethodReceiver::Associated
+                        && scoped.contains(&(entry.receiver_type, entry.name.as_str())))
+            })
+            .collect::<Vec<_>>(),
     )?;
     append(&mut parts, "enum-layouts", sorted(&facts.enum_layouts))?;
     append(

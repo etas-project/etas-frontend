@@ -1049,7 +1049,24 @@ impl BodySignatureReferenceCollector<'_> {
 
     fn visit_declaration(&mut self, id: HirItemId) {
         let item = &self.hir.items[id];
-        self.encode("item", (id, item, self.hir.item_annotations.get(&id)));
+        self.encode(
+            "item",
+            (
+                id,
+                item,
+                self.hir.item_annotations.get(&id),
+                self.hir.item_module(id),
+            ),
+        );
+        if let HirItem::Flow(flow) = item
+            && let Some(method) = self
+                .output
+                .signature_types
+                .as_ref()
+                .and_then(|types| types.facts.type_impl_methods.get(&flow.symbol))
+        {
+            self.encode("method-owner", method);
+        }
         if let Some(symbol) = item.symbol() {
             self.visit_symbol(symbol);
         }

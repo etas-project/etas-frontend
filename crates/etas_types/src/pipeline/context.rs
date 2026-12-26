@@ -12,6 +12,7 @@ pub struct TypePipelineContext<'a> {
     pub signature_facts: TypeFacts,
     pub symbols: Arc<TypeSymbolIndex>,
     pub(crate) signature_base: Option<&'a crate::SignatureEnvironment>,
+    pub(crate) method_reads: Option<crate::method::lookup::MethodReads>,
     pub(crate) body_parameters: Option<crate::pipeline::body::instantiation::BodyParameters>,
     pub(crate) construction_parameters: HashMap<etas_hir::SymbolId, crate::TypeId>,
     /// Lexical binders while importing a definition-owned metadata template.
@@ -147,6 +148,7 @@ impl<'a> TypePipelineContext<'a> {
             signature_facts: TypeFacts::default(),
             symbols: Arc::new(TypeSymbolIndex::build(hir)),
             signature_base: None,
+            method_reads: None,
             body_parameters: None,
             construction_parameters: HashMap::new(),
             external_type_parameters: HashMap::new(),
@@ -193,6 +195,7 @@ impl<'a> TypePipelineContext<'a> {
             signature_facts: TypeFacts::default(),
             symbols: base.symbols.clone(),
             signature_base: Some(base),
+            method_reads: base.track_methods.then(Default::default),
             body_parameters: None,
             construction_parameters: HashMap::new(),
             external_type_parameters: HashMap::new(),

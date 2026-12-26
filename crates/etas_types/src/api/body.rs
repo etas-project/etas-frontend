@@ -42,6 +42,7 @@ impl std::error::Error for SignatureBaseExtensionError {}
 /// Prepared once per signature revision, shared by all body checks.
 #[derive(Clone, Debug, etas_core::RetainedSize)]
 pub struct SignatureEnvironment {
+    pub(crate) track_methods: bool,
     pub(crate) types: SharedTypeBase,
     pub(crate) facts: Arc<TypeFacts>,
     pub(crate) specs: Arc<SpecFacts>,
@@ -52,6 +53,7 @@ pub struct SignatureEnvironment {
 impl SignatureEnvironment {
     pub fn new(hir: &HirProgram, signatures: &TypeOutput) -> Self {
         Self {
+            track_methods: false,
             types: SharedTypeBase::new((*signatures.store).clone()),
             facts: signatures.facts.clone(),
             specs: Arc::new(SpecFacts::from(signatures.facts.as_ref())),
@@ -116,12 +118,28 @@ impl SignatureEnvironment {
                 }
             })?;
         Ok(Self {
+            track_methods: self.track_methods,
             types,
             facts: self.facts.clone(),
             specs: self.specs.clone(),
             symbols: self.symbols.clone(),
             diagnostics: self.diagnostics.clone(),
         })
+    }
+
+    /// Record method queries only when body deltas will outlive this check.
+    pub fn track_method_dependencies(&mut self) {
+        self.track_methods = true;
+    }
+
+    /// Replaying across revisions also requires identical method lookup inputs.
+    /// Merging a fresh delta into its own revision only needs `accepts`.
+    pub fn can_reuse(&self, body: &BodyTypeOutput) -> bool {
+        self.accepts(body)
+            && body
+                .method_reads
+                .as_ref()
+                .is_some_and(|reads| reads.matches(self))
     }
 
     pub fn accepts(&self, body: &BodyTypeOutput) -> bool {
@@ -217,6 +235,7 @@ impl SignatureEnvironment {
 /// refer to the identified immutable signature universe, never an embedded copy.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, etas_core::RetainedSize)]
 pub struct BodyTypeOutput {
+    pub(crate) method_reads: Option<crate::method::lookup::MethodReads>,
     pub owner: HirItemId,
     pub base: TypeBaseId,
     pub base_len: usize,

@@ -2,6 +2,7 @@ pub mod evidence;
 mod execution;
 pub mod index;
 pub(crate) mod instantiate;
+pub(crate) mod lookup;
 pub mod model;
 mod origins;
 mod receiver;
