@@ -137,7 +137,7 @@ pub(super) fn collect_handler_for_requests<E>(
                     };
                     path.join(".")
                 } else {
-                    symbol.name.clone()
+                    symbol.name.to_string()
                 };
                 if let ResolveResult::Resolved(owner) = arm.action.effect.path.resolution {
                     let source = ctx

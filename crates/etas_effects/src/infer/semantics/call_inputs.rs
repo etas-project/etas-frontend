@@ -163,7 +163,7 @@ impl EffectSemantics<'_> {
                 let argument = recipe
                     .arguments
                     .iter()
-                    .find(|argument| argument.name.as_ref() == Some(name))
+                    .find(|argument| argument.name.as_deref() == Some(name.as_str()))
                     .or_else(|| {
                         let argument = positional.get(position).copied();
                         position += 1;
@@ -364,7 +364,7 @@ impl EffectSemantics<'_> {
         for arg in args {
             let (name, expr) = match arg {
                 HirArg::Positional(expr) => (None, *expr),
-                HirArg::Named { name, value, .. } => (Some(name.clone()), *value),
+                HirArg::Named { label, value } => (Some(label.name.to_string()), *value),
             };
             let ty = *self
                 .types

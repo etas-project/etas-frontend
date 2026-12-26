@@ -148,7 +148,7 @@ fn validate_bindings(
             _ => false,
         };
         if invalid {
-            ctx.diagnostics.push(etas_core::Diagnostic::type_check(etas_core::TypeDiagnosticCode::TypeMismatch, path.span,
+            ctx.diagnostics.push(etas_core::Diagnostic::type_check(etas_core::TypeDiagnosticCode::TypeMismatch, path.span(),
                 "a parameter default may use preceding ordinary parameters and immutable definition-site bindings, but not a receiver, later parameter or mutable outer binding"));
         }
     }

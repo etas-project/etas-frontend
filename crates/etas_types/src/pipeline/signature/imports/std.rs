@@ -102,7 +102,7 @@ pub fn apply_std_signature_input(ctx: &mut TypePipelineContext<'_>, input: &StdS
                 .zip(role.parameter_kinds())
                 .enumerate()
                 .map(|(index, (source, kind))| etas_std::StdGenericParam {
-                    name: ctx.hir.symbols.get(*source).unwrap().name.clone(),
+                    name: ctx.hir.symbols.get(*source).unwrap().name.to_string(),
                     kind: *kind,
                     bounds: role.parameter_bounds(index),
                 })

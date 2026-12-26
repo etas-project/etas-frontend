@@ -49,6 +49,33 @@ impl HirRevision {
         }
     }
 
+    /// The execution image owns the values of folded initializers separately.
+    /// Other nodes keep their checked IDs, including across gaps in the arena.
+    pub fn without_lowered_expressions(
+        &self,
+        lowered: &std::collections::HashSet<crate::HirExprId>,
+    ) -> Self {
+        if lowered.is_empty() {
+            return self.clone();
+        }
+        let mut program = (*self.program).clone();
+        program.exprs.retain(|id, _| !lowered.contains(&id));
+        program
+            .source_map
+            .expr_sources
+            .retain(|id, _| !lowered.contains(id));
+        let mut index = (*self.index).clone();
+        index.expr_item.retain(|id| !lowered.contains(id));
+        index.expr_owner.retain(|id| !lowered.contains(id));
+        for roots in index.body_exprs.values_mut() {
+            roots.retain(|id| !lowered.contains(id));
+        }
+        Self {
+            program: Arc::new(program),
+            index: Arc::new(index),
+        }
+    }
+
     pub fn edit(self) -> HirRevisionEditor {
         HirRevisionEditor {
             program: self.program,

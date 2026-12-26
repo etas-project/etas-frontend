@@ -152,7 +152,7 @@ impl EffectSemantics<'_> {
         (action
             .strip_prefix("std.effects.Command.")?
             .strip_suffix("_pty")?
-            == method)
-            .then_some(*receiver)
+            == method.as_str())
+        .then_some(*receiver)
     }
 }

@@ -20,7 +20,7 @@ pub fn lower_effect_row(ctx: &mut TypePipelineContext<'_>, row: &HirEffectRow) -
         tail: row
             .tail
             .as_ref()
-            .and_then(|tail| tail.segments.last().map(|segment| segment.name.clone())),
+            .and_then(|tail| tail.segments.last().map(|segment| segment.name.to_string())),
     };
     if let Some(ResolveResult::Resolved(symbol)) = row.tail.as_ref().map(|tail| &tail.resolution)
         && let Some(argument) = ctx.bound_effect_parameter(*symbol)
@@ -254,7 +254,7 @@ fn lower_effect_arg(
                 None => {
                     invalid_static_effect_arg(
                         ctx,
-                        path.span,
+                        path.span(),
                         "effect type argument must name a type",
                     );
                     None
@@ -272,7 +272,7 @@ fn lower_effect_arg(
                     None => {
                         invalid_static_effect_arg(
                             ctx,
-                            path.span,
+                            path.span(),
                             "effect action argument must be a static selector, literal, type argument, or `_`; runtime values belong in the action payload",
                         );
                         None
@@ -411,7 +411,7 @@ fn type_arg_from_path(
     {
         return Some(ctx.interner.intern(Type::Named(NamedTypeRef {
             source_parameter: Some(symbol),
-            name: symbol_data.name.clone(),
+            name: symbol_data.name.to_string(),
         })));
     }
     ctx.symbol_fact(symbol).and_then(type_from_symbol_fact)

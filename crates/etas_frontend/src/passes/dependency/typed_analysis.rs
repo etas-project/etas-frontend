@@ -64,6 +64,17 @@ impl Pass<ProjectContext> for CompleteTypedAnalysisReachabilityPass {
                 Err(crate::project::instantiation::InstantiationError::Invalid(reason)) => {
                     return PassResult::failed(reason);
                 }
+                Err(crate::project::instantiation::InstantiationError::Source { span, reason }) => {
+                    context.diagnostics.push(etas_core::Diagnostic::type_check(
+                        etas_core::TypeDiagnosticCode::IncompleteTypeFacts,
+                        span,
+                        reason,
+                    ));
+                    return PassResult::changed(
+                        PreservedArtifacts::All,
+                        self.descriptor().produces,
+                    );
+                }
                 Err(crate::project::instantiation::InstantiationError::Interrupted(
                     interruption,
                 )) => return PassResult::interrupted(interruption),

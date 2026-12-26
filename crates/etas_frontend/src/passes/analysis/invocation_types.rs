@@ -72,6 +72,14 @@ impl Pass<ProjectContext> for PrepareDirectInvocationTypesPass {
         ) {
             Ok(prepared) => prepared,
             Err(InstantiationError::Invalid(reason)) => return PassResult::failed(reason),
+            Err(InstantiationError::Source { span, reason }) => {
+                context.diagnostics.push(etas_core::Diagnostic::type_check(
+                    etas_core::TypeDiagnosticCode::IncompleteTypeFacts,
+                    span,
+                    reason,
+                ));
+                return PassResult::changed(PreservedArtifacts::All, self.descriptor().produces);
+            }
             Err(InstantiationError::Interrupted(interruption)) => {
                 return PassResult::interrupted(interruption);
             }
@@ -152,6 +160,15 @@ impl Pass<ProjectContext> for PrepareInvocationTypesPass {
         ) {
             Ok(prepared) => prepared,
             Err(InstantiationError::Invalid(reason)) => return PassResult::failed(reason),
+            Err(InstantiationError::Source { span, reason }) => {
+                context.diagnostics.push(etas_core::Diagnostic::type_check(
+                    etas_core::TypeDiagnosticCode::IncompleteTypeFacts,
+                    span,
+                    reason,
+                ));
+                context.native_instantiations = Some(Arc::default());
+                return PassResult::changed(PreservedArtifacts::All, self.descriptor().produces);
+            }
             Err(InstantiationError::Interrupted(interruption)) => {
                 return PassResult::interrupted(interruption);
             }

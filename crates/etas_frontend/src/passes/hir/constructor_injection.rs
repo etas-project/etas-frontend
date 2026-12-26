@@ -112,6 +112,7 @@ pub(super) fn elaborate(context: &ProjectContext, hir: &mut HirProgram) -> Resul
             builder.parameters.push(symbol);
         }
         let mut values = Vec::new();
+        let mut injected_fields = Vec::with_capacity(missing.len());
         for field in missing {
             let injection = field.injection.as_ref().expect("missing injected field");
             let mut effect_path = injection.action.path.clone();
@@ -155,7 +156,7 @@ pub(super) fn elaborate(context: &ProjectContext, hir: &mut HirProgram) -> Resul
                     Ok(match arg {
                         ConstructorGenericArgument::Type(ty) => HirGenericArg::Type(builder.ty(ty)),
                         ConstructorGenericArgument::EffectRow(row) => {
-                            HirGenericArg::EffectRow(builder.row(row)?)
+                            HirGenericArg::EffectRow(Box::new(builder.row(row)?))
                         }
                         ConstructorGenericArgument::Infer => {
                             HirGenericArg::Wildcard { span: builder.span }
@@ -174,7 +175,7 @@ pub(super) fn elaborate(context: &ProjectContext, hir: &mut HirProgram) -> Resul
                     .hir
                     .exprs
                     .alloc(HirExpr::Literal(HirLiteral::String {
-                        value: field.name.clone(),
+                        value: field.name.clone().into(),
                         span: builder.span,
                     }));
                 builder.hir.source_map.expr_sources.insert(
@@ -219,13 +220,14 @@ pub(super) fn elaborate(context: &ProjectContext, hir: &mut HirProgram) -> Resul
                     reason: SyntheticOriginReason::LoweringGenerated,
                 });
             builder.hir.source_map.expr_sources.insert(value, origin);
-            record.fields.push(HirFieldInit::Named {
-                name: field.name.clone(),
+            injected_fields.push(HirFieldInit::Named {
+                name: field.name.as_str().into(),
                 value,
                 span: builder.span,
             });
             values.push(value);
         }
+        record.fields = record.fields.into_iter().chain(injected_fields).collect();
         record.injections = Some(Box::new(HirRecordInjections {
             parameters: builder.parameters,
             values,
@@ -472,7 +474,7 @@ impl Builder<'_> {
             .transpose()?;
         Ok(HirEffectRow {
             effects,
-            tail,
+            tail: tail.map(Box::new),
             span: self.span,
         })
     }

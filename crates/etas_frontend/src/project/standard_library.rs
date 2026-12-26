@@ -276,9 +276,9 @@ impl StandardLibrary {
             None,
         )
         .map_err(|error| match error {
-            InstantiationError::Invalid(reason) | InstantiationError::Resource { reason, .. } => {
-                reason
-            }
+            InstantiationError::Invalid(reason)
+            | InstantiationError::Source { reason, .. }
+            | InstantiationError::Resource { reason, .. } => reason,
             InstantiationError::Interrupted(error) => error.reason,
         })?;
         // Preparation can return a freshly allocated copy even when it added
@@ -738,9 +738,9 @@ impl StandardLibrary {
             Some(interner),
         )
         .map_err(|error| match error {
-            InstantiationError::Invalid(reason) | InstantiationError::Resource { reason, .. } => {
-                reason
-            }
+            InstantiationError::Invalid(reason)
+            | InstantiationError::Source { reason, .. }
+            | InstantiationError::Resource { reason, .. } => reason,
             InstantiationError::Interrupted(error) => error.reason,
         })?;
         let mut program = base_program.as_ref().clone();

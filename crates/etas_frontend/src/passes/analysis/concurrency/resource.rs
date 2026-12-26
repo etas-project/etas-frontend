@@ -300,7 +300,7 @@ impl<'a> Scanner<'a> {
         let qualified = path
             .segments
             .iter()
-            .map(|segment| segment.name.clone())
+            .map(|segment| segment.name.to_string())
             .collect::<Vec<_>>();
         if self.standard.lookup_qualified(&qualified).is_some_and(|symbol| {
             symbol.kind == etas_std::StdSymbolKind::Constructor || matches!(

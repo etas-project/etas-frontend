@@ -896,8 +896,8 @@ fn lower_named_std_type_with_scope(
                 source_parameters
                     .and_then(|parameters| parameters.get(index))
                     .and_then(|symbol| ctx.hir.symbols.get(*symbol))
-                    .map(|symbol| symbol.name.clone())
-                    .unwrap_or_else(|| format!("$native{index}"))
+                    .map(|symbol| symbol.name.to_string())
+                    .unwrap_or_else(|| format!("$native{index}").into())
             })
             .collect();
         return ctx.interner.intern(Type::Nominal(crate::NominalTypeRef {

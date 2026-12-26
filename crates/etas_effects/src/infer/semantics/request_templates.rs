@@ -92,7 +92,7 @@ impl EffectSemantics<'_> {
                                     ..
                                 }) = &self.hir.exprs[*value]
                                 {
-                                    instance.injection_name = Some(value.clone());
+                                    instance.injection_name = Some(value.to_string());
                                 }
                             }
                         }

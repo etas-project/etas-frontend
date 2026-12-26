@@ -31,9 +31,9 @@ pub fn collect_specs(ctx: &mut TypePipelineContext<'_>, state: &mut SignaturePip
                         let mut path = module
                             .segments
                             .iter()
-                            .map(|part| part.name.clone())
+                            .map(|part| part.name.to_string())
                             .collect::<Vec<_>>();
-                        path.push(symbol.name.clone());
+                        path.push(symbol.name.to_string());
                         // The checked std source owns its declarations. New specs
                         // must not require a second declaration in Rust's legacy registry.
                         if path.first().is_some_and(|part| part == "std") {
@@ -79,7 +79,7 @@ pub fn collect_specs(ctx: &mut TypePipelineContext<'_>, state: &mut SignaturePip
                             .type_params
                             .iter()
                             .filter_map(|param| ctx.hir.symbols.get(*param))
-                            .map(|symbol| symbol.name.clone())
+                            .map(|symbol| symbol.name.to_string())
                             .collect(),
                         params: decl.type_params,
                         callable: decl
@@ -253,7 +253,7 @@ fn symbol_name(ctx: &TypePipelineContext<'_>, symbol: etas_hir::SymbolId) -> Str
         .symbols
         .get(symbol)
         .map(|symbol| symbol.name.clone())
-        .unwrap_or_else(|| format!("symbol{}", symbol.0));
+        .unwrap_or_else(|| format!("symbol{}", symbol.0).into());
     name.rsplit('.').next().unwrap_or(&name).to_owned()
 }
 
@@ -361,7 +361,7 @@ pub fn record_type_param_bounds(
         if let etas_hir::SymbolDef::TypeParam { bounds, .. } = &symbol.def {
             let ty = ctx.interner.intern(crate::Type::Named(crate::NamedTypeRef {
                 source_parameter: Some(symbol.id),
-                name: symbol.name.clone(),
+                name: symbol.name.to_string(),
             }));
             state
                 .symbol_types
@@ -376,7 +376,7 @@ pub fn record_type_param_bounds(
                             .unwrap_or(spec_symbol);
                         Some(TypeParamBoundFact {
                             param: symbol.id,
-                            param_name: symbol.name.clone(),
+                            param_name: symbol.name.to_string(),
                             spec_symbol,
                             args: bound
                                 .args

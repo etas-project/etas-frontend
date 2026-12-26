@@ -89,7 +89,7 @@ impl LowerCtx {
                 HirExpr::MethodCall {
                     receiver,
                     method: method.into(),
-                    generic_args: vec![],
+                    generic_args: Default::default(),
                     args: argument.into_iter().map(HirArg::Positional).collect(),
                     span,
                 },
@@ -110,6 +110,6 @@ const SYSTEM: &str = "$infer_system";
 fn infer_operand(arg: &HirArg) -> (Option<&str>, HirExprId) {
     match arg {
         HirArg::Positional(value) => (None, *value),
-        HirArg::Named { name, value, .. } => (Some(name), *value),
+        HirArg::Named { label, value } => (Some(label.name.as_str()), *value),
     }
 }

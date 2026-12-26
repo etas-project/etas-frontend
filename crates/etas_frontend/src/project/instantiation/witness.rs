@@ -99,7 +99,16 @@ impl<'a> WitnessResolver<'a> {
             || matches!(store.get(receiver), Some(Type::Named(named)) if named.source_parameter.is_some())
             || store.parameter_identity(receiver).is_some();
         if witness.is_none() && !symbolic {
-            return Err("native invocation has no checked implementation witness".into());
+            let receiver = etas_types::ty::display_type(store, receiver);
+            let method = self
+                .members
+                .get(member)
+                .map(|member| member.name.as_str())
+                .unwrap_or("<method>");
+            return Err(format!(
+                "native invocation `{receiver}.{method}` has no checked implementation witness"
+            )
+            .into());
         }
         Ok(witness)
     }

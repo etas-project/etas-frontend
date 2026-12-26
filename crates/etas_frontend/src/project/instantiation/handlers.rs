@@ -185,7 +185,7 @@ impl HandlerContexts {
                 }
                 HirOwner::Body(body) => *index.body_owner.get(&body).expect("checked body owner"),
                 HirOwner::Block(block) => {
-                    *index.block_owner.get(&block).expect("checked block owner")
+                    index.block_owner.get(&block).expect("checked block owner")
                 }
                 HirOwner::Stmt(stmt) => HirOwner::Block(
                     *index
@@ -193,13 +193,11 @@ impl HandlerContexts {
                         .get(&stmt)
                         .expect("checked statement block"),
                 ),
-                HirOwner::Expr(expr) => *index
+                HirOwner::Expr(expr) => index
                     .expr_owner
                     .get(&expr)
                     .expect("checked expression owner"),
-                HirOwner::Pattern(pat) => {
-                    *index.pat_owner.get(&pat).expect("checked pattern owner")
-                }
+                HirOwner::Pattern(pat) => index.pat_owner.get(&pat).expect("checked pattern owner"),
                 HirOwner::Item(_) | HirOwner::Module(_) => break,
             };
         }

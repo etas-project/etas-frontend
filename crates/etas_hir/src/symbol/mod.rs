@@ -1,4 +1,6 @@
 mod builder;
+mod ids;
+pub use ids::SymbolIds;
 pub mod data;
 pub mod table;
 pub mod visibility;

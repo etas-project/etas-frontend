@@ -112,7 +112,7 @@ fn reflection_paths_use_resolved_explicit_alias_and_reexport_targets() {
             .segments,
         ["app", "lib"]
     );
-    assert_eq!(fact.path.span.source, SourceId(3));
+    assert_eq!(fact.path.span().source, SourceId(3));
 }
 
 #[test]

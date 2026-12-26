@@ -90,7 +90,7 @@ pub fn collect_agent_methods(
                 symbol: method.symbol,
                 body: method.body,
                 implementation: method.implementation,
-                name,
+                name: name.to_string(),
                 callable_type,
                 callable: callable.clone(),
             },

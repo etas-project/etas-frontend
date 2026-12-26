@@ -161,7 +161,7 @@ impl ProjectMetadataProjection<'_> {
                                     .get(variant.symbol)
                                     .unwrap()
                                     .name
-                                    .clone(),
+                                    .to_string(),
                             ],
                             definition,
                         };

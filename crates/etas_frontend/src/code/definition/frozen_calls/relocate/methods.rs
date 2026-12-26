@@ -46,7 +46,7 @@ impl Relocation<'_> {
             != signature
                 .generic_params
                 .iter()
-                .map(|parameter| (parameter.name.clone(), parameter.kind))
+                .map(|parameter| (parameter.name.to_string(), parameter.kind))
                 .collect::<Vec<_>>()
         {
             return Err(invalid(
@@ -123,7 +123,10 @@ impl Relocation<'_> {
                     self.target.hir.symbols.get(*symbol).ok_or_else(|| {
                         invalid("frozen method interface has no checked parameter")
                     })?;
-                Ok((parameter.name.clone(), ParameterCallTarget::Native(*symbol)))
+                Ok((
+                    parameter.name.to_string(),
+                    ParameterCallTarget::Native(*symbol),
+                ))
             })
             .collect::<Result<_, ProjectionError>>()?;
         let definition = MetadataSpecMethodDefinition {
@@ -131,7 +134,7 @@ impl Relocation<'_> {
             generics: signature
                 .generic_params
                 .iter()
-                .map(|parameter| (parameter.name.clone(), parameter.kind))
+                .map(|parameter| (parameter.name.to_string(), parameter.kind))
                 .collect(),
             parameters,
             span: self

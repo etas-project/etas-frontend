@@ -41,7 +41,7 @@ pub fn collect_nominal_types(
                         params: decl
                             .type_params
                             .iter()
-                            .map(|symbol| ctx.hir.symbols.get(*symbol).unwrap().name.clone())
+                            .map(|symbol| ctx.hir.symbols.get(*symbol).unwrap().name.to_string())
                             .collect(),
                         representation: None,
                     }))
@@ -104,7 +104,7 @@ fn collect_type_decl(
             ctx.hir
                 .symbols
                 .get(*symbol)
-                .map(|symbol| symbol.name.clone())
+                .map(|symbol| symbol.name.to_string())
         })
         .collect::<Vec<_>>();
     // Source overlays complete the already imported declaration in place.
@@ -344,7 +344,7 @@ pub fn collect_members(ctx: &mut TypePipelineContext<'_>, state: &mut SignatureP
                         },
                     );
                     variants.push(EnumVariantLayoutFact {
-                        name,
+                        name: name.to_string(),
                         fields,
                         field_names: variant.field_names,
                     });

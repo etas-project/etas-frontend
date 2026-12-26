@@ -45,6 +45,7 @@ pub struct HirProgram {
     pub pats: HirPatArena,
     pub types: HirTypeArena,
     pub blocks: HirBlockArena,
+    #[serde(serialize_with = "super::module::serialize_modules")]
     pub modules_arena: HirModuleArena,
     pub source_map: SourceMap,
     pub diagnostics: Vec<Diagnostic>,
@@ -427,13 +428,13 @@ impl HirProgram {
                 module
                     .segments
                     .iter()
-                    .map(|segment| segment.name.clone())
+                    .map(|segment| segment.name.to_string())
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        path.push(owner.name.clone());
+        path.push(owner.name.to_string());
         if owner.id != symbol.id {
-            path.push(symbol.name.clone());
+            path.push(symbol.name.to_string());
         }
         Some(path)
     }

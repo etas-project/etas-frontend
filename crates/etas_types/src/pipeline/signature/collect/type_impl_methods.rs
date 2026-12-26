@@ -56,7 +56,7 @@ pub fn collect_type_impl_methods(
                 (ty, false)
             }
             HirImplTarget::Inherent { target, type_args } => {
-                (lower_path_type(ctx, target, type_args, target.span), true)
+                (lower_path_type(ctx, target, type_args, target.span()), true)
             }
             HirImplTarget::Agent { .. } | HirImplTarget::Error => continue,
         };

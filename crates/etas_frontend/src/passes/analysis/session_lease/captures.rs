@@ -182,7 +182,7 @@ fn lease_callbacks(
             return None;
         }
         let arg = args.iter().enumerate().find_map(|(index, arg)| match arg {
-            HirArg::Named { name, value, .. } if name == "body" => Some(*value),
+            HirArg::Named { label, value } if label.name == "body" => Some(*value),
             HirArg::Positional(value) if index == 1 => Some(*value),
             _ => None,
         })?;

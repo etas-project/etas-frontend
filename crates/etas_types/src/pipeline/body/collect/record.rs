@@ -259,7 +259,7 @@ fn record_constructor_type<E>(
     {
         return Some(ctx.ctx.bound_type_parameter(canonical).unwrap_or_else(|| {
             ctx.ctx.interner.intern(Type::Named(crate::NamedTypeRef {
-                name: parameter.name.clone(),
+                name: parameter.name.to_string(),
                 source_parameter: Some(canonical),
             }))
         }));

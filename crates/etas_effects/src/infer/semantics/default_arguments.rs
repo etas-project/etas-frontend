@@ -88,7 +88,7 @@ impl EffectSemantics<'_> {
             if let Some((_, value)) = types.iter_mut().find(|(name, _)| name == &declared.name) {
                 *value = argument;
             } else {
-                types.push((declared.name.clone(), argument));
+                types.push((declared.name.to_string(), argument));
             }
             let Some(etas_types::SymbolTypeFact::Param { ty }) =
                 self.types.facts.symbol_types.get(&symbol)

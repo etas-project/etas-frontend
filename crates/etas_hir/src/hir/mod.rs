@@ -1,3 +1,6 @@
+pub(crate) mod arguments;
+mod compact_slice;
+pub use compact_slice::CompactSlice;
 pub mod expr;
 pub mod item;
 pub mod module;

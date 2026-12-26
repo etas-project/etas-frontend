@@ -708,7 +708,7 @@ impl Builder<'_, '_> {
                             .hir
                             .symbols
                             .get(*symbol)
-                            .map(|symbol| symbol.name.clone())
+                            .map(|symbol| symbol.name.to_string())
                             .ok_or_else(|| {
                                 invalid("returned anonymous parameter has no checked symbol")
                             })

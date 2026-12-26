@@ -629,7 +629,7 @@ pub(crate) fn callable_source_header(
                 .symbols
                 .get(*param)
                 .ok_or(ProjectionError::MissingSymbol(*param))?;
-            Ok((symbol.name != "_").then(|| symbol.name.clone()))
+            Ok((symbol.name != "_").then(|| symbol.name.to_string()))
         })
         .collect::<Result<Vec<_>, ProjectionError>>()?;
     let output = output

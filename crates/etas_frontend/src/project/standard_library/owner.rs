@@ -255,6 +255,7 @@ pub(super) fn prepare(
     )
     .map_err(|error| match error {
         instantiation::InstantiationError::Invalid(reason)
+        | instantiation::InstantiationError::Source { reason, .. }
         | instantiation::InstantiationError::Resource { reason, .. } => reason,
         instantiation::InstantiationError::Interrupted(error) => error.reason,
     })?;

@@ -114,7 +114,7 @@ pub(crate) fn source_parameters(
                     .get(*parameter)
                     .expect("declared parameter symbol")
                     .name
-                    .clone(),
+                    .to_string(),
             ),
             default: hir.parameter_defaults.contains_key(parameter).then_some(
                 ParameterDefaultRef::Source {

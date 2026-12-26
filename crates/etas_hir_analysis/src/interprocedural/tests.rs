@@ -371,7 +371,7 @@ impl HirBuilder {
         let callee = self.literal();
         self.expr(HirExpr::Call {
             callee,
-            generic_args: Vec::new(),
+            generic_args: Default::default(),
             args: Default::default(),
             span: span(),
         })

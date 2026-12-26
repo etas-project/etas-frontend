@@ -2357,7 +2357,7 @@ mod tests {
             .iter()
             .find_map(|(item, data)| matches!(data, HirItem::Flow(_)).then_some(item))
             .unwrap();
-        let expr = *hir
+        let expr = hir
             .index()
             .expr_item
             .iter()
@@ -2419,7 +2419,7 @@ mod tests {
             .iter()
             .find_map(|(item, data)| matches!(data, HirItem::Flow(_)).then_some(item))
             .unwrap();
-        let expr = *hir
+        let expr = hir
             .index()
             .expr_item
             .iter()
@@ -2462,7 +2462,7 @@ mod tests {
             .iter()
             .filter_map(|(item, data)| matches!(data, HirItem::Flow(_)).then_some(item))
             .collect::<Vec<_>>();
-        let expr = *hir
+        let expr = hir
             .index()
             .expr_item
             .iter()

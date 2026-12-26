@@ -268,7 +268,7 @@ impl EffectSemantics<'_> {
             return Err(unsupported());
         };
         if path.segments.len() != 1
-            || path.segments[0].name != data.name
+            || path.segments[0].name.as_str() != data.name
             || self.hir.index().expr_item.get(&call) != Some(&owner)
             || self
                 .native_generic_symbols(owner)?

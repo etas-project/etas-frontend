@@ -626,7 +626,7 @@ impl LowerCtx {
                             return ResolveResult::Resolved(member);
                         }
                     }
-                    return ResolveResult::PartiallyResolved(PartialResolution {
+                    return ResolveResult::PartiallyResolved(Box::new(PartialResolution {
                         resolved_prefix: Some(symbol),
                         resolved_segments: prefix_len.min(u32::MAX as usize) as u32,
                         remaining,
@@ -635,7 +635,7 @@ impl LowerCtx {
                             &self.symbols,
                             self.std_registry.as_ref(),
                         ),
-                    });
+                    }));
                 }
                 ResolveResult::Ambiguous(symbols) => {
                     if report {
@@ -660,7 +660,7 @@ impl LowerCtx {
         }
 
         if package_resolver_required(path) {
-            ResolveResult::PartiallyResolved(PartialResolution {
+            ResolveResult::PartiallyResolved(Box::new(PartialResolution {
                 resolved_prefix: None,
                 resolved_segments: 0,
                 remaining: path
@@ -669,9 +669,9 @@ impl LowerCtx {
                     .map(|segment| segment.text.clone())
                     .collect(),
                 reason: PartialResolutionReason::PackageResolverRequired,
-            })
+            }))
         } else if unsupported_path_shape(path) {
-            ResolveResult::PartiallyResolved(PartialResolution {
+            ResolveResult::PartiallyResolved(Box::new(PartialResolution {
                 resolved_prefix: None,
                 resolved_segments: 0,
                 remaining: path
@@ -680,7 +680,7 @@ impl LowerCtx {
                     .map(|segment| segment.text.clone())
                     .collect(),
                 reason: PartialResolutionReason::UnsupportedPathShape,
-            })
+            }))
         } else {
             if report && !full_path.is_empty() {
                 self.diagnostics.unresolved_name(&full_path, path.span);
@@ -713,7 +713,7 @@ impl LowerCtx {
                     {
                         return ResolveResult::Resolved(member);
                     }
-                    return ResolveResult::PartiallyResolved(PartialResolution {
+                    return ResolveResult::PartiallyResolved(Box::new(PartialResolution {
                         resolved_prefix: Some(symbol),
                         resolved_segments: prefix_len.min(u32::MAX as usize) as u32,
                         remaining,
@@ -722,7 +722,7 @@ impl LowerCtx {
                             &self.symbols,
                             self.std_registry.as_ref(),
                         ),
-                    });
+                    }));
                 }
                 ResolveResult::Ambiguous(symbols) => {
                     if report {
@@ -747,7 +747,7 @@ impl LowerCtx {
         }
 
         if package_resolver_required(path) {
-            ResolveResult::PartiallyResolved(PartialResolution {
+            ResolveResult::PartiallyResolved(Box::new(PartialResolution {
                 resolved_prefix: None,
                 resolved_segments: 0,
                 remaining: path
@@ -756,9 +756,9 @@ impl LowerCtx {
                     .map(|segment| segment.text.clone())
                     .collect(),
                 reason: PartialResolutionReason::PackageResolverRequired,
-            })
+            }))
         } else if unsupported_path_shape(path) {
-            ResolveResult::PartiallyResolved(PartialResolution {
+            ResolveResult::PartiallyResolved(Box::new(PartialResolution {
                 resolved_prefix: None,
                 resolved_segments: 0,
                 remaining: path
@@ -767,7 +767,7 @@ impl LowerCtx {
                     .map(|segment| segment.text.clone())
                     .collect(),
                 reason: PartialResolutionReason::UnsupportedPathShape,
-            })
+            }))
         } else {
             if report && !full_path.is_empty() {
                 self.diagnostics.unresolved_name(&full_path, path.span);

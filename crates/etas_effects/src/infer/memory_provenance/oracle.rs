@@ -72,11 +72,11 @@ impl AliasOracle for MemoryOracle<'_> {
             .map(|name| {
                 name.segments
                     .iter()
-                    .map(|s| s.name.clone())
+                    .map(|s| s.name.to_string())
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        path.push(symbol.name.clone());
+        path.push(symbol.name.to_string());
         Some(AliasTarget::MemoryPlace(path))
     }
 

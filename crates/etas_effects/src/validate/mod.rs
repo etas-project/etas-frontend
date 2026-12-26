@@ -1023,11 +1023,11 @@ fn exported_name(hir: &etas_hir::HirProgram, symbol: SymbolId) -> QualifiedName 
         .map(|name| {
             name.segments
                 .iter()
-                .map(|segment| segment.name.clone())
+                .map(|segment| segment.name.to_string())
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    segments.push(symbol_data.name.clone());
+    segments.push(symbol_data.name.to_string());
     QualifiedName { segments }
 }
 
@@ -1076,7 +1076,7 @@ fn tag_requires_high_impact_ack(registry: &EffectRegistry, tag: crate::EffectTag
             .is_some_and(|secret| registry.tag_extends(tag, secret))
 }
 
-fn effect_row_label(
+pub(crate) fn effect_row_label(
     registry: &EffectRegistry,
     types: &etas_types::TypeStore,
     row: &crate::EffectRow,
@@ -1096,22 +1096,52 @@ fn effect_row_label(
     }
 }
 
-fn effect_label(
+pub(crate) fn effect_label(
     registry: &EffectRegistry,
     types: &etas_types::TypeStore,
     effect: &Effect,
 ) -> String {
     match effect {
         Effect::Tag(tag) => registry.tag_name(*tag).unwrap_or("<effect>").to_owned(),
-        Effect::Applied { tag, .. } => {
-            format!("{}[...]", registry.tag_name(*tag).unwrap_or("<effect>"))
+        Effect::Applied { tag, args } => {
+            format!(
+                "{}<{}>",
+                registry.tag_name(*tag).unwrap_or("<effect>"),
+                args.iter()
+                    .map(|ty| type_label(types, *ty))
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            )
         }
-        Effect::Action(action) | Effect::AppliedAction(crate::ActionInstanceRef { action, .. }) => {
+        Effect::Action(action) => {
             let owner = registry.tag_name(action.tag).unwrap_or("<effect>");
             let action = registry
                 .action_name(action.tag, action.action)
                 .unwrap_or("<action>");
             format!("{owner}.{action}")
+        }
+        Effect::AppliedAction(instance) => {
+            let owner = registry.tag_name(instance.action.tag).unwrap_or("<effect>");
+            let action = registry
+                .action_name(instance.action.tag, instance.action.action)
+                .unwrap_or("<action>");
+            let args = instance
+                .args
+                .iter()
+                .map(|arg| match arg {
+                    etas_types::EffectArgRef::Type(ty) => type_label(types, *ty),
+                    etas_types::EffectArgRef::Path(path) => path.join("."),
+                    etas_types::EffectArgRef::String(value) => format!("{value:?}"),
+                    etas_types::EffectArgRef::Int(value) => value.clone(),
+                    etas_types::EffectArgRef::Wildcard => "_".to_owned(),
+                })
+                .collect::<Vec<_>>()
+                .join(", ");
+            if args.is_empty() {
+                format!("{owner}.{action}")
+            } else {
+                format!("{owner}<{args}>.{action}")
+            }
         }
         Effect::Var(_) => "<effect-var>".to_owned(),
         Effect::Error(error) => format!("Error[{}]", type_label(types, *error)),

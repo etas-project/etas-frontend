@@ -34,7 +34,7 @@ pub fn updating_receiver_symbol(
                 {
                     index.expr_owner.get(&expr)
                 }
-                HirOwner::Body(body) => index.body_owner.get(&body),
+                HirOwner::Body(body) => index.body_owner.get(&body).copied(),
                 HirOwner::Block(block) => index.block_owner.get(&block),
                 HirOwner::Stmt(stmt) => index
                     .stmt_block
@@ -45,12 +45,12 @@ pub fn updating_receiver_symbol(
             let Some(parent) = parent else {
                 break;
             };
-            owner = *parent;
+            owner = parent;
         }
         owner
     };
     let current = owner(
-        *index
+        index
             .expr_owner
             .get(&call)
             .ok_or("updating call has no checked owner")?,
@@ -68,7 +68,7 @@ pub fn updating_receiver_symbol(
                 .stmt_block
                 .get(binding)
                 .and_then(|block| index.block_owner.get(block))
-                .is_some_and(|binding_owner| owner(*binding_owner) == current)
+                .is_some_and(|binding_owner| owner(binding_owner) == current)
         }
         SymbolDef::Param {
             owner: item,

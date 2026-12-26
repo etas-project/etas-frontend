@@ -889,7 +889,8 @@ impl TraceSpecMaterializer<'_> {
             .symbols
             .get(symbol)
             .map(|symbol| symbol.name.clone())
-            .unwrap_or_else(|| "unknown".to_owned())
+            .unwrap_or_else(|| "unknown".to_owned().into())
+            .to_string()
     }
 
     pub(super) fn diagnostic(&mut self, span: Span, message: impl Into<String>) {

@@ -437,7 +437,7 @@ impl<'a> Dump<'a> {
                                                             "EffectRowTail {}",
                                                             path_ref(tail)
                                                         ),
-                                                        Some(tail.span),
+                                                        Some(tail.span()),
                                                     );
                                                 }
                                             }
@@ -535,7 +535,7 @@ impl<'a> Dump<'a> {
                             if let Some(tail) = &row.tail {
                                 this.line(
                                     &format!("EffectRowTail {}", path_ref(tail)),
-                                    Some(tail.span),
+                                    Some(tail.span()),
                                 );
                             }
                         }
@@ -576,7 +576,7 @@ impl<'a> Dump<'a> {
                             if let Some(tail) = &row.tail {
                                 this.line(
                                     &format!("EffectRowTail {}", path_ref(tail)),
-                                    Some(tail.span),
+                                    Some(tail.span()),
                                 );
                             }
                         }
@@ -788,7 +788,9 @@ impl<'a> Dump<'a> {
                 self.block_id("Body", *body);
             }
             HirExpr::Literal(lit) => self.line(&format!("Literal {:?}", lit), None),
-            HirExpr::Path(path) => self.line(&format!("Path {}", path_ref(path)), Some(path.span)),
+            HirExpr::Path(path) => {
+                self.line(&format!("Path {}", path_ref(path)), Some(path.span()))
+            }
             HirExpr::Reflect(reflection) => {
                 self.line(
                     &format!("Reflect {}", path_ref(reflection.target.root_path())),
@@ -803,7 +805,7 @@ impl<'a> Dump<'a> {
                 {
                     self.line(
                         &format!("SelectedSpec {} method={method}", path_ref(spec)),
-                        Some(spec.span),
+                        Some(spec.span()),
                     );
                     for arg in spec_args {
                         self.type_id("SpecArgument", *arg);
@@ -884,10 +886,8 @@ impl<'a> Dump<'a> {
             }
             HirExpr::SpecMethodCall {
                 receiver,
-                spec_path,
-                spec_args,
+                selection,
                 method,
-                generic_args,
                 args,
                 ..
             } => {
@@ -895,15 +895,15 @@ impl<'a> Dump<'a> {
                     &format!(
                         "SpecMethod {} spec={}",
                         dump_atom(method),
-                        path_ref(spec_path)
+                        path_ref(&selection.spec_path)
                     ),
                     None,
                 );
                 self.expr_id("Receiver", *receiver);
-                for arg in spec_args {
+                for arg in &selection.spec_args {
                     self.type_id("SpecTypeArg", *arg);
                 }
-                for arg in generic_args {
+                for arg in &selection.generic_args {
                     self.generic_arg(arg);
                 }
                 for arg in args {
@@ -1079,10 +1079,14 @@ impl<'a> Dump<'a> {
     fn arg(&mut self, arg: &HirArg) {
         match arg {
             HirArg::Positional(expr) => self.expr_id("Arg", *expr),
-            HirArg::Named { name, value, span } => {
-                self.node(&format!("NamedArg {}", dump_atom(name)), *span, |this| {
-                    this.expr_id("Value", *value);
-                });
+            HirArg::Named { label, value } => {
+                self.node(
+                    &format!("NamedArg {}", dump_atom(&label.name)),
+                    label.span,
+                    |this| {
+                        this.expr_id("Value", *value);
+                    },
+                );
             }
         }
     }
@@ -1122,7 +1126,7 @@ impl<'a> Dump<'a> {
             HirPat::Record { path, fields, span } => {
                 self.node(&format!("{label} p{} Record", id.0), *span, |this| {
                     if let Some(path) = path {
-                        this.line(&format!("Path {}", path_ref(path)), Some(path.span));
+                        this.line(&format!("Path {}", path_ref(path)), Some(path.span()));
                     }
                     for field in fields {
                         this.line(
@@ -1172,7 +1176,7 @@ impl<'a> Dump<'a> {
                         if let Some(tail) = &row.tail {
                             this.line(
                                 &format!("EffectRowTail {}", path_ref(tail)),
-                                Some(tail.span),
+                                Some(tail.span()),
                             );
                         }
                     },
@@ -1228,7 +1232,7 @@ impl<'a> Dump<'a> {
             }
             HirType::Primitive { kind, .. } => self.line(&format!("Primitive {:?}", kind), None),
             HirType::Path { path, args, .. } => {
-                self.line(&format!("Path {}", path_ref(path)), Some(path.span));
+                self.line(&format!("Path {}", path_ref(path)), Some(path.span()));
                 for arg in args {
                     self.type_id("TypeArg", *arg);
                 }
@@ -1443,7 +1447,7 @@ impl<'a> Dump<'a> {
 fn expr_span(expr: &HirExpr, program: &HirProgram) -> Span {
     match expr {
         HirExpr::Literal(lit) => lit.span(),
-        HirExpr::Path(path) => path.span,
+        HirExpr::Path(path) => path.span(),
         HirExpr::Reflect(reflection) => reflection.span,
         HirExpr::Record(record) => record.span,
         HirExpr::Limited { span, .. }

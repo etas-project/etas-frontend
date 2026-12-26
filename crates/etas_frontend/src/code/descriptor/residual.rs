@@ -1398,7 +1398,7 @@ mod analyzed_method_tests {
         let names = flow
             .params
             .iter()
-            .map(|symbol| Some(checked.hir.symbols.get(*symbol).unwrap().name.clone()))
+            .map(|symbol| Some(checked.hir.symbols.get(*symbol).unwrap().name.to_string()))
             .collect::<Vec<_>>();
         projector
             .project_signature(

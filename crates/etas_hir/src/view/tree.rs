@@ -156,7 +156,7 @@ impl<'hir> HirTreeView<'hir> {
                 self.index
                     .expr_owner
                     .get(&expr)
-                    .and_then(|owner| self.scope_for_owner(*owner))
+                    .and_then(|owner| self.scope_for_owner(owner))
             }),
             HirNodeRef::HandlerArm(arm) => self.program.handler_arms.get(arm).map(|arm| arm.scope),
             HirNodeRef::Stmt(stmt) => self
@@ -169,7 +169,7 @@ impl<'hir> HirTreeView<'hir> {
                 .index
                 .pat_owner
                 .get(&pat)
-                .and_then(|owner| self.scope_for_owner(*owner)),
+                .and_then(|owner| self.scope_for_owner(owner)),
             HirNodeRef::Block(block) => self.program.blocks.get(block).map(|block| block.scope),
             HirNodeRef::Type(_) | HirNodeRef::Symbol(_) => None,
         }
@@ -399,7 +399,7 @@ impl<'view, 'hir> BlockView<'view, 'hir> {
     }
 
     pub fn owner(self) -> Option<HirOwner> {
-        self.view.index.block_owner.get(&self.id).copied()
+        self.view.index.block_owner.get(&self.id)
     }
 
     pub fn statements(self) -> impl Iterator<Item = StmtView<'view, 'hir>> + 'view {
@@ -470,7 +470,7 @@ impl<'view, 'hir> ExprView<'view, 'hir> {
     }
 
     pub fn owner(self) -> Option<HirOwner> {
-        self.view.index.expr_owner.get(&self.id).copied()
+        self.view.index.expr_owner.get(&self.id)
     }
 
     pub fn for_each_child(self, f: impl FnMut(HirTreeChild)) {
@@ -524,7 +524,7 @@ impl<'view, 'hir> PatternView<'view, 'hir> {
     }
 
     pub fn owner(self) -> Option<HirOwner> {
-        self.view.index.pat_owner.get(&self.id).copied()
+        self.view.index.pat_owner.get(&self.id)
     }
 
     pub fn for_each_child(self, f: impl FnMut(HirTreeChild)) {

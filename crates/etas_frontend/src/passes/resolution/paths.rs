@@ -102,7 +102,7 @@ impl Pass<ProjectContext> for ResolvePathsPass {
                     remaining: path
                         .segments
                         .iter()
-                        .map(|segment| segment.name.clone())
+                        .map(|segment| segment.name.to_string())
                         .collect(),
                     reason: etas_hir::PartialResolutionReason::UnsupportedPathShape,
                 },
@@ -149,8 +149,8 @@ fn resolved_symbol_expr_path_fact(
     if hir.symbols.get(symbol).is_some_and(source_import_alias)
         && path.segments.len() == 1
         && let Some(name) = path.segments.first().map(|segment| segment.name.as_str())
-        && let Some(module) = source_to_module.get(&path.span.source).copied()
-        && let Some(part) = source_to_part.get(&path.span.source).copied()
+        && let Some(module) = source_to_module.get(&path.span().source).copied()
+        && let Some(part) = source_to_part.get(&path.span().source).copied()
     {
         if let Some(import) = explicit_import_for_name(resolved_imports, module, part, name) {
             return HirPathResolution::ExplicitImport {
@@ -182,10 +182,10 @@ fn unresolved_expr_path_fact(
     let Some(name) = path.segments.first().map(|segment| segment.name.as_str()) else {
         return HirPathResolution::Unresolved;
     };
-    let Some(module) = source_to_module.get(&path.span.source).copied() else {
+    let Some(module) = source_to_module.get(&path.span().source).copied() else {
         return HirPathResolution::Unresolved;
     };
-    let Some(part) = source_to_part.get(&path.span.source).copied() else {
+    let Some(part) = source_to_part.get(&path.span().source).copied() else {
         return HirPathResolution::Unresolved;
     };
     if let Some(import) = explicit_import_for_name(resolved_imports, module, part, name) {
@@ -202,7 +202,7 @@ fn unresolved_expr_path_fact(
         },
         _ => {
             diagnostics.push(project_diagnostic(
-                path.span,
+                path.span(),
                 &format!("wildcard import ambiguity for `{name}`"),
             ));
             HirPathResolution::AmbiguousWildcard {
@@ -233,8 +233,8 @@ fn partial_expr_path_fact(
 
     if partial.resolved_segments == 1
         && hir.symbols.get(prefix).is_some_and(source_import_alias)
-        && let Some(module) = source_to_module.get(&path.span.source).copied()
-        && let Some(part) = source_to_part.get(&path.span.source).copied()
+        && let Some(module) = source_to_module.get(&path.span().source).copied()
+        && let Some(part) = source_to_part.get(&path.span().source).copied()
         && let Some(local_name) = path.segments.first().map(|segment| segment.name.as_str())
         && let Some(import) = explicit_import_for_name(resolved_imports, module, part, local_name)
     {

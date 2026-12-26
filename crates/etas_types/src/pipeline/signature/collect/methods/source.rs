@@ -65,7 +65,7 @@ pub(super) fn collect(
                             .get(*param)
                             .expect("method parameter symbol")
                             .name
-                            .clone(),
+                            .to_string(),
                     )
                 })
                 .collect(),
@@ -181,7 +181,7 @@ pub(super) fn collect(
                         .get(*param)
                         .expect("method parameter symbol")
                         .name
-                        .clone(),
+                        .to_string(),
                 )
             }))
             .collect();

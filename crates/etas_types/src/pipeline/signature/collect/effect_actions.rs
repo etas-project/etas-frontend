@@ -143,7 +143,7 @@ fn action_effect_selector_signature(
                 match symbol_data.kind {
                     SymbolKind::TypeParam => {
                         kinds.push(EffectActionArgKind::Type);
-                        names.push(symbol_data.name.clone());
+                        names.push(symbol_data.name.to_string());
                         defaults.push(None);
                     }
                     SymbolKind::EffectParam => ctx.diagnostics.push(Diagnostic::type_check(

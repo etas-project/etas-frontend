@@ -2,7 +2,12 @@ use etas_core::Span;
 use etas_std::{StdDecl, StdRegistry};
 use etas_syntax::ast;
 
+mod name;
+pub use name::HirText;
+pub type PathName = HirText;
+mod segments;
 mod serialization;
+pub use segments::PathSegments;
 
 use crate::{HirDiagnostics, HirEffectRef, ScopeId, ScopeTree, SymbolId, SymbolKind, SymbolTable};
 
@@ -11,9 +16,9 @@ use crate::{HirDiagnostics, HirEffectRef, ScopeId, ScopeTree, SymbolId, SymbolKi
 )]
 pub enum ResolveResult {
     Resolved(SymbolId),
-    PartiallyResolved(PartialResolution),
+    PartiallyResolved(Box<PartialResolution>),
     Unresolved,
-    Ambiguous(Vec<SymbolId>),
+    Ambiguous(crate::CompactSlice<SymbolId>),
 }
 
 #[derive(
@@ -36,13 +41,21 @@ pub enum PartialResolutionReason {
     PackageResolverRequired,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, etas_core::RetainedSize)]
+#[derive(Clone, PartialEq, Eq, etas_core::RetainedSize)]
 pub struct ResolvedPath {
-    pub segments: Vec<PathSegment>,
+    pub segments: PathSegments,
     pub resolution: ResolveResult,
-    pub span: Span,
-    syntax_span: Span,
-    authored_path: Option<Box<ast::Path>>,
+}
+
+impl std::fmt::Debug for ResolvedPath {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ResolvedPath")
+            .field("segments", &self.segments)
+            .field("resolution", &self.resolution)
+            .field("span", &self.span())
+            .field("authored_path", &self.segments.authored())
+            .finish()
+    }
 }
 
 impl ResolvedPath {
@@ -52,15 +65,16 @@ impl ResolvedPath {
         resolution: ResolveResult,
         span: Span,
     ) -> Self {
-        let authored_path =
-            (!Self::same_segments(syntax, &segments)).then(|| Box::new(syntax.clone()));
+        let authored_path = (syntax.span != span || !Self::same_segments(syntax, &segments))
+            .then(|| Box::new(syntax.clone()));
         Self {
-            segments,
+            segments: PathSegments::new(segments, span, authored_path),
             resolution,
-            span,
-            syntax_span: syntax.span,
-            authored_path,
         }
+    }
+
+    pub fn span(&self) -> Span {
+        self.segments.span()
     }
 
     fn same_segments(syntax: &ast::Path, segments: &[PathSegment]) -> bool {
@@ -69,37 +83,38 @@ impl ResolvedPath {
                 .segments
                 .iter()
                 .zip(segments)
-                .all(|(a, b)| a.text == b.name && a.span == b.span)
+                .all(|(a, b)| a.text == b.name.as_str() && a.span == b.span)
     }
 
     /// Extend the resolved namespace while retaining its authored spelling.
     pub fn push_resolved_segment(&mut self, segment: PathSegment) {
-        if self.authored_path.is_none() {
-            self.authored_path = Some(Box::new(self.syntax_path()));
-        }
-        self.segments.push(segment);
+        let authored = self
+            .segments
+            .take_authored()
+            .unwrap_or_else(|| Box::new(self.syntax_path()));
+        self.segments.push(segment, self.span(), Some(authored));
     }
 
     pub fn syntax_path(&self) -> ast::Path {
-        match &self.authored_path {
-            Some(path) => path.as_ref().clone(),
+        match self.segments.authored() {
+            Some(path) => path.clone(),
             None => ast::Path {
                 member: false,
                 segments: self
                     .segments
                     .iter()
                     .map(|s| ast::Name {
-                        text: s.name.clone(),
+                        text: s.name.to_string(),
                         span: s.span,
                     })
                     .collect(),
-                span: self.syntax_span,
+                span: self.span(),
             },
         }
     }
 
     pub fn source_text(&self) -> String {
-        match &self.authored_path {
+        match self.segments.authored() {
             Some(path) => path_text(path),
             None => self
                 .segments
@@ -110,30 +125,24 @@ impl ResolvedPath {
         }
     }
 
-    pub(crate) fn push_segment(&mut self, member: &ast::Name) {
-        self.segments.push(PathSegment {
-            name: member.text.clone(),
-            span: member.span,
-        });
-        self.syntax_span = self.span;
-        if let Some(path) = &mut self.authored_path {
+    pub(crate) fn push_segment(&mut self, member: &ast::Name, span: Span) {
+        let authored = self.segments.take_authored().map(|mut path| {
             path.segments.push(member.clone());
-            path.span = self.span;
-        }
+            path.span = span;
+            path
+        });
+        self.segments.push(
+            PathSegment {
+                name: member.text.as_str().into(),
+                span: member.span,
+            },
+            span,
+            authored,
+        );
     }
 
     pub fn rename_root(&mut self, name: String) {
-        if let Some(path) = &mut self.authored_path {
-            path.segments[0].text = name.clone();
-        }
-        self.segments[0].name = name;
-        if self
-            .authored_path
-            .as_ref()
-            .is_some_and(|path| Self::same_segments(path, &self.segments))
-        {
-            self.authored_path = None;
-        }
+        self.segments.rename_root(name);
     }
 }
 
@@ -141,7 +150,7 @@ impl ResolvedPath {
     Clone, Debug, PartialEq, Eq, etas_core::RetainedSize, serde::Serialize, serde::Deserialize,
 )]
 pub struct PathSegment {
-    pub name: String,
+    pub name: PathName,
     pub span: Span,
 }
 
@@ -175,7 +184,7 @@ pub fn path_segments(path: &ast::Path) -> Vec<PathSegment> {
     path.segments
         .iter()
         .map(|segment| PathSegment {
-            name: segment.text.clone(),
+            name: segment.text.as_str().into(),
             span: segment.span,
         })
         .collect()
@@ -183,17 +192,18 @@ pub fn path_segments(path: &ast::Path) -> Vec<PathSegment> {
 
 pub fn unresolved_path_from_segments(names: &[&str], span: Span) -> ResolvedPath {
     ResolvedPath {
-        segments: names
-            .iter()
-            .map(|name| PathSegment {
-                name: (*name).to_owned(),
-                span,
-            })
-            .collect(),
-        syntax_span: span,
-        authored_path: None,
+        segments: PathSegments::new(
+            names
+                .iter()
+                .map(|name| PathSegment {
+                    name: (*name).into(),
+                    span,
+                })
+                .collect(),
+            span,
+            None,
+        ),
         resolution: ResolveResult::Unresolved,
-        span,
     }
 }
 
@@ -285,12 +295,12 @@ fn resolve_qualified_prefix(
                         return member;
                     }
                 }
-                return ResolveResult::PartiallyResolved(PartialResolution {
+                return ResolveResult::PartiallyResolved(Box::new(PartialResolution {
                     resolved_prefix: Some(symbol),
                     resolved_segments: prefix_len.min(u32::MAX as usize) as u32,
                     remaining,
                     reason: partial_reason_for_prefix(symbol, symbols, std_registry),
-                });
+                }));
             }
             ResolveResult::Ambiguous(symbols) => {
                 if report {
@@ -306,7 +316,7 @@ fn resolve_qualified_prefix(
     }
 
     if package_resolver_required(path) {
-        ResolveResult::PartiallyResolved(PartialResolution {
+        ResolveResult::PartiallyResolved(Box::new(PartialResolution {
             resolved_prefix: None,
             resolved_segments: 0,
             remaining: path
@@ -315,9 +325,9 @@ fn resolve_qualified_prefix(
                 .map(|segment| segment.text.clone())
                 .collect(),
             reason: PartialResolutionReason::PackageResolverRequired,
-        })
+        }))
     } else if unsupported_path_shape(path) {
-        ResolveResult::PartiallyResolved(PartialResolution {
+        ResolveResult::PartiallyResolved(Box::new(PartialResolution {
             resolved_prefix: None,
             resolved_segments: 0,
             remaining: path
@@ -326,7 +336,7 @@ fn resolve_qualified_prefix(
                 .map(|segment| segment.text.clone())
                 .collect(),
             reason: PartialResolutionReason::UnsupportedPathShape,
-        })
+        }))
     } else {
         if report && !full_path.is_empty() {
             diagnostics.unresolved_name(&full_path, path.span);

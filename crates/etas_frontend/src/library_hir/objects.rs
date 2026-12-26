@@ -113,7 +113,7 @@ fn owner(index: &HirTreeIndex, node: HirOwner) -> Option<HirItemId> {
         HirOwner::Block(block) => index
             .block_owner
             .get(&block)
-            .and_then(|owner_| owner(index, *owner_)),
+            .and_then(|owner_| owner(index, owner_)),
         HirOwner::HandlerArm(arm) => index
             .handler_arm_owner
             .get(&arm)
@@ -121,7 +121,7 @@ fn owner(index: &HirTreeIndex, node: HirOwner) -> Option<HirItemId> {
         HirOwner::Pattern(pat) => index
             .pat_owner
             .get(&pat)
-            .and_then(|owner_| owner(index, *owner_)),
+            .and_then(|owner_| owner(index, owner_)),
         HirOwner::Module(_) => None,
     }
 }

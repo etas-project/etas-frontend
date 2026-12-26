@@ -43,10 +43,10 @@ impl MethodCallKind {
                     ) {
                         return false;
                     }
-                    index.expr_owner.get(&current).copied()
+                    index.expr_owner.get(&current)
                 }
                 HirOwner::Stmt(stmt) => index.stmt_block.get(&stmt).copied().map(HirOwner::Block),
-                HirOwner::Block(block) => index.block_owner.get(&block).copied(),
+                HirOwner::Block(block) => index.block_owner.get(&block),
                 HirOwner::Body(body) => index.body_owner.get(&body).copied(),
                 HirOwner::Item(owner) => return owner == item,
                 HirOwner::HandlerArm(_) | HirOwner::Module(_) | HirOwner::Pattern(_) => {

@@ -90,7 +90,7 @@ fn validate_impl_member_kinds(ctx: &mut TypePipelineContext<'_>) {
                 if !matches!(agent, Some(crate::SymbolTypeFact::Agent { .. })) {
                     ctx.diagnostics.push(Diagnostic::type_check(
                         TypeDiagnosticCode::InvalidImplTargetKind,
-                        target.span,
+                        target.span(),
                         "impl agent target must resolve to a nominal agent component",
                     ));
                 }
@@ -278,6 +278,6 @@ fn symbol_name(ctx: &TypePipelineContext<'_>, symbol: etas_hir::SymbolId) -> Str
         .symbols
         .get(symbol)
         .map(|symbol| symbol.name.clone())
-        .unwrap_or_else(|| format!("symbol{}", symbol.0));
+        .unwrap_or_else(|| format!("symbol{}", symbol.0).into());
     name.rsplit('.').next().unwrap_or(&name).to_owned()
 }

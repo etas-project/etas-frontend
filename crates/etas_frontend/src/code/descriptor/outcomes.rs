@@ -260,7 +260,10 @@ impl DefinitionDescriptorProjector<'_> {
                             }
                             let name = symbol.name.clone();
                             self.text(&name)?;
-                            ReturnObservationInfo::Variant { owner, name }
+                            ReturnObservationInfo::Variant {
+                                owner,
+                                name: name.to_string(),
+                            }
                         }
                     };
                     CallableOutcomeInfo::Returned {

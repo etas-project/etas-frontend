@@ -310,7 +310,7 @@ fn source_overload_candidates<E>(
         .iter()
         .map(|argument| match argument {
             HirArg::Positional(_) => None,
-            HirArg::Named { name, .. } => Some(name.clone()),
+            HirArg::Named { label, .. } => Some(label.name.to_string()),
         })
         .collect::<Vec<_>>();
     let mut candidates = Vec::new();
@@ -1124,7 +1124,7 @@ fn collect_standard_variant_constructor_call<E>(
         {
             path.segments
                 .iter()
-                .map(|segment| segment.name.clone())
+                .map(|segment| segment.name.to_string())
                 .collect()
         }
         _ => return Ok(None),
@@ -1451,7 +1451,7 @@ pub(super) fn bind_declared_arguments<E>(
         .iter()
         .map(|arg| match arg {
             HirArg::Positional(_) => None,
-            HirArg::Named { name, .. } => Some(name.clone()),
+            HirArg::Named { label, .. } => Some(label.name.to_string()),
         })
         .collect::<Vec<_>>();
     let result = match parameters {

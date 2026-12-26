@@ -327,7 +327,10 @@ impl TraceSpecMaterializer<'_> {
                     .type_arg_from_path(path)
                     .map(EffectArgRef::Type)
                     .or_else(|| {
-                        self.diagnostic(path.span, "trace spec selector must name a checked type");
+                        self.diagnostic(
+                            path.span(),
+                            "trace spec selector must name a checked type",
+                        );
                         None
                     })),
                 EffectActionArgKind::MemoryPlace
@@ -337,7 +340,7 @@ impl TraceSpecMaterializer<'_> {
                     .map(EffectArgRef::Path)
                     .or_else(|| {
                         self.diagnostic(
-                            path.span,
+                            path.span(),
                             "trace spec selector path must resolve to a static resource",
                         );
                         None

@@ -498,7 +498,7 @@ fn type_arg_from_path<E>(
     {
         return Some(ctx.ctx.interner.intern(Type::Named(NamedTypeRef {
             source_parameter: Some(symbol),
-            name: symbol_data.name.clone(),
+            name: symbol_data.name.to_string(),
         })));
     }
     let symbol = ctx

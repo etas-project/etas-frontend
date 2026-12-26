@@ -412,9 +412,9 @@ impl HirAnalysisSemantics for LeaseAnalysis<'_> {
         }
         let hir = self.context.program();
         let is_projection_base = match self.context.tree_index().expr_owner.get(&expr) {
-            Some(HirOwner::Expr(parent)) => matches!(&hir.exprs[*parent],
+            Some(HirOwner::Expr(parent)) => matches!(&hir.exprs[parent],
                 HirExpr::Field { base, .. } | HirExpr::Index { base, .. } if *base == expr),
-            Some(HirOwner::Stmt(stmt)) => matches!(&hir.stmts[*stmt],
+            Some(HirOwner::Stmt(stmt)) => matches!(&hir.stmts[stmt],
                 HirStmt::Assign { target, .. } if *target == expr),
             _ => false,
         };
@@ -518,10 +518,10 @@ impl HirAnalysisSemantics for LeaseAnalysis<'_> {
     fn enter_block(&mut self, block: HirBlockId, mut state: LeaseState) -> LeaseState {
         use etas_hir::PatternBindingOwner;
         if let Some(HirOwner::Stmt(stmt)) = self.context.tree_index().block_owner.get(&block)
-            && matches!(self.context.program().stmts[*stmt], HirStmt::For { body, .. } if body == block)
+            && matches!(self.context.program().stmts[stmt], HirStmt::For { body, .. } if body == block)
         {
             self.restore_bindings(&mut state, |def| {
-                matches!(def, SymbolDef::PatternBinding { owner: PatternBindingOwner::For { stmt: owner }, .. } if owner == stmt)
+                matches!(def, SymbolDef::PatternBinding { owner: PatternBindingOwner::For { stmt: owner }, .. } if *owner == stmt)
             });
         }
         state

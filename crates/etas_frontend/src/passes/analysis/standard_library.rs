@@ -150,7 +150,7 @@ impl Pass<ProjectContext> for CheckStandardLibraryImplementationsPass {
                 );
             };
             source_items
-                .entry((source, symbol.name.clone()))
+                .entry((source, symbol.name.to_string()))
                 .or_default()
                 .push((item, flow.symbol));
         }

@@ -237,7 +237,7 @@ impl<'a, O: StaticStringOracle> StaticStringEvaluator<'a, O> {
         };
         match expression {
             HirExpr::Literal(HirLiteral::String { value, .. }) if query.projection.is_empty() => {
-                Ok(QueryExpansion::Value(value.clone()))
+                Ok(QueryExpansion::Value(value.to_string()))
             }
             HirExpr::Record(record) => {
                 let Some((field_name, rest)) = query.projection.split_first() else {

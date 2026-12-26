@@ -17,10 +17,9 @@ impl LowerCtx {
             let resolution = self.symbols.resolve_member(owner, &member.text);
             if !matches!(resolution, ResolveResult::Unresolved) {
                 let mut path = path.clone();
-                path.span = path.span.cover(member.span);
-                path.push_segment(member);
+                path.push_segment(member, path.span().cover(member.span));
                 path.resolution = resolution;
-                self.source_map.map_expr(receiver, path.span);
+                self.source_map.map_expr(receiver, path.span());
                 *self.hir.exprs.get_mut(receiver).expect("lowered receiver") = HirExpr::Path(path);
                 return true;
             }
@@ -49,7 +48,7 @@ impl LowerCtx {
                 } else {
                     path.segments
                         .iter()
-                        .map(|segment| segment.name.clone())
+                        .map(|segment| segment.name.to_string())
                         .collect()
                 }
             }
@@ -78,13 +77,14 @@ impl LowerCtx {
         }
         qualified.push(member.text.clone());
         let mut path = path.clone();
-        path.span.range.end = member.span.range.end;
-        let Some(symbol) = self.resolve_std_qualified_path(&qualified, path.span) else {
+        let mut span = path.span();
+        span.range.end = member.span.range.end;
+        let Some(symbol) = self.resolve_std_qualified_path(&qualified, span) else {
             return false;
         };
-        path.push_segment(member);
+        path.push_segment(member, span);
         path.resolution = ResolveResult::Resolved(symbol);
-        self.source_map.map_expr(receiver, path.span);
+        self.source_map.map_expr(receiver, path.span());
         // Reuse the receiver slot so the namespace path does not become an
         // orphan expression when the call is normalized.
         *self

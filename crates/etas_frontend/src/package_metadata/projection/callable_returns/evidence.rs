@@ -415,7 +415,7 @@ impl ProjectMetadataProjection<'_> {
     ) -> Option<&[etas_hir::SymbolId]> {
         use etas_hir::{HirBodyKind, HirOwner};
         let index = self.checked.hir.index();
-        let mut owner = *index.expr_owner.get(&call)?;
+        let mut owner = index.expr_owner.get(&call)?;
         loop {
             owner = match owner {
                 HirOwner::Body(body) => match body.kind {
@@ -426,9 +426,9 @@ impl ProjectMetadataProjection<'_> {
                     HirBodyKind::MatchArm { .. } => *index.body_owner.get(&body)?,
                     _ => return None,
                 },
-                HirOwner::Expr(expr) => *index.expr_owner.get(&expr)?,
-                HirOwner::Block(block) => *index.block_owner.get(&block)?,
-                HirOwner::Stmt(stmt) => *index.block_owner.get(index.stmt_block.get(&stmt)?)?,
+                HirOwner::Expr(expr) => index.expr_owner.get(&expr)?,
+                HirOwner::Block(block) => index.block_owner.get(&block)?,
+                HirOwner::Stmt(stmt) => index.block_owner.get(index.stmt_block.get(&stmt)?)?,
                 _ => return None,
             };
         }

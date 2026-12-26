@@ -325,9 +325,12 @@ fn bind_arguments(args: &[HirArg], names: &[String]) -> Vec<(u32, HirExprId)> {
     let mut result = Vec::new();
     for arg in args {
         let (slot, expr) = match arg {
-            HirArg::Named { name, value, .. } => {
-                (names.iter().position(|parameter| parameter == name), *value)
-            }
+            HirArg::Named { label, value } => (
+                names
+                    .iter()
+                    .position(|parameter| parameter == label.name.as_str()),
+                *value,
+            ),
             HirArg::Positional(expr) => {
                 ((0..names.len()).find(|slot| !bound.contains(slot)), *expr)
             }
@@ -348,7 +351,7 @@ fn names(hir: &HirProgram, parameters: &[SymbolId]) -> Vec<String> {
                 .get(*symbol)
                 .expect("declared parameter")
                 .name
-                .clone()
+                .to_string()
         })
         .collect()
 }
@@ -367,20 +370,19 @@ fn use_domain(
     roots: &HashSet<HirExprId>,
     allow_item: bool,
 ) -> bool {
-    let mut owner = index.expr_owner.get(&expr).copied();
+    let mut owner = index.expr_owner.get(&expr);
     while let Some(current) = owner {
         owner = match current {
-            HirOwner::Expr(expr) => index.expr_owner.get(&expr).copied(),
-            HirOwner::Block(block) => index.block_owner.get(&block).copied(),
+            HirOwner::Expr(expr) => index.expr_owner.get(&expr),
+            HirOwner::Block(block) => index.block_owner.get(&block),
             HirOwner::Stmt(stmt) => index
                 .stmt_block
                 .get(&stmt)
-                .and_then(|block| index.block_owner.get(block))
-                .copied(),
+                .and_then(|block| index.block_owner.get(block)),
             HirOwner::Body(body) => match body.kind {
                 HirBodyKind::Lambda(lambda) => return roots.contains(&lambda),
                 HirBodyKind::Flow | HirBodyKind::ImplFlow(_) => return allow_item,
-                HirBodyKind::MatchArm { expr, .. } => index.expr_owner.get(&expr).copied(),
+                HirBodyKind::MatchArm { expr, .. } => index.expr_owner.get(&expr),
                 _ => return false,
             },
             _ => return false,

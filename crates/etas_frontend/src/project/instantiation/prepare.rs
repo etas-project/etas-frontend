@@ -14,9 +14,26 @@ use super::{NativeGenericArgument, NativeInstantiation, NativeInstantiationPlan,
 
 pub(crate) enum InstantiationError {
     Invalid(String),
+    Source {
+        span: etas_core::Span,
+        reason: String,
+    },
     Interrupted(PipelineInterruption),
-    Resource { owner: HirItemId, reason: String },
+    Resource {
+        owner: HirItemId,
+        reason: String,
+    },
 }
+
+impl InstantiationError {
+    fn at_call(self, span: etas_core::Span) -> Self {
+        match self {
+            Self::Invalid(reason) => Self::Source { span, reason },
+            error => error,
+        }
+    }
+}
+
 impl From<etas_types::TypeSubstitutionError> for InstantiationError {
     fn from(error: etas_types::TypeSubstitutionError) -> Self {
         match error {
@@ -435,7 +452,7 @@ pub(crate) fn prepare_from_targets(
                     if let Some(signature) = super::targets::external_signature(hir, types, *call)
                         && let Some(fact) = types.facts.generic_instantiations.get(call)
                     {
-                        let dictionary = witnesses.bound_bodies(signature, fact, &mut substitution)?;
+                        let dictionary = witnesses.bound_bodies(signature, fact, &mut substitution).map_err(|error| error.at_call(hir.exprs[*call].span(&hir.blocks)))?;
                         method_bodies.extend(dictionary.bodies);
                         pending.extend(dictionary.applications);
                         if fact.deferred_effect_row_obligations.is_empty()
@@ -457,8 +474,7 @@ pub(crate) fn prepare_from_targets(
                         // Imported type-owned methods receive witness dictionaries
                         // for both impl binders and their own generic parameters.
                         // These source bodies must be checked before SDK linkage.
-                        let (dictionary, owners) =
-                            witnesses.method_bound_bodies(method, &mut substitution)?;
+                        let (dictionary, owners) = witnesses.method_bound_bodies(method, &mut substitution).map_err(|error| error.at_call(hir.exprs[*call].span(&hir.blocks)))?;
                         method_bodies.extend(dictionary.bodies);
                         pending.extend(dictionary.applications);
                         if !method
@@ -497,7 +513,8 @@ pub(crate) fn prepare_from_targets(
                         )
                     {
                         if let Some(application) =
-                            witnesses.method_application(method, &mut substitution)?
+                            witnesses.method_application(method, &mut substitution)
+                                .map_err(|error| error.at_call(hir.exprs[*call].span(&hir.blocks)))?
                         {
                             match application {
                                 super::witness::MethodApplication::Native { body, instance } => {
@@ -529,7 +546,7 @@ pub(crate) fn prepare_from_targets(
                         }
                     }
                     if let Some(pack) = types.facts.existential_packs.get(call) {
-                        let pack = witnesses.pack_bodies(pack, &mut substitution)?;
+                        let pack = witnesses.pack_bodies(pack, &mut substitution).map_err(|error| error.at_call(hir.exprs[*call].span(&hir.blocks)))?;
                         method_bodies.extend(pack.bodies);
                         pending.extend(pack.applications);
                     }

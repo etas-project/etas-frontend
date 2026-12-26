@@ -105,7 +105,7 @@ impl EffectSemantics<'_> {
             return Some(variant.name.clone());
         }
         if self.checked_enum_constructor(symbol) {
-            return Some(definition.name.clone());
+            return Some(definition.name.to_string());
         }
         let path = self.std_qualified_path_for_expr(callee)?;
         let constructor = self
@@ -243,7 +243,7 @@ impl EffectSemantics<'_> {
         else {
             return None;
         };
-        Some(value.clone())
+        Some(value.to_string())
     }
 
     pub(super) fn record_symbol_projections(

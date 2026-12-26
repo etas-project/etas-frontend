@@ -75,7 +75,7 @@ impl EffectSemantics<'_> {
 
     fn record_std_callable_value(&mut self, expr: HirExprId) {
         if let Some(HirOwner::Expr(owner)) = self.hir.index().expr_owner.get(&expr)
-            && matches!(self.hir.exprs.get(*owner), Some(HirExpr::Call { callee, .. }) if *callee == expr)
+            && matches!(self.hir.exprs.get(owner), Some(HirExpr::Call { callee, .. }) if *callee == expr)
         {
             return;
         }

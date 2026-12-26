@@ -10202,17 +10202,39 @@ flow main() -> unit {
     let types = etas_types::check_program(&hir);
     assert!(types.diagnostics.is_empty(), "{:?}", types.diagnostics);
     let output = check_program(&hir, &types);
-
-    assert!(
-        output.diagnostics.iter().any(|diagnostic| {
+    let diagnostic = output
+        .diagnostics
+        .iter()
+        .find(|diagnostic| {
             diagnostic.code
                 == DiagnosticCode::Effect(
                     EffectDiagnosticCode::HandlerProducedEffectOutsideDeclaredRow,
                 )
-                && diagnostic.message.contains("produced effects")
-        }),
-        "{:?}",
-        output.diagnostics
+        })
+        .expect("produced row mismatch diagnostic");
+    assert!(diagnostic.message.contains("produced effects"));
+    assert!(diagnostic.notes.iter().any(|note| note.starts_with("inferred produced row:") && note.contains("Payment.ping")), "{diagnostic:?}");
+    assert!(
+        diagnostic
+            .notes
+            .iter()
+            .any(|note| note == "declared produced row: []"),
+        "{diagnostic:?}"
+    );
+    assert!(
+        diagnostic
+            .notes
+            .iter()
+            .any(|note| note.starts_with("uncovered effects:") && note.contains("Payment.ping")),
+        "{diagnostic:?}"
+    );
+    assert!(
+        diagnostic
+            .labels
+            .iter()
+            .any(|label| label.style == etas_core::LabelStyle::Secondary
+                && label.message.contains("this handler arm")),
+        "{diagnostic:?}"
     );
 }
 

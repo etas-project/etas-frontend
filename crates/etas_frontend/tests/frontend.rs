@@ -5646,7 +5646,7 @@ fn reachable_item_names(output: &ProjectOutput) -> Vec<String> {
             etas_hir::HirItem::TopLevelLet(value) => hir.symbols.get(value.symbol),
             _ => None,
         })
-        .map(|symbol| symbol.name.clone())
+        .map(|symbol| symbol.name.to_string())
         .collect::<Vec<_>>();
     names.sort();
     names

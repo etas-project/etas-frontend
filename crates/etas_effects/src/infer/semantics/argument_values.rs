@@ -193,7 +193,7 @@ fn handler_context(
 ) -> Result<(Option<bool>, Option<Vec<HirExprId>>), etas_utils::PipelineInterruption> {
     use etas_hir::{HirBodyKind, HirOwner};
     let index = hir.index();
-    let Some(mut owner) = index.expr_owner.get(&expression).copied() else {
+    let Some(mut owner) = index.expr_owner.get(&expression) else {
         return Ok((None, None));
     };
     let mut child = HirOwner::Expr(expression);
@@ -225,7 +225,7 @@ fn handler_context(
                 let Some(parent) = index.expr_owner.get(&expr) else {
                     return Ok((None, None));
                 };
-                *parent
+                parent
             }
             HirOwner::Stmt(stmt) => {
                 let Some(block) = index.stmt_block.get(&stmt) else {
@@ -237,7 +237,7 @@ fn handler_context(
                 let Some(parent) = index.block_owner.get(&block) else {
                     return Ok((None, None));
                 };
-                *parent
+                parent
             }
             HirOwner::Body(body) => {
                 if matches!(body.kind, HirBodyKind::Lambda(_)) {
@@ -252,7 +252,7 @@ fn handler_context(
                 let Some(parent) = index.pat_owner.get(&pattern) else {
                     return Ok((None, None));
                 };
-                *parent
+                parent
             }
             HirOwner::Module(_) => return Ok((None, None)),
         };

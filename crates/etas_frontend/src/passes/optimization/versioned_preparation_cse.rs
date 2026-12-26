@@ -449,16 +449,14 @@ fn push_arg_pairs(
             }
             (
                 HirArg::Named {
-                    name: left_name,
+                    label: left_label,
                     value: left_value,
-                    ..
                 },
                 HirArg::Named {
-                    name: right_name,
+                    label: right_label,
                     value: right_value,
-                    ..
                 },
-            ) if left_name == right_name => pending.push((*left_value, *right_value)),
+            ) if left_label.name == right_label.name => pending.push((*left_value, *right_value)),
             _ => return false,
         }
     }

@@ -157,7 +157,7 @@ impl<'a> AnnotationBindings<'a> {
             && let Some(target) = self
                 .imports
                 .get(&data.definition_span.source)
-                .and_then(|bindings| bindings.get(&data.name))
+                .and_then(|bindings| bindings.get(data.name.as_str()))
         {
             return self.imported_module(target);
         }

@@ -83,7 +83,7 @@ fn stable_id_arg(ctx: &TypePipelineContext<'_>, expr: etas_hir::HirExprId) -> Op
     let value = args
         .iter()
         .find_map(|arg| match arg {
-            HirArg::Named { name, value, .. } if name == "stable_id" => Some(*value),
+            HirArg::Named { label, value } if label.name == "stable_id" => Some(*value),
             _ => None,
         })
         .or_else(|| match args.first() {
@@ -91,7 +91,7 @@ fn stable_id_arg(ctx: &TypePipelineContext<'_>, expr: etas_hir::HirExprId) -> Op
             _ => None,
         })?;
     match &ctx.hir.exprs[value] {
-        HirExpr::Literal(HirLiteral::String { value, .. }) => Some(value.clone()),
+        HirExpr::Literal(HirLiteral::String { value, .. }) => Some(value.to_string()),
         _ => None,
     }
 }

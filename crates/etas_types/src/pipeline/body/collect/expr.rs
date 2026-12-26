@@ -492,10 +492,8 @@ pub fn collect_expr<E>(
         } => collect_method_call(ctx, expr, receiver, &method, &generic_args, &args, expected)?,
         HirExpr::SpecMethodCall {
             receiver,
-            spec_path,
-            spec_args,
+            selection,
             method,
-            generic_args,
             args,
             span,
         } => collect_spec_method_call(
@@ -503,10 +501,10 @@ pub fn collect_expr<E>(
             SpecMethodCallInput {
                 expr,
                 receiver,
-                spec_path: &spec_path,
-                spec_args: &spec_args,
+                spec_path: &selection.spec_path,
+                spec_args: &selection.spec_args,
                 method: &method,
-                generic_args: &generic_args,
+                generic_args: &selection.generic_args,
                 args: &args,
                 span,
                 expected,
@@ -944,7 +942,8 @@ fn collect_path<E>(
             .unwrap_or_else(|| ctx.primitive(PrimitiveType::Never));
     }
     if let ResolveResult::Resolved(symbol) = path.resolution
-        && let Some(ty) = super::callable_reference::collect(ctx, expr, symbol, path.span, expected)
+        && let Some(ty) =
+            super::callable_reference::collect(ctx, expr, symbol, path.span(), expected)
     {
         return ty;
     }
@@ -955,7 +954,7 @@ fn collect_path<E>(
             }
             ctx.validate(crate::ValidationRequest::Diagnostic {
                 code: etas_core::TypeDiagnosticCode::UnknownType,
-                span: path.span,
+                span: path.span(),
                 message: "resolved symbol has no type fact".to_owned(),
             });
             ctx.primitive(PrimitiveType::Never)
@@ -977,10 +976,11 @@ fn collect_path<E>(
                             current,
                             Some(symbol),
                             member,
-                            path.span,
+                            path.span(),
                         );
                     }
-                    if let Some(field_ty) = std_declared_field_type(ctx, current, member, path.span)
+                    if let Some(field_ty) =
+                        std_declared_field_type(ctx, current, member, path.span())
                     {
                         projections.push(crate::FieldProjectionFact {
                             receiver: current,
@@ -990,7 +990,7 @@ fn collect_path<E>(
                         current = field_ty;
                         continue;
                     }
-                    let hint = super::field::declared_field_hint(ctx, current, member, path.span);
+                    let hint = super::field::declared_field_hint(ctx, current, member, path.span());
                     if member_index + 1 == partial.remaining.len()
                         && hint.is_none()
                         && super::method_call::has_bindable_method(ctx, member)
@@ -1019,7 +1019,7 @@ fn collect_path<E>(
                         base: current,
                         field: member.clone(),
                         output,
-                        origin: ConstraintOrigin { span: path.span },
+                        origin: ConstraintOrigin { span: path.span() },
                     });
                     projections.push(crate::FieldProjectionFact {
                         receiver: current,
@@ -1039,11 +1039,11 @@ fn collect_path<E>(
                     base: never,
                     field: partial.remaining.join("."),
                     output: never,
-                    origin: ConstraintOrigin { span: path.span },
+                    origin: ConstraintOrigin { span: path.span() },
                 });
                 ctx.validate(crate::ValidationRequest::Diagnostic {
                     code: etas_core::TypeDiagnosticCode::UnknownType,
-                    span: path.span,
+                    span: path.span(),
                     message: "path could not be resolved to a typed value".to_owned(),
                 });
                 ctx.primitive(PrimitiveType::Never)
@@ -1055,7 +1055,7 @@ fn collect_path<E>(
             }
             ctx.validate(crate::ValidationRequest::Diagnostic {
                 code: etas_core::TypeDiagnosticCode::UnknownType,
-                span: path.span,
+                span: path.span(),
                 message: "path could not be resolved to a typed value".to_owned(),
             });
             ctx.primitive(PrimitiveType::Never)
@@ -1123,11 +1123,11 @@ fn canonical_symbol_path<E>(
             module_name
                 .segments
                 .iter()
-                .map(|segment| segment.name.clone())
+                .map(|segment| segment.name.to_string())
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    segments.push(symbol.name.clone());
+    segments.push(symbol.name.to_string());
     Some(segments)
 }
 

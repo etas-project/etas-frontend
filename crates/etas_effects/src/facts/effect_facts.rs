@@ -257,18 +257,99 @@ impl EffectFacts {
     /// Final execution and native-definition consumers use solved behavior.
     /// Solver input equations and the symbol-indexed copies stay with analysis.
     pub fn for_execution(&self) -> Self {
-        let mut facts = self.clone();
-        facts.symbol_effects = HashMap::new();
-        facts.source_call_arguments = HashMap::new();
-        for environment in facts.callable_environments.values_mut() {
-            environment.invocation_inputs = BTreeMap::new();
+        self.project_execution(None)
+    }
+
+    /// Archive only expression facts consulted during linkage. Item and
+    /// statement summaries are already represented by the prepared entry.
+    pub fn for_execution_archive(&self, keep: impl Fn(&HirExprId, &EffectSummary) -> bool) -> Self {
+        self.project_execution(Some(&keep))
+    }
+
+    fn project_execution(
+        &self,
+        archive: Option<&dyn Fn(&HirExprId, &EffectSummary) -> bool>,
+    ) -> Self {
+        Self {
+            external_parameter_projections: self.external_parameter_projections.clone(),
+            parameter_projections: self.parameter_projections.clone(),
+            suspension: self.suspension.clone(),
+            external_descriptor_graphs: self.external_descriptor_graphs.clone(),
+            method_evidence: self.method_evidence.clone(),
+            handled_body_requests: self.handled_body_requests.clone(),
+            frozen_callable_graphs: self.frozen_callable_graphs.clone(),
+            callable_references: self.callable_references.clone(),
+            metadata_callables: self.metadata_callables.clone(),
+            metadata_callable_graphs: self.metadata_callable_graphs.clone(),
+            captured_callables: self.captured_callables.clone(),
+            native_call_targets: self.native_call_targets.clone(),
+            contract_method_calls: self.contract_method_calls.clone(),
+            source_call_arguments: Default::default(),
+            dynamic_call_sources: self.dynamic_call_sources.clone(),
+            iteration_call_sources: self.iteration_call_sources.clone(),
+            metadata_call_targets: self.metadata_call_targets.clone(),
+            generic_effect_rows: self.generic_effect_rows.clone(),
+            callable_environments: self
+                .callable_environments
+                .iter()
+                .map(|(id, environment)| {
+                    (
+                        *id,
+                        super::CallableEnvironment {
+                            owner: environment.owner,
+                            invocation_origin: environment.invocation_origin,
+                            invocation_inputs: Default::default(),
+                            parameters: environment.parameters.clone(),
+                            generics: environment.generics.clone(),
+                        },
+                    )
+                })
+                .collect(),
+            inferred_parameter_effects: self.inferred_parameter_effects.clone(),
+            handler_action_effects: self.handler_action_effects.clone(),
+            expr_effects: match archive {
+                Some(keep) => self
+                    .expr_effects
+                    .iter()
+                    .filter(|(id, summary)| keep(id, summary))
+                    .map(|(id, summary)| (*id, Arc::clone(summary)))
+                    .collect(),
+                None => self.expr_effects.clone(),
+            },
+            stmt_effects: if archive.is_some() {
+                HashMap::new()
+            } else {
+                self.stmt_effects.clone()
+            },
+            item_effects: if archive.is_some() {
+                HashMap::new()
+            } else {
+                self.item_effects.clone()
+            },
+            unit_effects: self
+                .unit_effects
+                .iter()
+                .filter(|(unit, summary)| {
+                    !matches!(unit, EffectUnit::Item(item)
+                        if self.item_effects.get(item) == Some(*summary))
+                })
+                .map(|(unit, summary)| (*unit, summary.clone()))
+                .collect(),
+            symbol_effects: Default::default(),
+            handler_values: self.handler_values.clone(),
+            handle_applications: self.handle_applications.clone(),
+            performed_actions: self.performed_actions.clone(),
+            try_captures: self.try_captures.clone(),
+            latent_effects: self.latent_effects.clone(),
+            std_callable_values: self.std_callable_values.clone(),
+            std_action_calls: self.std_action_calls.clone(),
+            task_calls: self.task_calls.clone(),
+            continuation_transfers: self.continuation_transfers.clone(),
+            public_contracts: self.public_contracts.clone(),
+            trace_specs: self.trace_specs.clone(),
+            requirements: self.requirements.clone(),
+            interpreter_support: self.interpreter_support.clone(),
         }
-        facts.unit_effects.retain(|unit, summary| {
-            !matches!(unit, EffectUnit::Item(item)
-                if facts.item_effects.get(item) == Some(summary))
-        });
-        facts.unit_effects.shrink_to_fit();
-        facts
     }
 
     /// Execution archives store an identical item summary once.

@@ -27,12 +27,12 @@ pub enum HirPat {
         span: Span,
     },
     Record {
-        path: Option<ResolvedPath>,
+        path: Option<Box<ResolvedPath>>,
         fields: Vec<HirRecordPatField>,
         span: Span,
     },
     Variant {
-        path: ResolvedPath,
+        path: Box<ResolvedPath>,
         args: Vec<HirPatId>,
         span: Span,
     },

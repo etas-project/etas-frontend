@@ -474,7 +474,7 @@ impl EffectSemantics<'_> {
                         .last()
                         .ok_or("variant pattern has no checked name")?
                         .name
-                        .clone();
+                        .to_string();
                     for (position, pat) in args.iter().enumerate() {
                         let mut field = path.clone();
                         field.push(Step::VariantPayload {

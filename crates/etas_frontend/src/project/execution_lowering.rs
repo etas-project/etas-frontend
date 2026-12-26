@@ -123,6 +123,7 @@ impl ExecutionLoweringInputs {
                 .at(&program.hir, site, usize::MAX)
                 .map_err(|error| match error {
                     super::instantiation::InstantiationError::Invalid(error)
+                    | super::instantiation::InstantiationError::Source { reason: error, .. }
                     | super::instantiation::InstantiationError::Resource {
                         reason: error, ..
                     } => error,

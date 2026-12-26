@@ -318,12 +318,12 @@ impl EffectSemantics<'_> {
                 summary.requested_actions = crate::EffectRow::empty();
                 summary.action_trace = ActionTraceDomain::ParameterCall {
                     target: crate::ParameterCallTarget::Projection(id),
-                    parameter: name.clone(),
+                    parameter: name.to_string(),
                     span,
                 };
                 summary.handler_requests = crate::RequestInstantiationSummary::parameter(
                     crate::ParameterCallTarget::Projection(id),
-                    name,
+                    name.to_string(),
                     span,
                 );
                 Some(summary)
@@ -378,12 +378,12 @@ impl EffectSemantics<'_> {
                 summary.requested_actions = crate::EffectRow::empty();
                 summary.action_trace = ActionTraceDomain::ParameterCall {
                     target: crate::ParameterCallTarget::Native(symbol),
-                    parameter: data.name.clone(),
+                    parameter: data.name.to_string(),
                     span,
                 };
                 summary.handler_requests = crate::RequestInstantiationSummary::parameter(
                     crate::ParameterCallTarget::Native(symbol),
-                    data.name.clone(),
+                    data.name.to_string(),
                     span,
                 );
                 Some(summary)

@@ -561,7 +561,7 @@ fn module_path_in(
         .map(|name| {
             name.segments
                 .iter()
-                .map(|segment| segment.name.clone())
+                .map(|segment| segment.name.to_string())
                 .collect()
         })
         .unwrap_or_default())
@@ -744,7 +744,7 @@ impl DefinitionIdentityIndex {
                 .map(|path| {
                     path.segments
                         .iter()
-                        .map(|segment| segment.name.clone())
+                        .map(|segment| segment.name.to_string())
                         .collect()
                 })
                 .unwrap_or_default();
@@ -754,9 +754,9 @@ impl DefinitionIdentityIndex {
                     .symbols
                     .get(owner)
                     .ok_or(ProjectionError::MissingSymbol(owner))?;
-                declaration.push(owner.name.clone());
+                declaration.push(owner.name.to_string());
             }
-            declaration.push(data.name.clone());
+            declaration.push(data.name.to_string());
             let key = DefinitionKey::new(
                 origin.package(),
                 origin.module().to_vec(),
@@ -928,7 +928,7 @@ impl DefinitionIdentityIndex {
                 .map(|path| {
                     path.segments
                         .iter()
-                        .map(|segment| segment.name.clone())
+                        .map(|segment| segment.name.to_string())
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
@@ -938,7 +938,7 @@ impl DefinitionIdentityIndex {
                     .get(variant.symbol)
                     .ok_or(ProjectionError::MissingSymbol(variant.symbol))?;
                 let mut path = owner.declaration().to_vec();
-                path.push(symbol.name.clone());
+                path.push(symbol.name.to_string());
                 let identity = DefinitionKey::new(
                     owner.package(),
                     owner.module().to_vec(),
@@ -1063,7 +1063,9 @@ impl DefinitionIdentityIndex {
                     index.symbols.insert(symbol.id, key);
                     continue;
                 }
-                if module_imports.contains(&(symbol.definition_span.source, symbol.name.clone())) {
+                if module_imports
+                    .contains(&(symbol.definition_span.source, symbol.name.to_string()))
+                {
                     continue;
                 }
                 let key = if let Some(target) = checked.source_import_targets.get(&symbol.id) {
@@ -1120,7 +1122,7 @@ impl DefinitionIdentityIndex {
                         ));
                     }
                     Ok(GenericDeclaration {
-                        name: data.name.clone(),
+                        name: data.name.to_string(),
                         subject: match checked.types.symbol_types.get(param) {
                             Some(SymbolTypeFact::Param { ty }) => Some(*ty),
                             _ if data.kind == etas_hir::SymbolKind::EffectParam => None,

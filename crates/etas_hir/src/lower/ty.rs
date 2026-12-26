@@ -42,7 +42,7 @@ impl LowerCtx {
                     HandlerProducedEffects::Infer => HirHandlerProducedEffects::Infer,
                     HandlerProducedEffects::Explicit(produced) => {
                         HirHandlerProducedEffects::Explicit(
-                            self.lower_effect_row(produced, scope, item_id),
+                            Box::new(self.lower_effect_row(produced, scope, item_id)),
                         )
                     }
                 };
@@ -195,7 +195,7 @@ impl LowerCtx {
         match arg {
             ast::GenericArg::Type(ty) => HirGenericArg::Type(self.lower_type(ty, scope, item_id)),
             ast::GenericArg::EffectRow(row) => {
-                HirGenericArg::EffectRow(self.lower_effect_row(row, scope, item_id))
+                HirGenericArg::EffectRow(Box::new(self.lower_effect_row(row, scope, item_id)))
             }
             ast::GenericArg::Wildcard { span } => HirGenericArg::Wildcard { span: *span },
         }
@@ -221,7 +221,7 @@ impl LowerCtx {
                             .is_some_and(|symbol| symbol.kind == SymbolKind::EffectParam)
                 );
             if is_effect_param {
-                tail = Some(lowered.path);
+                tail = Some(Box::new(lowered.path));
             } else {
                 effects.push(lowered);
             }

@@ -1033,17 +1033,12 @@ impl BodySignatureReferenceCollector<'_> {
                     self.visit_generic_arg(arg);
                 }
             }
-            HirExpr::SpecMethodCall {
-                spec_path,
-                spec_args,
-                generic_args,
-                ..
-            } => {
-                self.push_path_source_item(spec_path);
-                for arg in spec_args {
+            HirExpr::SpecMethodCall { selection, .. } => {
+                self.push_path_source_item(&selection.spec_path);
+                for arg in &selection.spec_args {
                     self.visit_type(*arg);
                 }
-                for arg in generic_args {
+                for arg in &selection.generic_args {
                     self.visit_generic_arg(arg);
                 }
             }
@@ -1306,7 +1301,7 @@ fn source_item_for_path(
                 && path.segments.len() == 1
                 && let Some(name) = path.segments.first().map(|segment| segment.name.as_str())
                 && let Some(target) =
-                    explicit_import_target_for_name(output, path.span.source, name)
+                    explicit_import_target_for_name(output, path.span().source, name)
             {
                 return import_target_source_item(target, item_bindings);
             }
@@ -1318,7 +1313,7 @@ fn source_item_for_path(
                 && hir.symbols.get(prefix).is_some_and(source_import_alias)
                 && let Some(name) = path.segments.first().map(|segment| segment.name.as_str())
                 && let Some(target) =
-                    explicit_import_target_for_name(output, path.span.source, name)
+                    explicit_import_target_for_name(output, path.span().source, name)
             {
                 return import_target_source_item(target, item_bindings);
             }
@@ -1326,7 +1321,12 @@ fn source_item_for_path(
         }
         ResolveResult::Unresolved => {
             let name = single_segment_path_name(path)?;
-            source_item_for_unambiguous_wildcard_name(output, path.span.source, name, item_bindings)
+            source_item_for_unambiguous_wildcard_name(
+                output,
+                path.span().source,
+                name,
+                item_bindings,
+            )
         }
         ResolveResult::Ambiguous(_) => None,
     }
@@ -2075,7 +2075,8 @@ fn symbol_name(hir: &HirProgram, symbol: etas_hir::SymbolId) -> String {
     hir.symbols
         .get(symbol)
         .map(|symbol| symbol.name.clone())
-        .unwrap_or_else(|| format!("symbol:{}", symbol.0))
+        .unwrap_or_else(|| format!("symbol:{}", symbol.0).into())
+        .to_string()
 }
 
 fn path_signature_part(path: &etas_hir::ResolvedPath) -> String {

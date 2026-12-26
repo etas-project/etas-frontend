@@ -551,15 +551,15 @@ fn body_containing_expr(
 ) -> Option<etas_hir::HirBodyRef> {
     use etas_hir::HirOwner;
 
-    let mut owner = *index.expr_owner.get(&expr)?;
+    let mut owner = index.expr_owner.get(&expr)?;
     loop {
         owner = match owner {
             HirOwner::Body(body) => return Some(body),
-            HirOwner::Expr(expr) => *index.expr_owner.get(&expr)?,
-            HirOwner::Block(block) => *index.block_owner.get(&block)?,
+            HirOwner::Expr(expr) => index.expr_owner.get(&expr)?,
+            HirOwner::Block(block) => index.block_owner.get(&block)?,
             HirOwner::Stmt(stmt) => {
                 let block = *index.stmt_block.get(&stmt)?;
-                *index.block_owner.get(&block)?
+                index.block_owner.get(&block)?
             }
             HirOwner::HandlerArm(_)
             | HirOwner::Item(_)

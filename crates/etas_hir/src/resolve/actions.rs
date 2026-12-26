@@ -32,7 +32,7 @@ pub fn resolve_action_ref(
                 ResolveResult::Resolved(root)
             } else {
                 diagnostics.ambiguous_name(&qualified, action.span);
-                ResolveResult::Ambiguous(many.to_vec())
+                ResolveResult::Ambiguous(many.into())
             }
         }
     };

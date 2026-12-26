@@ -21,7 +21,7 @@ pub enum HirExpr {
     Literal(HirLiteral),
     Path(ResolvedPath),
     Reflect(Box<crate::HirReflectExpr>),
-    Record(HirRecordExpr),
+    Record(Box<HirRecordExpr>),
     EmptyRecordOrMap {
         span: Span,
     },
@@ -61,35 +61,34 @@ pub enum HirExpr {
     },
     Call {
         callee: HirExprId,
-        generic_args: Vec<HirGenericArg>,
+        generic_args: crate::CompactSlice<HirGenericArg>,
         args: HirArguments,
         span: Span,
     },
     MethodCall {
         receiver: HirExprId,
-        method: String,
-        generic_args: Vec<HirGenericArg>,
+        method: HirMethodName,
+        generic_args: crate::CompactSlice<HirGenericArg>,
         args: HirArguments,
         span: Span,
     },
+    #[serde(with = "spec_call_wire")]
     SpecMethodCall {
         receiver: HirExprId,
-        spec_path: Box<ResolvedPath>,
-        spec_args: Vec<HirTypeId>,
-        method: String,
-        generic_args: Vec<HirGenericArg>,
+        selection: Box<HirSpecMethodTypes>,
+        method: HirMethodName,
         args: HirArguments,
         span: Span,
     },
     Perform {
         action: Box<ResolvedActionRef>,
-        generic_args: Vec<HirGenericArg>,
+        generic_args: crate::CompactSlice<HirGenericArg>,
         args: HirArguments,
         span: Span,
     },
     Infer {
         action: Box<ResolvedActionRef>,
-        generic_args: Vec<HirGenericArg>,
+        generic_args: crate::CompactSlice<HirGenericArg>,
         args: HirArguments,
         span: Span,
     },
@@ -166,11 +165,22 @@ pub enum HirExpr {
     },
 }
 
+/// Explicit spec selection is uncommon. Its path and type arguments have one
+/// owner and are only present at qualified method call sites.
+#[derive(Clone, Debug, etas_core::RetainedSize)]
+pub struct HirSpecMethodTypes {
+    pub spec_path: ResolvedPath,
+    pub spec_args: crate::CompactSlice<HirTypeId>,
+    pub generic_args: crate::CompactSlice<HirGenericArg>,
+}
+
+mod spec_call_wire;
+
 impl HirExpr {
     pub fn span(&self, blocks: &crate::HirBlockArena) -> Span {
         match self {
             Self::Literal(lit) => lit.span(),
-            Self::Path(path) => path.span,
+            Self::Path(path) => path.span(),
             Self::Reflect(reflection) => reflection.span,
             Self::Record(record) => record.span,
             Self::Limited { span, .. }
@@ -210,9 +220,9 @@ impl HirExpr {
 #[derive(Clone, Debug, etas_core::RetainedSize, serde::Serialize, serde::Deserialize)]
 pub enum HirLiteral {
     Bool { value: bool, span: Span },
-    Int { text: String, span: Span },
-    Float { text: String, span: Span },
-    String { value: String, span: Span },
+    Int { text: crate::HirText, span: Span },
+    Float { text: crate::HirText, span: Span },
+    String { value: crate::HirText, span: Span },
     Char { value: char, span: Span },
 }
 
@@ -232,8 +242,8 @@ impl HirLiteral {
 pub struct HirRecordExpr {
     pub base: Option<HirExprId>,
     pub path: Option<Box<ResolvedPath>>,
-    pub generic_args: Vec<HirGenericArg>,
-    pub fields: Vec<HirFieldInit>,
+    pub generic_args: crate::CompactSlice<HirGenericArg>,
+    pub fields: crate::CompactSlice<HirFieldInit>,
     pub injections: Option<Box<HirRecordInjections>>,
     pub span: Span,
 }
@@ -274,12 +284,12 @@ pub enum HirRangeBounds {
 )]
 pub enum HirFieldInit {
     Shorthand {
-        name: String,
+        name: crate::HirText,
         resolution: crate::ResolveResult,
         span: Span,
     },
     Named {
-        name: String,
+        name: crate::HirText,
         value: HirExprId,
         span: Span,
     },
@@ -298,63 +308,69 @@ impl HirExpr {
     }
 }
 
-/// Argument expressions in source evaluation order. Suspended calls can retain
-/// the same immutable operands as the HIR without retaining the whole program.
-#[derive(Clone, Debug, Default, etas_core::RetainedSize, serde::Serialize, serde::Deserialize)]
-#[serde(transparent)]
-pub struct HirArguments(std::sync::Arc<[HirArg]>);
+pub use super::arguments::HirArguments;
+mod method_name;
+pub use method_name::HirMethodName;
 
-impl HirArguments {
-    pub fn shared(&self) -> std::sync::Arc<[HirArg]> {
-        self.0.clone()
-    }
-
-    pub fn as_slice(&self) -> &[HirArg] {
-        &self.0
-    }
-}
-
-impl From<Vec<HirArg>> for HirArguments {
-    fn from(values: Vec<HirArg>) -> Self {
-        Self(values.into())
-    }
-}
-
-impl FromIterator<HirArg> for HirArguments {
-    fn from_iter<I: IntoIterator<Item = HirArg>>(values: I) -> Self {
-        Self(values.into_iter().collect())
-    }
-}
-
-impl std::ops::Deref for HirArguments {
-    type Target = [HirArg];
-    fn deref(&self) -> &[HirArg] {
-        &self.0
-    }
-}
-
-impl std::ops::DerefMut for HirArguments {
-    fn deref_mut(&mut self) -> &mut [HirArg] {
-        std::sync::Arc::make_mut(&mut self.0)
-    }
-}
-
-impl<'a> IntoIterator for &'a HirArguments {
-    type Item = &'a HirArg;
-    type IntoIter = std::slice::Iter<'a, HirArg>;
-    fn into_iter(self) -> Self::IntoIter {
-        self.iter()
-    }
-}
-
-#[derive(Clone, Debug, etas_core::RetainedSize, serde::Serialize, serde::Deserialize)]
+// Positional arguments carry only an expression ID. Spelling and span are
+// allocated only for named arguments.
+#[derive(Clone, Debug, etas_core::RetainedSize)]
 pub enum HirArg {
     Positional(HirExprId),
     Named {
-        name: String,
+        value: HirExprId,
+        label: Box<crate::PathSegment>,
+    },
+}
+
+impl HirArg {
+    pub fn named(name: &str, value: HirExprId, span: Span) -> Self {
+        Self::Named {
+            value,
+            label: Box::new(crate::PathSegment {
+                name: name.into(),
+                span,
+            }),
+        }
+    }
+}
+
+// Preserve the established HIR wire and checkpoint argument field order.
+#[derive(serde::Serialize, serde::Deserialize)]
+#[serde(rename = "HirArg")]
+enum StoredArg<Name> {
+    Positional(HirExprId),
+    Named {
+        name: Name,
         value: HirExprId,
         span: Span,
     },
+}
+
+impl serde::Serialize for HirArg {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Positional(id) => StoredArg::<&str>::Positional(*id),
+            Self::Named { value, label } => StoredArg::Named {
+                name: label.name.as_str(),
+                value: *value,
+                span: label.span,
+            },
+        }
+        .serialize(s)
+    }
+}
+
+impl<'de> serde::Deserialize<'de> for HirArg {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        Ok(match StoredArg::<crate::PathName>::deserialize(d)? {
+            StoredArg::Positional(id) => Self::Positional(id),
+            StoredArg::Named { name, value, span } => Self::Named {
+                value,
+                label: Box::new(crate::PathSegment { name, span }),
+            },
+        })
+    }
 }
 
 #[derive(Clone, Debug, etas_core::RetainedSize, serde::Serialize, serde::Deserialize)]

@@ -86,7 +86,8 @@ impl Builder<'_, '_> {
                 etas_types::SpecMethodIdentity::External { path, .. } => path
                     .last()
                     .cloned()
-                    .ok_or_else(|| invalid("object member has no external declaration identity"))?,
+                    .ok_or_else(|| invalid("object member has no external declaration identity"))?
+                    .into(),
             };
             let target = match &witness.target {
                 etas_types::method::MethodTarget::BoundSpec { .. } => {
@@ -158,7 +159,7 @@ impl Builder<'_, '_> {
                         .map(|arg| captured.metadata_type(self.projection, *arg))
                         .collect::<Result<_, _>>()?,
                 },
-                member,
+                member: member.to_string(),
                 target,
             });
         }

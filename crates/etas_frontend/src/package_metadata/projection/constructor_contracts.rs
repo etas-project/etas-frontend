@@ -47,7 +47,7 @@ impl ProjectMetadataProjection<'_> {
                     .get(*parameter)
                     .expect("declared constructor type parameter")
                     .name
-                    .clone()
+                    .to_string()
             })
             .collect::<BTreeSet<_>>();
         let generic_params = parameters
@@ -60,7 +60,7 @@ impl ProjectMetadataProjection<'_> {
                     .expect("declared constructor type parameter");
                 Ok(GenericParam {
                     requires_copy: None,
-                    name: symbol.name.clone(),
+                    name: symbol.name.to_string(),
                     kind: if symbol.kind == etas_hir::SymbolKind::EffectParam {
                         GenericParamKind::Effect
                     } else {
@@ -178,7 +178,7 @@ impl ProjectMetadataProjection<'_> {
                         .get(field.symbol)
                         .expect("declared constructor field")
                         .name
-                        .clone(),
+                        .to_string(),
                     ty,
                     injection,
                 })

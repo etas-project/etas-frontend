@@ -29,20 +29,20 @@ struct SyntaxPath<'a> {
 impl Serialize for ResolvedPath {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut output = serializer.serialize_struct("ResolvedPath", 4)?;
-        if let Some(path) = &self.authored_path {
+        if let Some(path) = self.segments.authored() {
             output.serialize_field("syntax_path", path)?;
         } else {
             output.serialize_field(
                 "syntax_path",
                 &SyntaxPath {
                     segments: Names(&self.segments),
-                    span: self.syntax_span,
+                    span: self.span(),
                 },
             )?;
         }
         output.serialize_field("segments", &self.segments)?;
         output.serialize_field("resolution", &self.resolution)?;
-        output.serialize_field("span", &self.span)?;
+        output.serialize_field("span", &self.span())?;
         output.end()
     }
 }
@@ -108,7 +108,7 @@ mod tests {
                 bincode::serde::decode_from_slice(&wire, bincode::config::standard()).unwrap();
             assert_eq!(used, wire.len());
             assert_eq!(path.source_text(), "widget");
-            assert_eq!(path.segments, legacy.segments);
+            assert_eq!(path.segments.as_slice(), legacy.segments);
             assert_eq!(path.syntax_path(), syntax);
             assert_eq!(
                 bincode::serde::encode_to_vec(&path, bincode::config::standard()).unwrap(),

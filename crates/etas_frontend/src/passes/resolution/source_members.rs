@@ -196,7 +196,7 @@ pub(super) fn bind_members(hir: &mut HirProgram, alias: SymbolId, item: HirItemI
                 && symbol.visibility == etas_hir::Visibility::Public
             {
                 hir.symbols
-                    .insert_member(alias, symbol.name.clone(), method);
+                    .insert_member(alias, symbol.name.to_string(), method);
             }
         }
         return;
@@ -207,7 +207,7 @@ pub(super) fn bind_members(hir: &mut HirProgram, alias: SymbolId, item: HirItemI
     for variant in &decl.variants {
         if let Some(symbol) = hir.symbols.get(variant.symbol) {
             hir.symbols
-                .insert_member(alias, symbol.name.clone(), variant.symbol);
+                .insert_member(alias, symbol.name.to_string(), variant.symbol);
         }
     }
 }
@@ -260,7 +260,7 @@ fn resolve_path(
         && let [owner, name] = path.segments.as_slice()
         && let Some(scope) = scopes.iter().find(|scope| {
             matches!(scope.owner, etas_hir::ScopeOwner::Module(_))
-                && scope.span.source == source_map.lexical_source(path.span.source)
+                && scope.span.source == source_map.lexical_source(path.span().source)
                 && scope.parent.is_some_and(|parent| {
                     scopes
                         .get(parent)
@@ -295,12 +295,12 @@ fn resolve_path(
                         return false;
                     };
                     path.resolution =
-                        ResolveResult::PartiallyResolved(etas_hir::PartialResolution {
+                        ResolveResult::PartiallyResolved(Box::new(etas_hir::PartialResolution {
                             resolved_prefix: Some(owner),
                             resolved_segments,
                             remaining: partial.remaining[index..].to_vec(),
                             reason: etas_hir::PartialResolutionReason::MemberRequiresTypeChecking,
-                        });
+                        }));
                     return true;
                 }
                 _ => return false,
@@ -341,7 +341,7 @@ pub(super) fn resolve_members(hir: &mut HirProgram) -> ResolvedMembers {
                     if let Some(path) = reflection.target.path_mut(index)
                         && resolve_value_path(path, hir)
                     {
-                        resolved.push(path.span);
+                        resolved.push(path.span());
                     }
                 }
             }
@@ -349,7 +349,7 @@ pub(super) fn resolve_members(hir: &mut HirProgram) -> ResolvedMembers {
                 let changed = resolve_value_path(path, hir);
                 let resolution = resolve_flow_overload(hir, path.resolution.clone());
                 if changed || resolution != path.resolution {
-                    resolved.push(path.span);
+                    resolved.push(path.span());
                 }
                 path.resolution = resolution;
             }
@@ -360,7 +360,7 @@ pub(super) fn resolve_members(hir: &mut HirProgram) -> ResolvedMembers {
                     &hir.scopes,
                     &hir.source_map,
                 ) {
-                    resolved.push(action.effect.path.span);
+                    resolved.push(action.effect.path.span());
                 }
                 if let Some(resolution) = source_action_resolution(hir, action) {
                     if matches!(resolution, ResolveResult::Resolved(_)) {
@@ -373,7 +373,7 @@ pub(super) fn resolve_members(hir: &mut HirProgram) -> ResolvedMembers {
                 if let Some(path) = &mut record.path
                     && resolve_path(path, &hir.symbols, &hir.scopes, &hir.source_map)
                 {
-                    resolved.push(path.span);
+                    resolved.push(path.span());
                 }
             }
             HirExpr::MethodCall {
@@ -391,7 +391,7 @@ pub(super) fn resolve_members(hir: &mut HirProgram) -> ResolvedMembers {
                     if !matches!(resolution, ResolveResult::Unresolved) {
                         let mut path = path.clone();
                         path.push_resolved_segment(PathSegment {
-                            name: method.clone(),
+                            name: method.as_str().into(),
                             span: *span,
                         });
                         path.resolution = resolution;
@@ -425,7 +425,7 @@ pub(super) fn resolve_members(hir: &mut HirProgram) -> ResolvedMembers {
                 path: Some(path), ..
             } => {
                 if resolve_path(path, &hir.symbols, &hir.scopes, &hir.source_map) {
-                    resolved.push(path.span);
+                    resolved.push(path.span());
                 }
             }
             _ => {}
@@ -446,7 +446,7 @@ pub(super) fn resolve_members(hir: &mut HirProgram) -> ResolvedMembers {
             &hir.scopes,
             &hir.source_map,
         ) {
-            resolved.push(arm.action.effect.path.span);
+            resolved.push(arm.action.effect.path.span());
         }
         if let Some(resolution) = source_action_resolution(hir, &arm.action) {
             if matches!(resolution, ResolveResult::Resolved(_)) {

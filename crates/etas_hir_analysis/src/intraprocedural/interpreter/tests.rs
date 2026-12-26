@@ -544,7 +544,7 @@ fn interruption_aborts_iterative_structural_and_method_chains() {
                 builder.expr(HirExpr::MethodCall {
                     receiver: current,
                     method: "step".into(),
-                    generic_args: Vec::new(),
+                    generic_args: Default::default(),
                     args: Default::default(),
                     span: span(),
                 })
@@ -1181,7 +1181,7 @@ fn delegates_direct_call_without_inlining_source_bodies() {
     let _source_body = builder.block(Vec::new(), Some(source_body_expr));
     let call = builder.expr(HirExpr::Call {
         callee,
-        generic_args: Vec::new(),
+        generic_args: Default::default(),
         args: Default::default(),
         span: span(),
     });
@@ -1204,7 +1204,7 @@ fn marks_missing_call_facts_as_incomplete() {
     let callee = builder.literal();
     let call = builder.expr(HirExpr::Call {
         callee,
-        generic_args: Vec::new(),
+        generic_args: Default::default(),
         args: Default::default(),
         span: span(),
     });
@@ -1242,7 +1242,7 @@ fn unhandled_critical_hook_marks_state_incomplete() {
     let callee = builder.literal();
     let call = builder.expr(HirExpr::Call {
         callee,
-        generic_args: Vec::new(),
+        generic_args: Default::default(),
         args: Default::default(),
         span: span(),
     });
@@ -1304,14 +1304,14 @@ fn iterative_method_chain_preserves_each_expression_hook_in_nested_order() {
     let first = builder.expr(HirExpr::MethodCall {
         receiver: base,
         method: "first".into(),
-        generic_args: Vec::new(),
+        generic_args: Default::default(),
         args: vec![etas_hir::HirArg::Positional(first_arg)].into(),
         span: span(),
     });
     let second = builder.expr(HirExpr::MethodCall {
         receiver: first,
         method: "second".into(),
-        generic_args: Vec::new(),
+        generic_args: Default::default(),
         args: vec![etas_hir::HirArg::Positional(second_arg)].into(),
         span: span(),
     });

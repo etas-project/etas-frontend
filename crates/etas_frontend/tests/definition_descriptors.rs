@@ -56,8 +56,9 @@ fn analyzed_trace_projection_rejects_changed_imported_spec_snapshot() {
     let app = SourceInput::anonymous(
         "module app; import lib.safe.Safe as S; flow main() -> unit ![] ~ S { return; }",
     );
-    let mut lib =
-        SourceInput::anonymous("module lib.safe; public spec Safe: trace = -Console::stdout_write;");
+    let mut lib = SourceInput::anonymous(
+        "module lib.safe; public spec Safe: trace = -Console::stdout_write;",
+    );
     lib.id = etas_core::SourceId(1);
     let mut input = ProjectInput::single_source(app);
     input.options.entry_policy = etas_frontend::EntryPolicy::Optional;
@@ -321,7 +322,7 @@ fn project_flow(
     let names = decl
         .params
         .iter()
-        .map(|symbol| Some(checked.hir.symbols.get(*symbol).unwrap().name.clone()))
+        .map(|symbol| Some(checked.hir.symbols.get(*symbol).unwrap().name.to_string()))
         .collect::<Vec<_>>();
     projector
         .project_signature(

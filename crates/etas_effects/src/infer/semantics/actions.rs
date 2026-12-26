@@ -225,7 +225,7 @@ impl EffectSemantics<'_> {
                     .path
                     .segments
                     .iter()
-                    .map(|segment| segment.name.clone())
+                    .map(|segment| segment.name.to_string())
                     .collect(),
                 action: action.action.clone(),
                 action_symbol: match action.action_symbol {
@@ -533,7 +533,7 @@ impl EffectSemantics<'_> {
         let symbol = self.hir.symbols.get(type_param)?;
         let expected = Type::Named(NamedTypeRef {
             source_parameter: Some(type_param),
-            name: symbol.name.clone(),
+            name: symbol.name.to_string(),
         });
         self.types
             .store
@@ -646,7 +646,7 @@ impl EffectSemantics<'_> {
         {
             let expected = Type::Named(NamedTypeRef {
                 source_parameter: Some(symbol),
-                name: symbol_data.name.clone(),
+                name: symbol_data.name.to_string(),
             });
             return self
                 .types
@@ -737,11 +737,11 @@ impl EffectSemantics<'_> {
                 module_name
                     .segments
                     .iter()
-                    .map(|segment| segment.name.clone())
+                    .map(|segment| segment.name.to_string())
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        segments.push(symbol.name.clone());
+        segments.push(symbol.name.to_string());
         segments.extend(remaining);
         Some(segments)
     }

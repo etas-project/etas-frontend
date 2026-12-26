@@ -531,7 +531,7 @@ impl EffectSemantics<'_> {
                     let argument = inputs
                         .arguments
                         .iter()
-                        .find(|argument| argument.name.as_ref() == Some(name))
+                        .find(|argument| argument.name.as_deref() == Some(name.as_str()))
                         .or_else(|| {
                             let argument = positional.get(position).copied();
                             position += 1;

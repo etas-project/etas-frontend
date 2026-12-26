@@ -30,3 +30,15 @@ pub(crate) fn sources<S: Serializer, V: Serialize>(
     }
     map.end()
 }
+
+/// Tree query maps retain their original compiler wire encoding.
+pub(crate) fn compiler_tree_map<S: Serializer, K: Serialize, V: Serialize>(
+    value: &HashMap<K, V>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    if crate::image::compiler_indexes() {
+        value.serialize(serializer)
+    } else {
+        serializer.serialize_map(Some(0))?.end()
+    }
+}

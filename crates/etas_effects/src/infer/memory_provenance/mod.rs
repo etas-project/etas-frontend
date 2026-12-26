@@ -162,7 +162,7 @@ impl MemoryProvenance {
                     if !matches!(symbol.def, SymbolDef::Param { .. }) {
                         return Err("resource parameter has the wrong symbol kind".into());
                     }
-                    vec![symbol.name.clone()]
+                    vec![symbol.name.to_string()]
                 }
                 _ => {
                     return Err(format!(

@@ -54,7 +54,7 @@ pub fn lower_type_ref(ctx: &mut TypePipelineContext<'_>, ty: HirTypeId) -> Optio
                 .into_iter()
                 .filter_map(|parameter| {
                     Some((
-                        ctx.hir.symbols.get(parameter)?.name.clone(),
+                        ctx.hir.symbols.get(parameter)?.name.to_string(),
                         ctx.bound_type_parameter(parameter)?,
                     ))
                 })
@@ -117,7 +117,7 @@ pub fn lower_type_ref(ctx: &mut TypePipelineContext<'_>, ty: HirTypeId) -> Optio
                         ));
                     }
                     Some(FieldType {
-                        name: symbol.name.clone(),
+                        name: symbol.name.to_string(),
                         ty: lower_type_ref(ctx, field.ty)?,
                     })
                 })
@@ -270,7 +270,7 @@ pub fn lower_path_type(
                     .cloned()
                     .unwrap_or_else(|| crate::EffectRowRef {
                         effects: vec![],
-                        tail: Some(symbol.name.clone()),
+                        tail: Some(symbol.name.to_string()),
                     });
                 return Some(ctx.interner.intern(Type::Handler(HandlerType {
                     handled: row,
@@ -695,7 +695,7 @@ fn lower_source_declared_alias(
             ctx.hir
                 .symbols
                 .get(*symbol)
-                .map(|symbol| symbol.name.clone())
+                .map(|symbol| symbol.name.to_string())
         })
         .collect();
     Some(apply_alias_type(ctx, target, params, args, span))
@@ -742,7 +742,7 @@ fn lower_source_declared_type(
                     ctx.hir
                         .symbols
                         .get(*symbol)
-                        .map(|symbol| symbol.name.clone())
+                        .map(|symbol| symbol.name.to_string())
                 })
                 .collect();
             let representation = match decl.body {
@@ -802,7 +802,7 @@ pub(crate) fn canonical_source_type_name(
     let mut segments = module_name
         .segments
         .iter()
-        .map(|segment| segment.name.clone())
+        .map(|segment| segment.name.to_string())
         .collect::<Vec<_>>();
     segments.push(local_name);
     Some(segments.join("."))

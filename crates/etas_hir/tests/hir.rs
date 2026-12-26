@@ -239,11 +239,11 @@ flow main() -> i32 {
         panic!("expected first statement to be let");
     };
     assert_eq!(
-        view.index().pat_owner.get(pat).copied(),
+        view.index().pat_owner.get(pat),
         Some(HirOwner::Stmt(statements[0].id()))
     );
     assert_eq!(
-        view.index().expr_owner.get(value).copied(),
+        view.index().expr_owner.get(value),
         Some(HirOwner::Stmt(statements[0].id()))
     );
     let call = view.expr(*value).expect("let value expression view");
@@ -824,15 +824,15 @@ flow BuildFeature(brief: FeatureBrief) -> DesignDoc {
     let kinds = hir
         .symbols
         .iter()
-        .map(|symbol| (&symbol.name, symbol.kind))
+        .map(|symbol| (symbol.name.as_str(), symbol.kind))
         .collect::<Vec<_>>();
-    assert!(kinds.contains(&(&"FeatureBrief".to_string(), SymbolKind::Type)));
-    assert!(kinds.contains(&(&"DesignDoc".to_string(), SymbolKind::Type)));
-    assert!(kinds.contains(&(&"ProductManager".to_string(), SymbolKind::Agent)));
-    assert!(kinds.contains(&(&"Architect".to_string(), SymbolKind::Agent)));
-    assert!(kinds.contains(&(&"BuildFeature".to_string(), SymbolKind::Flow)));
-    assert!(kinds.contains(&(&"brief".to_string(), SymbolKind::Param)));
-    assert!(kinds.contains(&(&"prd".to_string(), SymbolKind::Local)));
+    assert!(kinds.contains(&("FeatureBrief", SymbolKind::Type)));
+    assert!(kinds.contains(&("DesignDoc", SymbolKind::Type)));
+    assert!(kinds.contains(&("ProductManager", SymbolKind::Agent)));
+    assert!(kinds.contains(&("Architect", SymbolKind::Agent)));
+    assert!(kinds.contains(&("BuildFeature", SymbolKind::Flow)));
+    assert!(kinds.contains(&("brief", SymbolKind::Param)));
+    assert!(kinds.contains(&("prd", SymbolKind::Local)));
 
     let flow = module
         .items
@@ -1880,7 +1880,7 @@ flow main() -> i32 {
             .index()
             .pat_owner
             .get(&continuation),
-        Some(&HirOwner::HandlerArm(arm_id))
+        Some(HirOwner::HandlerArm(arm_id))
     );
     let dump = dump_hir(&hir, HirDumpOptions::default());
     assert!(dump.contains("Continuation"), "{dump}");

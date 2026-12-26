@@ -146,8 +146,8 @@ impl LowerCtx {
                 self.alloc_expr(
                     HirExpr::MethodCall {
                         receiver: iter,
-                        method: "iter".to_owned(),
-                        generic_args: Vec::new(),
+                        method: "iter".into(),
+                        generic_args: Default::default(),
                         args: Default::default(),
                         span: stmt.iter.span(),
                     },

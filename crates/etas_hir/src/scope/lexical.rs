@@ -14,7 +14,30 @@ use crate::{HirBlockId, HirExprId, HirItemId, HirModuleId, ResolveResult, ScopeI
 
 #[derive(Clone, Debug, Default, etas_core::RetainedSize, serde::Serialize, serde::Deserialize)]
 pub struct ScopeTree {
+    #[serde(serialize_with = "serialize_scopes")]
     scopes: crate::Arena<ScopeId, Scope>,
+}
+
+fn serialize_scopes<S: serde::Serializer>(
+    scopes: &crate::Arena<ScopeId, Scope>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    use serde::Serialize;
+    if crate::image::compiler_indexes() {
+        return scopes.serialize(serializer);
+    }
+    // Frame and checkpoint operations use checked symbol IDs. Select their
+    // fields here, before the page encoder switches to its flat row format.
+    scopes
+        .map_rows(|scope| Scope {
+            id: scope.id,
+            parent: scope.parent,
+            owner: scope.owner,
+            symbols: scope.symbols.clone(),
+            names: None,
+            span: scope.span,
+        })
+        .serialize(serializer)
 }
 
 impl ScopeTree {
@@ -24,8 +47,8 @@ impl ScopeTree {
             id,
             parent,
             owner,
-            symbols: Vec::new(),
-            names: HashMap::new(),
+            symbols: Default::default(),
+            names: None,
             span,
         });
         id
@@ -52,7 +75,11 @@ impl ScopeTree {
         symbol: SymbolId,
     ) -> Option<SymbolId> {
         let scope = &mut self.scopes[scope];
-        let entry = scope.names.entry((namespace, name)).or_default();
+        let entry = scope
+            .names
+            .get_or_insert_with(Default::default)
+            .entry((namespace, name))
+            .or_default();
         let previous = entry.first().copied();
         entry.push(symbol);
         if !scope.symbols.contains(&symbol) {
@@ -73,6 +100,7 @@ impl ScopeTree {
     ) -> Option<SymbolId> {
         self.scopes[scope]
             .names
+            .as_ref()?
             .get(&(namespace, name.to_owned()))
             .and_then(|symbols| match symbols.as_slice() {
                 [symbol] => Some(*symbol),
@@ -97,11 +125,15 @@ impl ScopeTree {
         let mut current = Some(scope);
         while let Some(scope_id) = current {
             let scope = &self.scopes[scope_id];
-            if let Some(symbols) = scope.names.get(&(namespace, name.to_owned())) {
+            if let Some(symbols) = scope
+                .names
+                .as_ref()
+                .and_then(|names| names.get(&(namespace, name.to_owned())))
+            {
                 return match symbols.as_slice() {
                     [symbol] => ResolveResult::Resolved(*symbol),
                     [] => ResolveResult::Unresolved,
-                    many => ResolveResult::Ambiguous(many.to_vec()),
+                    many => ResolveResult::Ambiguous(many.into()),
                 };
             }
             current = scope.parent;
@@ -132,14 +164,38 @@ impl ScopeTree {
     }
 }
 
+type ScopeNames = HashMap<(ScopeNamespace, String), Vec<SymbolId>>;
+
+// Installed frames keep the declared IDs. Name lookup is a compiler operation.
+mod scope_names {
+    use super::ScopeNames;
+    use serde::{Deserialize, Deserializer, Serializer, ser::SerializeMap};
+
+    pub(super) fn serialize<S: Serializer>(
+        names: &Option<Box<ScopeNames>>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        match names {
+            Some(names) => crate::serde_ordered::map(names, s),
+            None => s.serialize_map(Some(0))?.end(),
+        }
+    }
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<Option<Box<ScopeNames>>, D::Error> {
+        let names = ScopeNames::deserialize(d)?;
+        Ok((!names.is_empty()).then(|| Box::new(names)))
+    }
+}
+
 #[derive(Clone, Debug, etas_core::RetainedSize, serde::Serialize, serde::Deserialize)]
 pub struct Scope {
     pub id: ScopeId,
     pub parent: Option<ScopeId>,
     pub owner: ScopeOwner,
-    pub symbols: Vec<SymbolId>,
-    #[serde(serialize_with = "crate::serde_ordered::map")]
-    names: HashMap<(ScopeNamespace, String), Vec<SymbolId>>,
+    pub symbols: crate::SymbolIds,
+    #[serde(with = "scope_names")]
+    names: Option<Box<ScopeNames>>,
     pub span: Span,
 }
 

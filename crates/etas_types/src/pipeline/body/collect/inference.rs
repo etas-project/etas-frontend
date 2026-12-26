@@ -40,7 +40,7 @@ pub(super) fn collect_inference<E>(
         unreachable!("validated agent inference action signature");
     };
     let mut take_last = |key: &str| match args.split_last() {
-        Some((HirArg::Named { name, value, .. }, rest)) if name == key => {
+        Some((HirArg::Named { label, value }, rest)) if label.name == key => {
             args = rest;
             Some(*value)
         }
@@ -52,7 +52,7 @@ pub(super) fn collect_inference<E>(
     for arg in args {
         let (value, valid_name) = match arg {
             HirArg::Positional(value) => (*value, true),
-            HirArg::Named { name, value, .. } => (*value, name == "prompt"),
+            HirArg::Named { label, value } => (*value, label.name == "prompt"),
         };
         let ty = super::expr::collect_expr(ctx, value, Some(*prompt_expected))?;
         if args.len() == 1 && valid_name {

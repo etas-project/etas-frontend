@@ -476,7 +476,7 @@ impl EffectSemantics<'_> {
                         .path
                         .segments
                         .iter()
-                        .map(|segment| segment.name.clone())
+                        .map(|segment| segment.name.to_string())
                         .collect(),
                     action: arm_data.action.action.clone(),
                     action_symbol: match arm_data.action.action_symbol {
@@ -518,11 +518,45 @@ impl EffectSemantics<'_> {
                     types: self.types.store.as_ref(),
                 };
                 if !coverage.row_covers(&explicit, &inferred_produced) {
-                    self.diagnostics.push(Diagnostic::effect_check(
+                    let mut diagnostic = Diagnostic::effect_check(
                         EffectDiagnosticCode::HandlerProducedEffectOutsideDeclaredRow,
                         span,
                         "handler arm produced effects escape the declared produced row",
+                    );
+                    diagnostic.notes.push(format!(
+                        "inferred produced row: {}",
+                        crate::validate::effect_row_label(
+                            self.registry,
+                            &self.types.store,
+                            &inferred_produced
+                        )
                     ));
+                    diagnostic.notes.push(format!(
+                        "declared produced row: {}",
+                        crate::validate::effect_row_label(
+                            self.registry,
+                            &self.types.store,
+                            &explicit
+                        )
+                    ));
+                    let uncovered = coverage.row_uncovered_by(&explicit, &inferred_produced);
+                    diagnostic.notes.push(format!(
+                        "uncovered effects: {}",
+                        crate::validate::effect_row_label(
+                            self.registry,
+                            &self.types.store,
+                            &uncovered
+                        )
+                    ));
+                    for arm in &arm_facts {
+                        if !coverage.row_covers(&explicit, &arm.arm_effects) {
+                            diagnostic = diagnostic.with_secondary(
+                                arm.action.span,
+                                "this handler arm produces effects outside the declared row",
+                            );
+                        }
+                    }
+                    self.diagnostics.push(diagnostic);
                     unsupported = true;
                 }
                 if inferred_produced.effects.is_empty() {
@@ -666,7 +700,7 @@ impl EffectSemantics<'_> {
                         value, ..
                     }) = &self.hir.pats[*pattern]
                     {
-                        named.push((effect.clone(), value.clone()));
+                        named.push((effect.clone(), value.to_string()));
                     }
                 }
             }

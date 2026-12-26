@@ -309,7 +309,7 @@ impl EffectSemantics<'_> {
                         self.hir
                             .symbols
                             .get(*symbol)
-                            .map(|data| data.name.clone())
+                            .map(|data| data.name.to_string())
                             .ok_or_else(|| invalid("source reference parameter symbol is missing"))
                     })
                     .collect::<Result<Vec<_>, _>>()?;

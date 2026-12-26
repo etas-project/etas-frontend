@@ -20,7 +20,7 @@ pub fn collect_spec_method_call<E>(
     let ResolveResult::Resolved(symbol) = input.spec_path.resolution else {
         ctx.validate(crate::ValidationRequest::Diagnostic {
             code: etas_core::TypeDiagnosticCode::UnknownType,
-            span: input.spec_path.span,
+            span: input.spec_path.span(),
             message: "spec method selection must name a resolved spec".into(),
         });
         return Ok(ctx.primitive(crate::PrimitiveType::Never));

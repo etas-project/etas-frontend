@@ -70,6 +70,17 @@ impl Pass<ProjectContext> for MaterializeCandidateInvocationTypesPass {
                     return PassResult::interrupted(interruption);
                 }
                 Err(InstantiationError::Invalid(reason)) => return PassResult::failed(reason),
+                Err(InstantiationError::Source { span, reason }) => {
+                    context.diagnostics.push(etas_core::Diagnostic::type_check(
+                        etas_core::TypeDiagnosticCode::IncompleteTypeFacts,
+                        span,
+                        reason,
+                    ));
+                    return PassResult::changed(
+                        PreservedArtifacts::All,
+                        self.descriptor().produces,
+                    );
+                }
                 Err(InstantiationError::Resource { reason, .. }) => {
                     return PassResult::interrupted(etas_utils::PipelineInterruption {
                         kind: etas_utils::PipelineInterruptionKind::ResourceLimit,
@@ -93,6 +104,17 @@ impl Pass<ProjectContext> for MaterializeCandidateInvocationTypesPass {
                     return PassResult::interrupted(interruption);
                 }
                 Err(InstantiationError::Invalid(reason)) => return PassResult::failed(reason),
+                Err(InstantiationError::Source { span, reason }) => {
+                    context.diagnostics.push(etas_core::Diagnostic::type_check(
+                        etas_core::TypeDiagnosticCode::IncompleteTypeFacts,
+                        span,
+                        reason,
+                    ));
+                    return PassResult::changed(
+                        PreservedArtifacts::All,
+                        self.descriptor().produces,
+                    );
+                }
                 Err(InstantiationError::Resource { reason, .. }) => {
                     return PassResult::interrupted(etas_utils::PipelineInterruption {
                         kind: etas_utils::PipelineInterruptionKind::ResourceLimit,

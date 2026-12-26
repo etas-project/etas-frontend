@@ -25,7 +25,7 @@ impl TypeSymbolIndex {
                 origin: etas_hir::ImportAliasOrigin::SourceImport,
             } = &symbol.def
             {
-                let key = (symbol.definition_span.source, symbol.name.clone());
+                let key = (symbol.definition_span.source, symbol.name.to_string());
                 index
                     .source_alias_paths
                     .entry(key)
@@ -49,7 +49,7 @@ impl TypeSymbolIndex {
                 .map(|name| {
                     name.segments
                         .iter()
-                        .map(|segment| segment.name.clone())
+                        .map(|segment| segment.name.to_string())
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
@@ -66,7 +66,7 @@ impl TypeSymbolIndex {
                 .map(|name| {
                     name.segments
                         .iter()
-                        .map(|segment| segment.name.clone())
+                        .map(|segment| segment.name.to_string())
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
@@ -95,13 +95,13 @@ impl TypeSymbolIndex {
                 .map(|name| {
                     name.segments
                         .iter()
-                        .map(|segment| segment.name.clone())
+                        .map(|segment| segment.name.to_string())
                         .collect::<Vec<_>>()
                 })
                 .unwrap_or_default();
-            path.push(owner.name.clone());
+            path.push(owner.name.to_string());
             if let Some(symbol) = hir.symbols.get(method.symbol) {
-                path.push(symbol.name.clone());
+                path.push(symbol.name.to_string());
                 if hir.agent_method_is_inherent(method) {
                     index.canonical_paths.insert(path, method.symbol);
                 }
@@ -191,7 +191,7 @@ impl TypeSymbolIndex {
                         .as_ref()?
                         .segments
                         .iter()
-                        .map(|part| part.name.clone())
+                        .map(|part| part.name.to_string())
                         .collect(),
                     _ => return None,
                 };
@@ -202,9 +202,9 @@ impl TypeSymbolIndex {
                 let (prefix, remaining) = path.segments.split_first()?;
                 self.canonical_import_path(
                     hir,
-                    path.span.source,
+                    path.span().source,
                     &prefix.name,
-                    remaining.iter().map(|part| part.name.clone()),
+                    remaining.iter().map(|part| part.name.to_string()),
                 )
             }
             ResolveResult::Ambiguous(_) => None,

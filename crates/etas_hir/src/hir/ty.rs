@@ -106,14 +106,14 @@ pub struct HirTypeParamBound {
 #[derive(Clone, Debug, etas_core::RetainedSize, serde::Serialize, serde::Deserialize)]
 pub struct HirEffectRow {
     pub effects: Vec<HirEffectRef>,
-    pub tail: Option<ResolvedPath>,
+    pub tail: Option<Box<ResolvedPath>>,
     pub span: Span,
 }
 
 #[derive(Clone, Debug, etas_core::RetainedSize, serde::Serialize, serde::Deserialize)]
 pub enum HirGenericArg {
     Type(HirTypeId),
-    EffectRow(HirEffectRow),
+    EffectRow(Box<HirEffectRow>),
     Wildcard { span: Span },
 }
 
@@ -153,5 +153,5 @@ pub enum HirEffectArg {
 #[derive(Clone, Debug, etas_core::RetainedSize, serde::Serialize, serde::Deserialize)]
 pub enum HirHandlerProducedEffects {
     Infer,
-    Explicit(HirEffectRow),
+    Explicit(Box<HirEffectRow>),
 }

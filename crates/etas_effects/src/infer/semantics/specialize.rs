@@ -381,7 +381,7 @@ impl EffectSemantics<'_> {
                 .symbols
                 .get(*param)
                 .ok_or(EffectSpecializationError::InvalidCallableParameterInterface)?;
-            bindings.push((symbol.name.clone(), arg));
+            bindings.push((symbol.name.to_string(), arg));
             trace_bindings.insert(
                 ParameterCallTarget::Native(*param),
                 TraceArgumentBinding::Expression(arg),
@@ -838,7 +838,7 @@ impl EffectSemantics<'_> {
             .into_iter()
             .filter_map(|symbol| self.hir.symbols.get(symbol))
             .filter(|symbol| matches!(symbol.def, SymbolDef::TypeParam { .. }))
-            .map(|symbol| symbol.name.clone())
+            .map(|symbol| symbol.name.to_string())
             .collect::<Vec<_>>();
         self.require_named_effect_type_bindings(&params, summary, type_bindings)
     }
@@ -854,7 +854,7 @@ impl EffectSemantics<'_> {
             .into_iter()
             .filter_map(|symbol| self.hir.symbols.get(symbol))
             .filter(|symbol| matches!(symbol.def, SymbolDef::EffectParam { .. }))
-            .map(|symbol| symbol.name.clone())
+            .map(|symbol| symbol.name.to_string())
             .collect::<Vec<_>>();
         self.require_named_effect_row_bindings(&params, summary, effect_row_bindings)
     }

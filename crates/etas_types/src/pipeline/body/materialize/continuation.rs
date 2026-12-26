@@ -63,7 +63,7 @@ pub(super) fn validate_uses(ctx: &mut TypePipelineContext<'_>, state: &BodyPipel
             .map_or("continuation", |symbol| symbol.name.as_str());
         ctx.diagnostics.push(Diagnostic::type_check(
             TypeDiagnosticCode::InvalidContinuationUse,
-            path.span,
+            path.span(),
             format!(
                 "continuation `{name}` is affine and may only be consumed directly by std.task scheduler requeue or park in this handler arm"
             ),
@@ -361,15 +361,15 @@ fn enclosing_handler_arm(
 }
 
 fn body_containing_expr(index: &etas_hir::HirTreeIndex, expr: HirExprId) -> Option<HirBodyRef> {
-    let mut owner = *index.expr_owner.get(&expr)?;
+    let mut owner = index.expr_owner.get(&expr)?;
     loop {
         owner = match owner {
             HirOwner::Body(body) => return Some(body),
-            HirOwner::Expr(expr) => *index.expr_owner.get(&expr)?,
-            HirOwner::Block(block) => *index.block_owner.get(&block)?,
+            HirOwner::Expr(expr) => index.expr_owner.get(&expr)?,
+            HirOwner::Block(block) => index.block_owner.get(&block)?,
             HirOwner::Stmt(stmt) => {
                 let block = *index.stmt_block.get(&stmt)?;
-                *index.block_owner.get(&block)?
+                index.block_owner.get(&block)?
             }
             HirOwner::HandlerArm(_)
             | HirOwner::Item(_)

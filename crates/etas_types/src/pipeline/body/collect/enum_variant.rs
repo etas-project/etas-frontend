@@ -66,10 +66,10 @@ pub(super) fn collect_nullary<E>(
         ctx.emit(TypeConstraint::Equal {
             lhs: output,
             rhs: expected,
-            origin: ConstraintOrigin { span: path.span },
+            origin: ConstraintOrigin { span: path.span() },
         });
     }
-    emit_constructor(ctx, signature, Vec::new(), path.span);
+    emit_constructor(ctx, signature, Vec::new(), path.span());
     Some(output)
 }
 
@@ -160,7 +160,7 @@ pub(super) fn collect_record<E>(
         ctx.checkpoint()?;
         let (name, span) = match field {
             HirFieldInit::Named { name, span, .. } | HirFieldInit::Shorthand { name, span, .. } => {
-                (name, *span)
+                (name.as_str(), *span)
             }
         };
         if !seen.insert(name) {
@@ -178,7 +178,7 @@ pub(super) fn collect_record<E>(
     }
     for name in &names {
         ctx.checkpoint()?;
-        if !seen.contains(name) {
+        if !seen.contains(name.as_str()) {
             invalid(ctx, record.span, format!("missing variant field `{name}`"));
         }
     }

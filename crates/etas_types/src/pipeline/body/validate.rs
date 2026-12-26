@@ -27,7 +27,7 @@ pub fn run(ctx: &mut crate::pipeline::context::TypePipelineContext<'_>, state: &
             {
                 ctx.diagnostics.push(Diagnostic::type_check(
                     etas_core::TypeDiagnosticCode::TypeMismatch,
-                    path.span,
+                    path.span(),
                     "use a member tool's self snapshot through its stored fields",
                 ));
             }

@@ -526,7 +526,7 @@ impl<'a> ProjectMetadataProjection<'a> {
                 self.checked
                     .symbols
                     .get(*param)
-                    .map(|symbol| symbol.name.clone())
+                    .map(|symbol| symbol.name.to_string())
                     .ok_or_else(|| PackageMetadataError::MissingExportSignature {
                         path: path.clone(),
                     })
@@ -557,7 +557,7 @@ impl<'a> ProjectMetadataProjection<'a> {
                     .collect::<Result<Vec<_>, _>>()?;
                 Ok(etas_package_metadata::GenericParam {
                     requires_copy: None,
-                    name: symbol.name.clone(),
+                    name: symbol.name.to_string(),
                     kind: if symbol.kind == etas_hir::SymbolKind::EffectParam {
                         etas_package_metadata::GenericParamKind::Effect
                     } else {
@@ -999,7 +999,7 @@ impl<'a> ProjectMetadataProjection<'a> {
                         .collect::<Result<Vec<_>, _>>()?;
                     Ok(etas_package_metadata::GenericParam {
                         requires_copy: None,
-                        name: symbol.name.clone(),
+                        name: symbol.name.to_string(),
                         kind: if symbol.kind == etas_hir::SymbolKind::EffectParam {
                             etas_package_metadata::GenericParamKind::Effect
                         } else {
@@ -2661,10 +2661,10 @@ impl<'a> ProjectMetadataProjection<'a> {
                 .expect("checked parameter generic");
             match symbol.kind {
                 etas_hir::SymbolKind::TypeParam => {
-                    types.insert(symbol.name.clone());
+                    types.insert(symbol.name.to_string());
                 }
                 etas_hir::SymbolKind::EffectParam => {
-                    effects.insert(symbol.name.clone());
+                    effects.insert(symbol.name.to_string());
                 }
                 _ => unreachable!(),
             }
@@ -2740,7 +2740,7 @@ impl<'a> ProjectMetadataProjection<'a> {
                     .hir
                     .symbols
                     .get(*symbol)
-                    .map(|symbol| symbol.name.clone())
+                    .map(|symbol| symbol.name.to_string())
                     .ok_or_else(|| invalid("callable parameter has no checked symbol"))
             })
             .collect()
@@ -2795,11 +2795,11 @@ impl<'a> ProjectMetadataProjection<'a> {
                 });
             };
             properties.insert(
-                symbol.name.clone(),
+                symbol.name.to_string(),
                 json_schema_for_type(*ty, &self.checked.type_store, 0)?,
             );
             if !self.checked.hir.parameter_defaults.contains_key(param) {
-                required.push(Value::String(symbol.name.clone()));
+                required.push(Value::String(symbol.name.to_string()));
             }
         }
 
@@ -2904,7 +2904,7 @@ impl<'a> ProjectMetadataProjection<'a> {
                 return None;
             };
             let mut path = self.symbol_canonical_path(declaration.symbol)?;
-            path.push(symbol.name.clone());
+            path.push(symbol.name.to_string());
             return Some(path);
         }
         let module = self.checked.hir.modules_arena.get(symbol.defining_module)?;
@@ -2970,7 +2970,7 @@ fn canonical_symbol_path(
     let mut path = module_name
         .segments
         .iter()
-        .map(|segment| segment.name.clone())
+        .map(|segment| segment.name.to_string())
         .collect::<Vec<_>>();
     path.push(local);
     Some(path)
@@ -2979,7 +2979,7 @@ fn canonical_symbol_path(
 fn path_segments(path: &etas_hir::ResolvedPath) -> Vec<String> {
     path.segments
         .iter()
-        .map(|segment| segment.name.clone())
+        .map(|segment| segment.name.to_string())
         .collect()
 }
 

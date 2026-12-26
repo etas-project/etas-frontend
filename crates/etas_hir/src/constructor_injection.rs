@@ -34,6 +34,7 @@ impl HirProgram {
                     }
                 })
                 .collect::<HashSet<_>>();
+            let mut injected_fields = Vec::new();
             let mut values = Vec::new();
             for field in fields {
                 let name = self
@@ -42,7 +43,7 @@ impl HirProgram {
                     .expect("declared record field")
                     .name
                     .clone();
-                if supplied.contains(&name) {
+                if supplied.contains(name.as_str()) {
                     continue;
                 }
                 let Some(template) = field.annotations.iter().find(|annotation| {
@@ -68,7 +69,7 @@ impl HirProgram {
                             HirGenericArg::Type(self.clone_injection_type(ty))
                         }
                         HirGenericArg::EffectRow(row) => {
-                            HirGenericArg::EffectRow(self.clone_injection_row(row))
+                            HirGenericArg::EffectRow(Box::new(self.clone_injection_row(*row)))
                         }
                         wildcard => wildcard,
                     })
@@ -116,8 +117,8 @@ impl HirProgram {
                     },
                 };
                 self.source_map.expr_sources.insert(value, origin);
-                record.fields.push(HirFieldInit::Named {
-                    name,
+                injected_fields.push(HirFieldInit::Named {
+                    name: name.clone(),
                     value,
                     span: record.span,
                 });
@@ -129,6 +130,7 @@ impl HirProgram {
                     HirItem::Agent(declaration) => declaration.type_params.clone(),
                     _ => unreachable!("injection owner has stored nominal fields"),
                 };
+                record.fields = record.fields.into_iter().chain(injected_fields).collect();
                 record.injections = Some(Box::new(HirRecordInjections { parameters, values }));
                 self.exprs[expr] = HirExpr::Record(record);
             }
@@ -195,7 +197,7 @@ impl HirProgram {
             } => {
                 *handled = self.clone_injection_row(handled.clone());
                 if let HirHandlerProducedEffects::Explicit(row) = produced {
-                    *row = self.clone_injection_row(row.clone());
+                    **row = self.clone_injection_row((**row).clone());
                 }
                 if let Some(result) = result {
                     *result = self.clone_injection_type(*result);

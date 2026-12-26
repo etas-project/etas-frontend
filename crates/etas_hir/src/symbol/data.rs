@@ -10,7 +10,7 @@ use crate::{
 )]
 pub struct Symbol {
     pub id: SymbolId,
-    pub name: String,
+    pub name: crate::HirText,
     pub kind: SymbolKind,
     pub visibility: Visibility,
     pub defining_module: HirModuleId,

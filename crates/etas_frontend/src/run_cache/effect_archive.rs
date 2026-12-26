@@ -3,10 +3,7 @@
 use crate::{CheckedProgram, CheckedProgramData};
 use etas_effects::EffectFacts;
 use etas_utils::ProfileHandle;
-use std::{
-    collections::HashMap,
-    sync::{Arc, OnceLock},
-};
+use std::sync::{Arc, OnceLock};
 
 pub(super) const MAGIC: &[u8] = b"ETASEFX1";
 
@@ -31,9 +28,7 @@ impl ArchivedEffects {
         // The checked graph and its callable contracts are already solved.
         // Execution reachability consults an expression trace for a deferred
         // spec method. SDK linking reads the request types at library calls.
-        let mut effects = source.for_execution();
-        effects.stmt_effects = HashMap::new();
-        effects.expr_effects.retain(|site, summary| {
+        let mut effects = source.for_execution_archive(|site, summary| {
             let library_requests = p.types.library_flow_calls.contains_key(site)
                 && matches!(&summary.handler_requests,
                     etas_effects::RequestInstantiationSummary::Available { actions, .. } if !actions.is_empty());
@@ -43,7 +38,6 @@ impl ArchivedEffects {
                 && !source.contract_method_calls.contains_key(site)
                 && crate::project::trace_defers_method(*site, summary))
         });
-        effects.expr_effects.shrink_to_fit();
         profile.counter(
             "run.image.omitted_item_unit_summaries",
             (source.unit_effects.len() - effects.unit_effects.len()) as u64,
@@ -64,7 +58,6 @@ impl ArchivedEffects {
             "run.image.omitted_expr_summaries",
             (source.expr_effects.len() - effects.expr_effects.len()) as u64,
         );
-        effects.item_effects = HashMap::new();
         let closures = super::ArchivedCallableProofs::capture(p, &mut effects, profile)?;
         let raw = crate::library_hir::encode_prepared_value(&effects).ok()?;
         let packed = super::entry::pack(&raw, "compiler_effects", profile)?;

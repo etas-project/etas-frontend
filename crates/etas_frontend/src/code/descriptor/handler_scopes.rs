@@ -39,7 +39,7 @@ pub(super) struct TraceProjectionContext<'a> {
 
 impl DefinitionDescriptorProjector<'_> {
     pub(super) fn handler_scope_source(&self, handler: HirExprId) -> Option<etas_core::Span> {
-        let HirOwner::Expr(handle) = *self.checked.hir.index().expr_owner.get(&handler)? else {
+        let HirOwner::Expr(handle) = self.checked.hir.index().expr_owner.get(&handler)? else {
             return None;
         };
         let expression = self.checked.exprs.get(handle)?;
@@ -250,20 +250,17 @@ impl DefinitionDescriptorProjector<'_> {
     }
 
     fn handle_result_type(&self, handler: HirExprId) -> Option<TypeId> {
-        let HirOwner::Expr(handle) = *self.checked.hir.index().expr_owner.get(&handler)? else {
+        let HirOwner::Expr(handle) = self.checked.hir.index().expr_owner.get(&handler)? else {
             return None;
         };
         self.checked.types.expr_types.get(&handle).copied()
     }
 
     fn ignored_tail_handle(&self, handler: HirExprId, call_span: etas_core::Span) -> bool {
-        let Some(HirOwner::Expr(handle)) =
-            self.checked.hir.index().expr_owner.get(&handler).copied()
-        else {
+        let Some(HirOwner::Expr(handle)) = self.checked.hir.index().expr_owner.get(&handler) else {
             return false;
         };
-        let Some(HirOwner::Stmt(stmt)) = self.checked.hir.index().expr_owner.get(&handle).copied()
-        else {
+        let Some(HirOwner::Stmt(stmt)) = self.checked.hir.index().expr_owner.get(&handle) else {
             return false;
         };
         if !matches!(self.checked.stmts.get(stmt), Some(HirStmt::Expr { expr, .. }) if *expr == handle)

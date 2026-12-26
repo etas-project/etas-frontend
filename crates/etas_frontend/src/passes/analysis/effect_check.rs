@@ -136,7 +136,7 @@ fn bind_overlay_effects(
             .ok_or("overlay effect is missing its symbol")?
             .name;
         let mut path = module.path.segments.clone();
-        path.push(name.clone());
+        path.push(name.to_string());
         if !metadata.tags.iter().any(|tag| tag.path == path) {
             continue;
         }

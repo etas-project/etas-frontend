@@ -137,7 +137,7 @@ pub(super) fn collect_selected<E>(
     let argument_names = std::iter::once(None)
         .chain(args.iter().map(|arg| match arg {
             HirArg::Positional(_) => None,
-            HirArg::Named { name, .. } => Some(name.clone()),
+            HirArg::Named { label, .. } => Some(label.name.to_string()),
         }))
         .collect::<Vec<_>>();
     let explicit_owner = ctx.ctx.hir.explicit_method_owners.get(&receiver).copied();

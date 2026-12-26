@@ -12,6 +12,10 @@
 //! transform that mutates scopes must update `ScopeTree` through the lowering or
 //! transform editor path and then rebuild this index.
 
+mod expr_index;
+mod owner_map;
+pub use expr_index::ExprIndex;
+pub use owner_map::OwnerMap;
 mod helpers;
 mod index;
 mod model;

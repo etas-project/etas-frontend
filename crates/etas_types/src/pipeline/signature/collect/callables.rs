@@ -184,9 +184,9 @@ pub(super) fn callable_generic_params(
                 kind,
                 subject: ctx.interner.intern(Type::Named(NamedTypeRef {
                     source_parameter: Some(*param),
-                    name: name.clone(),
+                    name: name.to_string(),
                 })),
-                name,
+                name: name.to_string(),
                 bounds: bounds
                     .into_iter()
                     .map(|bound| CheckedSpecBound {

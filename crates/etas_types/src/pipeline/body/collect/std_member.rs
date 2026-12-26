@@ -334,7 +334,7 @@ pub(super) fn std_call_candidates<E>(
         .iter()
         .map(|arg| match arg {
             etas_hir::HirArg::Positional(_) => None,
-            etas_hir::HirArg::Named { name, .. } => Some(name.clone()),
+            etas_hir::HirArg::Named { label, .. } => Some(label.name.to_string()),
         })
         .collect::<Vec<_>>();
     let mut candidates = Vec::new();

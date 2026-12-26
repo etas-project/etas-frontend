@@ -314,7 +314,7 @@ impl EffectSemantics<'_> {
                             self.hir
                                 .symbols
                                 .get(*symbol)
-                                .map(|symbol| symbol.name.clone())
+                                .map(|symbol| symbol.name.to_string())
                         })
                         .collect::<Option<Vec<_>>>()
                         .ok_or_else(|| invalid("callback has no checked parameter names"))?;

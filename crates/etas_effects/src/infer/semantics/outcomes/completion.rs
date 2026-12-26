@@ -300,7 +300,7 @@ impl EffectSemantics<'_> {
         else {
             return false;
         };
-        matches!(self.hir.stmts.get(*stmt), Some(etas_hir::HirStmt::Expr { expr: value, .. }) if *value == expr)
+        matches!(self.hir.stmts.get(stmt), Some(etas_hir::HirStmt::Expr { expr: value, .. }) if *value == expr)
             && self.types.facts.try_facts.get(&expr).is_some_and(|fact| {
                 self.checked_intrinsic_completion(fact.operand)
                     == Some(Completion::ReturnsOrRaisesDeclaredErrors)

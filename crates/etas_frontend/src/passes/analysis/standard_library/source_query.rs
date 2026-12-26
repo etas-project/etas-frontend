@@ -135,9 +135,9 @@ impl Projection<'_> {
                     .ok_or("source bound module has no name")?
                     .segments
                     .iter()
-                    .map(|part| part.name.clone())
+                    .map(|part| part.name.to_string())
                     .collect::<Vec<_>>();
-                path.push(data.name.clone());
+                path.push(data.name.to_string());
                 path
             }
         };

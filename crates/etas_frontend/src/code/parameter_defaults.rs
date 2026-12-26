@@ -144,7 +144,7 @@ pub(crate) fn project(
                     .get(method.symbol)
                     .expect("checked spec method")
                     .name
-                    .clone(),
+                    .to_string(),
             }
         }
         HirItem::Effect(effect) => {
@@ -161,7 +161,7 @@ pub(crate) fn project(
                     .get(action.symbol)
                     .expect("checked action")
                     .name
-                    .clone(),
+                    .to_string(),
             }
         }
         HirItem::Impl(implementation) => {
@@ -188,7 +188,7 @@ pub(crate) fn project(
                     .get(action.symbol)
                     .expect("checked action")
                     .name
-                    .clone(),
+                    .to_string(),
             }
         }
         _ => return Err(invalid("default has no named callable declaration")),
@@ -292,7 +292,7 @@ fn capture_revisions(
                     .expr_item
                     .iter()
                     .filter_map(|(expr, owner)| {
-                        (*owner == item).then_some(HirTreeChild::Expr(*expr))
+                        (*owner == item).then_some(HirTreeChild::Expr(expr))
                     }),
             );
             continue;

@@ -303,7 +303,7 @@ fn apply_fusions(program: &mut etas_hir::HirProgram, fusions: HashMap<HirBlockId
                 unreachable!("validated loop reference")
             };
             path.resolution = ResolveResult::Resolved(fusion.first_loop_symbol);
-            path.rename_root(first_name);
+            path.rename_root(first_name.to_string());
         }
         program
             .blocks

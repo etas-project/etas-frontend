@@ -853,11 +853,11 @@ impl<'a> EffectSemantics<'a> {
             .map(|name| {
                 name.segments
                     .iter()
-                    .map(|segment| segment.name.clone())
+                    .map(|segment| segment.name.to_string())
                     .collect::<Vec<_>>()
             })
             .unwrap_or_default();
-        segments.push(symbol_data.name.clone());
+        segments.push(symbol_data.name.to_string());
         Some(segments)
     }
 

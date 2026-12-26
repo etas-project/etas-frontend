@@ -284,7 +284,7 @@ fn constant_limit_diagnostics(
         let argument = |index: usize, label: &str| {
             args.iter().enumerate().find_map(|(i, arg)| match arg {
                 HirArg::Positional(value) if i == index => Some(resolve(*value)),
-                HirArg::Named { name, value, .. } if name == label => Some(resolve(*value)),
+                HirArg::Named { label: key, value } if key.name == label => Some(resolve(*value)),
                 _ => None,
             })
         };

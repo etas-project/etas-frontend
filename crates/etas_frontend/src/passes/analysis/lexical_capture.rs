@@ -222,10 +222,10 @@ fn capture_activation(
                 HirBodyKind::MatchArm { .. } => *index.body_owner.get(&body)?,
                 _ => return Some(CaptureActivation::Item(body.item)),
             },
-            HirOwner::Stmt(stmt) => *index.block_owner.get(index.stmt_block.get(&stmt)?)?,
-            HirOwner::Block(block) => *index.block_owner.get(&block)?,
-            HirOwner::Expr(expr) => *index.expr_owner.get(&expr)?,
-            HirOwner::Pattern(pat) => *index.pat_owner.get(&pat)?,
+            HirOwner::Stmt(stmt) => index.block_owner.get(index.stmt_block.get(&stmt)?)?,
+            HirOwner::Block(block) => index.block_owner.get(&block)?,
+            HirOwner::Expr(expr) => index.expr_owner.get(&expr)?,
+            HirOwner::Pattern(pat) => index.pat_owner.get(&pat)?,
             HirOwner::Module(_) => return None,
         };
     }

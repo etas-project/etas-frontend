@@ -387,7 +387,7 @@ fn collect_variant_args<E>(
 }
 
 fn variant_leaf_name(path: &ResolvedPath) -> Option<String> {
-    path.segments.last().map(|segment| segment.name.clone())
+    path.segments.last().map(|segment| segment.name.to_string())
 }
 
 fn normalize_pattern_binding_type<E>(

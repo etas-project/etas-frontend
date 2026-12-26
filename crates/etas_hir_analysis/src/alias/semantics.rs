@@ -355,7 +355,7 @@ where
                 },
                 _ => {
                     state.mark_incomplete();
-                    self.push_diagnostic(path.span, "assignment target path is not resolved");
+                    self.push_diagnostic(path.span(), "assignment target path is not resolved");
                 }
             },
             Some(HirExpr::Field { .. }) | Some(HirExpr::Index { .. }) => {
@@ -929,10 +929,13 @@ where
                                 .iter()
                                 .map(|field| match field {
                                     HirFieldInit::Named { name, .. }
-                                    | HirFieldInit::Shorthand { name, .. } => name,
+                                    | HirFieldInit::Shorthand { name, .. } => name.as_str(),
                                 })
                                 .collect::<BTreeSet<_>>();
-                            for field in fields.iter().filter(|field| !replaced.contains(field)) {
+                            for field in fields
+                                .iter()
+                                .filter(|field| !replaced.contains(field.as_str()))
+                            {
                                 let projection = field_projection(state.config, field.clone());
                                 let (alias, incomplete) = project_read(
                                     &state,
@@ -963,7 +966,7 @@ where
                             HirFieldInit::Named { name, value, .. } => {
                                 let field_value = state.expr_alias(value);
                                 if let Some(place) = root.project(
-                                    field_projection(state.config, name),
+                                    field_projection(state.config, name.into()),
                                     state.config.max_projection_depth,
                                 ) {
                                     let strong = state.config.field_sensitivity
@@ -988,7 +991,7 @@ where
                                         .cloned()
                                         .unwrap_or_else(AliasValue::unknown);
                                     if let Some(place) = root.project(
-                                        field_projection(state.config, name),
+                                        field_projection(state.config, name.into()),
                                         state.config.max_projection_depth,
                                     ) {
                                         let strong = state.config.field_sensitivity
@@ -1682,12 +1685,12 @@ fn index_projection(
         super::config::IndexSensitivity::ConstantIndex
         | super::config::IndexSensitivity::KeySensitive => match hir.exprs.get(index) {
             Some(HirExpr::Literal(etas_hir::HirLiteral::Int { text, .. })) => {
-                Projection::ConstIndex(text.clone())
+                Projection::ConstIndex(text.to_string())
             }
             Some(HirExpr::Literal(etas_hir::HirLiteral::String { value, .. }))
                 if config.index_sensitivity == super::config::IndexSensitivity::KeySensitive =>
             {
-                Projection::MapKey(value.clone())
+                Projection::MapKey(value.to_string())
             }
             _ => Projection::Index,
         },
@@ -1699,7 +1702,7 @@ fn map_projection(hir: &HirProgram, key: HirExprId, config: AliasPrecisionConfig
         if let Some(HirExpr::Literal(etas_hir::HirLiteral::String { value, .. })) =
             hir.exprs.get(key)
         {
-            return Projection::MapKey(value.clone());
+            return Projection::MapKey(value.to_string());
         }
     }
     Projection::Index

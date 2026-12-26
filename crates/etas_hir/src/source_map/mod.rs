@@ -12,42 +12,48 @@ etas_core::id_type!(SyntaxNodeId);
 pub struct SourceMap {
     #[serde(serialize_with = "crate::serde_ordered::sources")]
     pub lexical_sources: HashMap<SourceId, SourceId>,
-    #[serde(serialize_with = "crate::serde_ordered::map")]
+    #[serde(serialize_with = "crate::serde_ordered::compiler_map")]
     pub item_sources: HashMap<HirItemId, HirOrigin>,
-    #[serde(serialize_with = "crate::serde_ordered::map")]
+    #[serde(serialize_with = "crate::source_map::expression_origins")]
     pub expr_sources: HashMap<HirExprId, HirOrigin>,
-    #[serde(serialize_with = "crate::serde_ordered::map")]
+    #[serde(serialize_with = "crate::serde_ordered::compiler_map")]
     pub handler_arm_sources: HashMap<HirHandlerArmId, HirOrigin>,
-    #[serde(serialize_with = "crate::serde_ordered::map")]
+    #[serde(serialize_with = "crate::serde_ordered::compiler_map")]
     pub stmt_sources: HashMap<HirStmtId, HirOrigin>,
-    #[serde(serialize_with = "crate::serde_ordered::map")]
+    #[serde(serialize_with = "crate::serde_ordered::compiler_map")]
     pub pat_sources: HashMap<HirPatId, HirOrigin>,
-    #[serde(serialize_with = "crate::serde_ordered::map")]
+    #[serde(serialize_with = "crate::serde_ordered::compiler_map")]
     pub type_sources: HashMap<HirTypeId, HirOrigin>,
-    #[serde(serialize_with = "crate::serde_ordered::map")]
+    #[serde(serialize_with = "crate::serde_ordered::compiler_map")]
     pub block_sources: HashMap<HirBlockId, HirOrigin>,
-    #[serde(serialize_with = "crate::serde_ordered::map")]
-    pub symbol_sources: HashMap<SymbolId, HirOrigin>,
+    pub symbol_sources: crate::ImageIdMap<SymbolId, HirOrigin>,
     #[serde(serialize_with = "crate::serde_ordered::compiler_map")]
     pub syntax_nodes: HashMap<SyntaxNodeId, SyntaxNodeRef>,
     #[serde(serialize_with = "crate::serde_ordered::compiler_map")]
     pub syntax_to_hir: HashMap<SyntaxNodeId, Vec<HirNodeRef>>,
 }
 
+// Runtime nodes already carry their diagnostic span. Constant evaluation also
+// needs to distinguish a lowered collection literal from an ordinary call.
+fn expression_origins<S: serde::Serializer>(
+    origins: &HashMap<HirExprId, HirOrigin>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    if crate::image::compiler_indexes() {
+        return crate::serde_ordered::map(origins, serializer);
+    }
+    let markers: std::collections::BTreeMap<_, _> = origins
+        .iter()
+        .filter(|(_, origin)| origin.is_collection_literal())
+        .collect();
+    serde::Serialize::serialize(&markers, serializer)
+}
+
 impl SourceMap {
     pub fn is_collection_literal(&self, expr: HirExprId) -> bool {
-        matches!(
-            self.expr_sources.get(&expr),
-            Some(
-                HirOrigin::Desugared {
-                    desugaring: DesugaringKind::CollectionLiteral,
-                    ..
-                } | HirOrigin::Synthetic {
-                    reason: SyntheticOriginReason::CollectionLiteral,
-                    ..
-                }
-            )
-        )
+        self.expr_sources
+            .get(&expr)
+            .is_some_and(HirOrigin::is_collection_literal)
     }
 
     pub fn mark_collection_literal(&mut self, expr: HirExprId, span: Span) {
@@ -128,6 +134,19 @@ pub enum HirOrigin {
 }
 
 impl HirOrigin {
+    fn is_collection_literal(&self) -> bool {
+        matches!(
+            self,
+            Self::Desugared {
+                desugaring: DesugaringKind::CollectionLiteral,
+                ..
+            } | Self::Synthetic {
+                reason: SyntheticOriginReason::CollectionLiteral,
+                ..
+            }
+        )
+    }
+
     pub fn span(&self) -> Span {
         match self {
             Self::Direct(source) => source.span,

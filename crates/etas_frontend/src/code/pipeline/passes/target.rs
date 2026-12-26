@@ -98,10 +98,10 @@ impl Pass<ProjectContext> for ResolveCandidateTargetPass {
                     segments: name
                         .segments
                         .iter()
-                        .map(|segment| segment.name.clone())
+                        .map(|segment| segment.name.to_string())
                         .collect(),
                 }),
-                flow: symbol.name.clone(),
+                flow: symbol.name.to_string(),
             },
             resolved: Some(ProjectEntryResolution {
                 module: symbol.defining_module,

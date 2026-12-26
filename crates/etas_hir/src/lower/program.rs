@@ -334,7 +334,7 @@ impl HirProjectLowering {
                             .path
                             .iter()
                             .map(|name| crate::PathSegment {
-                                name: name.clone(),
+                                name: name.as_str().into(),
                                 span: declaration.span,
                             })
                             .collect(),
@@ -394,7 +394,7 @@ impl HirProjectLowering {
                 })
                 .collect::<Vec<_>>();
             for (name, member) in public_members {
-                ctx.symbols.insert_member(symbol, name, member);
+                ctx.symbols.insert_member(symbol, name.to_string(), member);
             }
             for shell in &shells {
                 ctx.insert_module_symbol(shell.scope, &name, symbol, module_decl.span);
@@ -788,7 +788,7 @@ impl LowerCtx {
             source: HirImportSource::GroupMember {
                 prefix: crate::path_segments(prefix),
                 member: crate::PathSegment {
-                    name: item.name.text.clone(),
+                    name: item.name.text.as_str().into(),
                     span: item.name.span,
                 },
                 group_span,
@@ -935,7 +935,7 @@ impl LowerCtx {
             return match candidates.as_slice() {
                 [] => ResolveResult::Unresolved,
                 [symbol] => ResolveResult::Resolved(*symbol),
-                _ => ResolveResult::Ambiguous(candidates),
+                _ => ResolveResult::Ambiguous(candidates.into()),
             };
         }
         let candidates = self
@@ -953,7 +953,7 @@ impl LowerCtx {
         match candidates.as_slice() {
             [] => ResolveResult::Unresolved,
             [symbol] => ResolveResult::Resolved(*symbol),
-            _ => ResolveResult::Ambiguous(candidates),
+            _ => ResolveResult::Ambiguous(candidates.into()),
         }
     }
 

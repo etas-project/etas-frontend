@@ -52,7 +52,7 @@ pub fn standard_limit_constructor(
                 "std".into(),
                 "runtime".into(),
                 "limits".into(),
-                data.name.clone(),
+                data.name.to_string(),
             ]
         }
         _ => return None,

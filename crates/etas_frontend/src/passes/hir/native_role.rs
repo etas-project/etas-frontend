@@ -38,7 +38,7 @@ pub(crate) fn bind_parameters(
             .zip(role.parameter_kinds())
             .enumerate()
             .map(|(index, (source, kind))| etas_std::StdGenericParam {
-                name: hir.symbols.get(*source).unwrap().name.clone(),
+                name: hir.symbols.get(*source).unwrap().name.to_string(),
                 kind: *kind,
                 bounds: role.parameter_bounds(index),
             })
@@ -389,9 +389,9 @@ pub(crate) fn bindings(
                 .expect("source role module")
                 .segments
                 .iter()
-                .map(|part| part.name.clone())
+                .map(|part| part.name.to_string())
                 .collect::<Vec<_>>();
-            path.push(symbol.name.clone());
+            path.push(symbol.name.to_string());
             let parameters_match = parameters.len() == target.parameter_kinds().len()
                 && parameters
                     .iter()
@@ -778,8 +778,8 @@ pub(super) fn canonical_path(hir: &HirProgram, symbol: etas_hir::SymbolId) -> Ve
         .unwrap()
         .segments
         .iter()
-        .map(|part| part.name.clone())
+        .map(|part| part.name.to_string())
         .collect::<Vec<_>>();
-    path.push(symbol.name.clone());
+    path.push(symbol.name.to_string());
     path
 }

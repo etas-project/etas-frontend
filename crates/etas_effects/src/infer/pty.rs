@@ -21,7 +21,7 @@ pub fn checked_pty_profile_constraint(
     let Some(HirExpr::Perform { generic_args, .. }) = hir.exprs.get(expr) else {
         return Err("expected a checked PTY perform");
     };
-    let ty = match generic_args.as_slice() {
+    let ty = match generic_args.as_ref() {
         [] | [HirGenericArg::Wildcard { .. }] => return Ok(None),
         [HirGenericArg::Type(ty)] => *ty,
         _ => return Err("terminal action expects one sandbox selector"),
@@ -37,11 +37,7 @@ pub fn checked_pty_profile_constraint(
 pub(super) fn payload_argument(args: &[HirArg], index: usize, name: &str) -> Option<HirExprId> {
     args.iter()
         .find_map(|arg| match arg {
-            HirArg::Named {
-                name: parameter,
-                value,
-                ..
-            } if parameter == name => Some(*value),
+            HirArg::Named { label, value } if label.name.as_str() == name => Some(*value),
             _ => None,
         })
         .or_else(|| match args.get(index)? {

@@ -143,7 +143,7 @@ pub(super) fn reify(output: &mut HirOutput, types: &mut TypeOutput) -> Result<bo
             .expect("constructor expression was selected from HIR") = HirExpr::MethodCall {
             receiver,
             method: "new".into(),
-            generic_args: Vec::new(),
+            generic_args: Default::default(),
             args: Default::default(),
             span,
         };

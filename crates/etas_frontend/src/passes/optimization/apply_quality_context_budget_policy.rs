@@ -134,6 +134,6 @@ fn apply_budget_rewrites(program: &mut etas_hir::HirProgram, rewrites: Vec<(HirE
         else {
             unreachable!("budget rewrite targets a checked string literal")
         };
-        *value = suffix;
+        *value = suffix.into();
     }
 }

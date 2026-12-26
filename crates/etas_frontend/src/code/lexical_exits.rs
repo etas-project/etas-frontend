@@ -29,7 +29,7 @@ impl crate::CheckedProgramData {
                         result.returning = Some(flow.output);
                         break;
                     }
-                    *index
+                    index
                         .expr_owner
                         .get(&expr)
                         .expect("checked expression owner")
@@ -56,9 +56,15 @@ impl crate::CheckedProgramData {
                     break;
                 }
                 HirOwner::Body(body) => index.body_owner[&body],
-                HirOwner::Block(block) => index.block_owner[&block],
+                HirOwner::Block(block) => index
+                    .block_owner
+                    .get(&block)
+                    .ok_or("missing lexical block owner")?,
                 HirOwner::Stmt(stmt) => HirOwner::Block(index.stmt_block[&stmt]),
-                HirOwner::Pattern(pattern) => index.pat_owner[&pattern],
+                HirOwner::Pattern(pattern) => index
+                    .pat_owner
+                    .get(&pattern)
+                    .ok_or("missing lexical pattern owner")?,
                 HirOwner::Item(item) => {
                     result.returning = match self.types.item_signatures.get(&item) {
                         Some(ItemSignature::Flow(flow) | ItemSignature::Tool(flow)) => {

@@ -1,19 +1,19 @@
-use crate::{Symbol, SymbolData, SymbolId};
+use super::SymbolIds;
+use crate::{HirText, Symbol, SymbolData, SymbolId};
 
 #[derive(Clone, Debug, Default, etas_core::RetainedSize, serde::Serialize, serde::Deserialize)]
 pub struct SymbolTable {
-    symbols: Vec<Symbol>,
-    #[serde(serialize_with = "crate::serde_ordered::map")]
-    members: std::collections::HashMap<(SymbolId, String), Vec<SymbolId>>,
+    symbols: crate::ImageRows<Symbol>,
+    members: crate::ImageMap<(SymbolId, HirText), SymbolIds>,
 }
 
 impl SymbolTable {
     pub fn insert_member(&mut self, owner: SymbolId, name: String, member: SymbolId) {
-        let members = self.members.entry((owner, name)).or_default();
-        if !members.contains(&member) {
-            members.push(member);
-        }
-        members.sort_unstable();
+        self.members
+            .editable()
+            .entry((owner, name.into()))
+            .or_default()
+            .insert_sorted(member);
     }
 
     pub fn rebind_member_owner(&mut self, from: SymbolId, to: SymbolId) {
@@ -22,13 +22,14 @@ impl SymbolTable {
         }
         let names = self
             .members
+            .editable()
             .keys()
             .filter_map(|(owner, name)| (*owner == from).then_some(name.clone()))
             .collect::<Vec<_>>();
         for name in names {
-            if let Some(members) = self.members.remove(&(from, name.clone())) {
-                for member in members {
-                    self.insert_member(to, name.clone(), member);
+            if let Some(members) = self.members.editable().remove(&(from, name.clone())) {
+                for &member in members.iter() {
+                    self.insert_member(to, name.to_string(), member);
                 }
             }
         }
@@ -36,8 +37,8 @@ impl SymbolTable {
 
     pub(crate) fn member_symbols(&self, owner: SymbolId, name: &str) -> &[SymbolId] {
         self.members
-            .get(&(owner, name.to_owned()))
-            .map(Vec::as_slice)
+            .get(&(owner, name.into()))
+            .map(|members| &**members)
             .unwrap_or_default()
     }
 
@@ -47,7 +48,7 @@ impl SymbolTable {
             symbols if !symbols.is_empty() => self
                 .effect_action_overload_root(symbols)
                 .map(crate::ResolveResult::Resolved)
-                .unwrap_or_else(|| crate::ResolveResult::Ambiguous(symbols.to_vec())),
+                .unwrap_or_else(|| crate::ResolveResult::Ambiguous(symbols.into())),
             _ => crate::ResolveResult::Unresolved,
         }
     }
@@ -72,9 +73,9 @@ impl SymbolTable {
 
     pub fn alloc(&mut self, data: SymbolData) -> SymbolId {
         let id = SymbolId(self.symbols.len().min(u32::MAX as usize) as u32);
-        self.symbols.push(Symbol {
+        self.symbols.editable().push(Symbol {
             id,
-            name: data.name,
+            name: data.name.into(),
             kind: data.kind,
             visibility: data.visibility,
             defining_module: data.defining_module,
@@ -91,7 +92,7 @@ impl SymbolTable {
     }
 
     pub fn get_mut(&mut self, id: SymbolId) -> Option<&mut Symbol> {
-        self.symbols.get_mut(id.index())
+        self.symbols.editable().get_mut(id.index())
     }
 
     pub fn find_by_name(&self, name: &str) -> Vec<SymbolId> {
@@ -111,6 +112,6 @@ impl SymbolTable {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.symbols.is_empty()
+        self.symbols.len() == 0
     }
 }

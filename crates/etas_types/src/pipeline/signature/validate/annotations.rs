@@ -549,7 +549,7 @@ fn validate_tools_annotation(
             {
                 ctx.diagnostics.push(Diagnostic::type_check(
                     TypeDiagnosticCode::InvalidAnnotation,
-                    path.span,
+                    path.span(),
                     "member tool exposure requires a method of the owning Agent",
                 ));
             }

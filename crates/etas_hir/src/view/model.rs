@@ -6,23 +6,32 @@ use crate::{
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, etas_core::RetainedSize)]
 pub struct HirTreeIndex {
+    #[serde(serialize_with = "crate::serde_ordered::compiler_tree_map")]
     pub item_children: HashMap<HirItemId, Vec<HirItemId>>,
+    #[serde(serialize_with = "crate::serde_ordered::compiler_tree_map")]
     pub module_items: HashMap<HirModuleId, Vec<HirItemId>>,
+    #[serde(serialize_with = "crate::serde_ordered::compiler_tree_map")]
     pub item_module: HashMap<HirItemId, HirModuleId>,
     pub item_body: HashMap<HirItemId, HirBodyRef>,
+    #[serde(serialize_with = "crate::serde_ordered::compiler_tree_map")]
     pub item_bodies: HashMap<HirItemId, Vec<HirBodyRef>>,
     pub body_owner: HashMap<HirBodyRef, HirOwner>,
+    #[serde(serialize_with = "crate::serde_ordered::compiler_tree_map")]
     pub owned_bodies: HashMap<HirOwner, Vec<HirBodyRef>>,
     pub body_blocks: HashMap<HirBodyRef, Vec<HirBlockId>>,
+    #[serde(serialize_with = "crate::serde_ordered::compiler_tree_map")]
     pub body_exprs: HashMap<HirBodyRef, Vec<HirExprId>>,
-    pub block_owner: HashMap<HirBlockId, HirOwner>,
-    pub stmt_block: HashMap<HirStmtId, HirBlockId>,
+    pub block_owner: super::OwnerMap<HirBlockId>,
+    pub stmt_block: crate::ImageIdMap<HirStmtId, HirBlockId>,
+    #[serde(serialize_with = "crate::serde_ordered::compiler_tree_map")]
     pub stmt_item: HashMap<HirStmtId, HirItemId>,
-    pub expr_owner: HashMap<HirExprId, HirOwner>,
-    pub expr_item: HashMap<HirExprId, HirItemId>,
+    pub expr_owner: super::OwnerMap<HirExprId>,
+    pub expr_item: super::ExprIndex<HirItemId>,
     pub handler_arm_owner: HashMap<HirHandlerArmId, HirOwner>,
-    pub pat_owner: HashMap<HirPatId, HirOwner>,
+    pub pat_owner: super::OwnerMap<HirPatId>,
+    #[serde(serialize_with = "crate::serde_ordered::compiler_tree_map")]
     pub scope_children: HashMap<ScopeId, Vec<ScopeId>>,
+    #[serde(serialize_with = "crate::serde_ordered::compiler_tree_map")]
     pub scope_by_owner: HashMap<HirOwner, Vec<ScopeId>>,
 }
 

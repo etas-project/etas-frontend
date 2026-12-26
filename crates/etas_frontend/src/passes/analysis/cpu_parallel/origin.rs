@@ -99,7 +99,7 @@ impl CallableOrigins {
                 let identity = DefinitionKey::new(
                     *package,
                     module.clone(),
-                    vec![hir.symbols.get(symbol)?.name.clone()],
+                    vec![hir.symbols.get(symbol)?.name.to_string()],
                     DefinitionKind::Flow,
                 )
                 .ok()?;

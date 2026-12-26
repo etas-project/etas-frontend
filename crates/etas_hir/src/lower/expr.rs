@@ -50,11 +50,11 @@ impl LowerCtx {
                         span,
                     );
                     return self.alloc_expr(
-                        HirExpr::Record(HirRecordExpr {
+                        HirExpr::Record(Box::new(HirRecordExpr {
                             base: None,
                             injections: None,
                             path: Some(Box::new(path)),
-                            generic_args: Vec::new(),
+                            generic_args: Default::default(),
                             span,
                             fields: [
                                 ("start", start),
@@ -69,7 +69,7 @@ impl LowerCtx {
                                 span,
                             })
                             .collect(),
-                        }),
+                        })),
                         span,
                     );
                 }
@@ -142,15 +142,15 @@ impl LowerCtx {
                     span: *span,
                 },
                 Literal::Int { text, span } => HirLiteral::Int {
-                    text: text.clone(),
+                    text: text.as_str().into(),
                     span: *span,
                 },
                 Literal::Float { text, span } => HirLiteral::Float {
-                    text: text.clone(),
+                    text: text.as_str().into(),
                     span: *span,
                 },
                 Literal::String { value, span } => HirLiteral::String {
-                    value: value.clone(),
+                    value: value.as_str().into(),
                     span: *span,
                 },
                 Literal::Char { value, span } => HirLiteral::Char {
@@ -199,7 +199,7 @@ impl LowerCtx {
                     })
                     .cloned()
                     .map(|path| self.alloc_expr(HirExpr::Path(path), record.span));
-                HirExpr::Record(HirRecordExpr {
+                HirExpr::Record(Box::new(HirRecordExpr {
                     base,
                     injections: None,
                     path: path.map(Box::new),
@@ -214,7 +214,7 @@ impl LowerCtx {
                         .map(|field| self.lower_field_init(field, scope, item_id))
                         .collect(),
                     span: record.span,
-                })
+                }))
             }
             Expr::EmptyRecordOrMap { span } => HirExpr::EmptyRecordOrMap { span: *span },
             Expr::Tuple { elems, span } => HirExpr::Tuple {
@@ -288,7 +288,7 @@ impl LowerCtx {
             },
             Expr::MethodCall(call) => HirExpr::MethodCall {
                 receiver: self.lower_expr(&call.receiver, scope, item_id),
-                method: call.method.text.clone(),
+                method: call.method.text.as_str().into(),
                 generic_args: call
                     .generic_args
                     .iter()
@@ -303,18 +303,20 @@ impl LowerCtx {
             },
             Expr::SpecMethodCall(call) => HirExpr::SpecMethodCall {
                 receiver: self.lower_expr(&call.receiver, scope, item_id),
-                spec_path: Box::new(self.resolve_path(&call.spec_path, scope, true)),
-                spec_args: call
-                    .spec_args
-                    .iter()
-                    .map(|arg| self.lower_type(arg, scope, item_id))
-                    .collect(),
-                method: call.method.text.clone(),
-                generic_args: call
-                    .generic_args
-                    .iter()
-                    .map(|arg| self.lower_generic_arg(arg, scope, item_id))
-                    .collect(),
+                selection: Box::new(crate::HirSpecMethodTypes {
+                    spec_path: self.resolve_path(&call.spec_path, scope, true),
+                    spec_args: call
+                        .spec_args
+                        .iter()
+                        .map(|arg| self.lower_type(arg, scope, item_id))
+                        .collect(),
+                    generic_args: call
+                        .generic_args
+                        .iter()
+                        .map(|arg| self.lower_generic_arg(arg, scope, item_id))
+                        .collect(),
+                }),
+                method: call.method.text.as_str().into(),
                 args: call
                     .args
                     .iter()
@@ -628,15 +630,15 @@ impl LowerCtx {
             let hir_expr = if namespace_call {
                 HirExpr::Call {
                     callee: receiver,
-                    generic_args,
+                    generic_args: generic_args.into(),
                     args,
                     span: call.span,
                 }
             } else {
                 HirExpr::MethodCall {
                     receiver,
-                    method: call.method.text.clone(),
-                    generic_args,
+                    method: call.method.text.as_str().into(),
+                    generic_args: generic_args.into(),
                     args,
                     span: call.span,
                 }
@@ -735,8 +737,8 @@ impl LowerCtx {
         let call = self.alloc_expr(
             HirExpr::MethodCall {
                 receiver,
-                method: method.to_owned(),
-                generic_args: Vec::new(),
+                method: method.into(),
+                generic_args: Default::default(),
                 args: vec![HirArg::Positional(items)].into(),
                 span,
             },
@@ -1048,12 +1050,12 @@ impl LowerCtx {
     ) -> HirFieldInit {
         match field {
             FieldInit::Shorthand(name) => HirFieldInit::Shorthand {
-                name: name.text.clone(),
+                name: name.text.as_str().into(),
                 resolution: self.resolve_name(&name.text, name.span, scope, true),
                 span: name.span,
             },
             FieldInit::Named { name, value } => HirFieldInit::Named {
-                name: name.text.clone(),
+                name: name.text.as_str().into(),
                 value: self.lower_expr(value, scope, item_id),
                 span: name.span.cover(value.span()),
             },
@@ -1063,11 +1065,11 @@ impl LowerCtx {
     pub(super) fn lower_arg(&mut self, arg: &Arg, scope: ScopeId, item_id: HirItemId) -> HirArg {
         match arg {
             Arg::Positional(expr) => HirArg::Positional(self.lower_expr(expr, scope, item_id)),
-            Arg::Named { name, value } => HirArg::Named {
-                name: name.text.clone(),
-                value: self.lower_expr(value, scope, item_id),
-                span: name.span.cover(value.span()),
-            },
+            Arg::Named { name, value } => HirArg::named(
+                name.text.as_str(),
+                self.lower_expr(value, scope, item_id),
+                name.span.cover(value.span()),
+            ),
         }
     }
 

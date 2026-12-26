@@ -1058,7 +1058,7 @@ fn resolve_wildcard_alias_paths(
             if let Some(path) = path
                 && let Some(resolution) = wildcard_alias_resolution(path, &source_scopes, hir)
             {
-                expr_updates.push((expr_id, index, resolution, path.span));
+                expr_updates.push((expr_id, index, resolution, path.span()));
             }
         }
     }
@@ -1081,7 +1081,7 @@ fn resolve_wildcard_alias_paths(
         .filter_map(|(id, arm)| {
             let path = &arm.action.effect.path;
             wildcard_alias_resolution(path, &source_scopes, hir)
-                .map(|resolution| (id, resolution, path.span))
+                .map(|resolution| (id, resolution, path.span()))
         })
         .collect::<Vec<_>>();
     for (id, resolution, span) in arm_updates {
@@ -1103,7 +1103,7 @@ fn resolve_wildcard_alias_paths(
                 return None;
             };
             wildcard_alias_resolution(path, &source_scopes, hir)
-                .map(|resolution| (type_id, resolution, path.span))
+                .map(|resolution| (type_id, resolution, path.span()))
         })
         .collect::<Vec<_>>();
     for (type_id, resolution, span) in type_updates {
@@ -1124,7 +1124,7 @@ fn resolve_wildcard_alias_paths(
                 .enumerate()
                 .filter_map(|(index, bound)| {
                     wildcard_alias_resolution(&bound.path, &source_scopes, hir)
-                        .map(|resolution| (symbol.id, index, resolution, bound.path.span))
+                        .map(|resolution| (symbol.id, index, resolution, bound.path.span()))
                 })
                 .collect::<Vec<_>>()
         })
@@ -1153,7 +1153,7 @@ fn wildcard_alias_resolution(
     }
     let name = path.segments.first()?.name.as_str();
     let scope = source_scopes
-        .get(&hir.source_map.lexical_source(path.span.source))
+        .get(&hir.source_map.lexical_source(path.span().source))
         .copied()?;
     match hir.scopes.lookup(scope, name) {
         etas_hir::ResolveResult::Resolved(symbol)
@@ -1170,15 +1170,15 @@ fn wildcard_alias_resolution(
             Some(if path.segments.len() == 1 {
                 etas_hir::ResolveResult::Resolved(symbol)
             } else {
-                etas_hir::ResolveResult::PartiallyResolved(etas_hir::PartialResolution {
+                etas_hir::ResolveResult::PartiallyResolved(Box::new(etas_hir::PartialResolution {
                     resolved_prefix: Some(symbol),
                     resolved_segments: 1,
                     remaining: path.segments[1..]
                         .iter()
-                        .map(|segment| segment.name.clone())
+                        .map(|segment| segment.name.to_string())
                         .collect(),
                     reason: etas_hir::PartialResolutionReason::PackageResolverRequired,
-                })
+                }))
             })
         }
         _ => None,

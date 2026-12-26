@@ -59,13 +59,13 @@ impl EffectSemantics<'_> {
                     position += 1;
                     (*value, parameter)
                 }
-                etas_hir::HirArg::Named { name, value, .. } => (
+                etas_hir::HirArg::Named { label, value } => (
                     *value,
                     *parameters.iter().find(|symbol| {
                         self.hir
                             .symbols
                             .get(**symbol)
-                            .is_some_and(|data| data.name == *name)
+                            .is_some_and(|data| data.name == label.name)
                     })?,
                 ),
             };
@@ -207,7 +207,7 @@ impl EffectSemantics<'_> {
                         || !index
                             .expr_owner
                             .get(&expr)
-                            .is_some_and(|owner| accepts(expr, field, *owner))
+                            .is_some_and(|owner| accepts(expr, field, owner))
                     {
                         return false;
                     }
@@ -241,7 +241,7 @@ impl EffectSemantics<'_> {
         let binding = index
             .expr_owner
             .get(&allocation)
-            .and_then(|owner| self.alias_binding(*owner, allocation));
+            .and_then(|owner| self.alias_binding(owner, allocation));
         let closed = binding
             .is_some_and(|binding| self.agent_allocation(binding) == Some(allocation))
             && MethodCallKind::same_callable_body(&view, allocation, item)

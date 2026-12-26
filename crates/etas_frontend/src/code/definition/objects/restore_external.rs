@@ -274,7 +274,7 @@ impl NativeDefinitionStore {
                     limit: limits.max_nodes,
                 })
             }
-            InstantiationError::Invalid(reason) => {
+            InstantiationError::Invalid(reason) | InstantiationError::Source { reason, .. } => {
                 NativeDefinitionError::Projection(ProjectionError::Invalid(reason))
             }
         })?;

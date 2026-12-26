@@ -58,7 +58,7 @@ impl LowerCtx {
             };
             if constructor {
                 let id = self.hir.pats.alloc(HirPat::Variant {
-                    path,
+                    path: Box::new(path),
                     args: Vec::new(),
                     span,
                 });
@@ -145,7 +145,7 @@ impl LowerCtx {
                 path: record
                     .path
                     .as_ref()
-                    .map(|path| self.resolve_path(path, scope, true)),
+                    .map(|path| Box::new(self.resolve_path(path, scope, true))),
                 fields: record
                     .fields
                     .iter()
@@ -167,7 +167,7 @@ impl LowerCtx {
                 span: record.span,
             },
             Pattern::Variant(variant) => HirPat::Variant {
-                path: self.resolve_path(&variant.path, scope, true),
+                path: Box::new(self.resolve_path(&variant.path, scope, true)),
                 args: variant
                     .patterns
                     .iter()
@@ -237,15 +237,15 @@ fn lower_pattern_literal(literal: &Literal) -> HirLiteral {
             span: *span,
         },
         Literal::Int { text, span } => HirLiteral::Int {
-            text: text.clone(),
+            text: text.as_str().into(),
             span: *span,
         },
         Literal::Float { text, span } => HirLiteral::Float {
-            text: text.clone(),
+            text: text.as_str().into(),
             span: *span,
         },
         Literal::String { value, span } => HirLiteral::String {
-            value: value.clone(),
+            value: value.as_str().into(),
             span: *span,
         },
         Literal::Char { value, span } => HirLiteral::Char {

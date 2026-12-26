@@ -40,7 +40,7 @@ pub fn collect_literal<E>(
                 .unwrap_or_else(|| ctx.fresh_type_var());
             ctx.emit(TypeConstraint::NumericLiteral {
                 expr,
-                text: text.clone(),
+                text: text.to_string(),
                 kind: NumericLiteralKind::Integer,
                 ty,
                 origin: ConstraintOrigin { span: *span },
@@ -52,7 +52,7 @@ pub fn collect_literal<E>(
                 .unwrap_or_else(|| ctx.fresh_type_var());
             ctx.emit(TypeConstraint::NumericLiteral {
                 expr,
-                text: text.clone(),
+                text: text.to_string(),
                 kind: NumericLiteralKind::Float,
                 ty,
                 origin: ConstraintOrigin { span: *span },

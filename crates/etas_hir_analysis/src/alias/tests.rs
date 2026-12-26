@@ -79,27 +79,27 @@ impl HirBuilder {
 
     fn string_lit(&mut self, value: &str) -> HirExprId {
         self.expr(HirExpr::Literal(HirLiteral::String {
-            value: value.to_owned(),
+            value: value.to_owned().into(),
             span: span(),
         }))
     }
 
     fn record(&mut self, fields: Vec<(&str, HirExprId)>) -> HirExprId {
-        self.expr(HirExpr::Record(etas_hir::HirRecordExpr {
+        self.expr(HirExpr::Record(Box::new(etas_hir::HirRecordExpr {
             base: None,
             injections: None,
             path: None,
-            generic_args: Vec::new(),
+            generic_args: Default::default(),
             fields: fields
                 .into_iter()
                 .map(|(name, value)| HirFieldInit::Named {
-                    name: name.to_owned(),
+                    name: name.into(),
                     value,
                     span: span(),
                 })
                 .collect(),
             span: span(),
-        }))
+        })))
     }
 
     fn map(&mut self, entries: Vec<(HirExprId, HirExprId)>) -> HirExprId {
@@ -136,7 +136,7 @@ impl HirBuilder {
         let callee = self.bool_lit();
         self.expr(HirExpr::Call {
             callee,
-            generic_args: Vec::new(),
+            generic_args: Default::default(),
             args: vec![HirArg::Positional(arg)].into(),
             span: span(),
         })
@@ -145,7 +145,7 @@ impl HirBuilder {
     fn call_with_callee(&mut self, callee: HirExprId, args: Vec<HirExprId>) -> HirExprId {
         self.expr(HirExpr::Call {
             callee,
-            generic_args: Vec::new(),
+            generic_args: Default::default(),
             args: args.into_iter().map(HirArg::Positional).collect(),
             span: span(),
         })

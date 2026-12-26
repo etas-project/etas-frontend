@@ -261,14 +261,14 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
                                 summary.handler_requests.union_assign(
                                     &crate::RequestInstantiationSummary::parameter(
                                         target,
-                                        parameter.clone(),
+                                        parameter.to_string(),
                                         span,
                                     ),
                                 );
                                 let mut cleanup = crate::ActionTraceDomain::Empty;
                                 cleanup.choice_assign(crate::ActionTraceDomain::ParameterCall {
                                     target,
-                                    parameter,
+                                    parameter: parameter.to_string(),
                                     span,
                                 });
                                 summary.action_trace.seq_assign(cleanup);
@@ -1030,8 +1030,8 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
                                 .map(|arg| {
                                     let (name, value) = match arg {
                                         etas_hir::HirArg::Positional(value) => (None, *value),
-                                        etas_hir::HirArg::Named { name, value, .. } => {
-                                            (Some(name.clone()), *value)
+                                        etas_hir::HirArg::Named { label, value } => {
+                                            (Some(label.name.to_string()), *value)
                                         }
                                     };
                                     let ty = *self.types.facts.expr_types.get(&value)?;

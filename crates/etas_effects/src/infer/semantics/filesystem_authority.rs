@@ -89,7 +89,7 @@ impl EffectSemantics<'_> {
         let mode = args
             .iter()
             .find_map(|arg| match arg {
-                HirArg::Named { name, value, .. } if name == "mode" => Some(*value),
+                HirArg::Named { label, value } if label.name == "mode" => Some(*value),
                 _ => None,
             })
             .or_else(|| match args.get(1) {

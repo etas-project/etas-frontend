@@ -95,7 +95,7 @@ pub(super) fn generics(
                 _ => unreachable!("source declaration generic binder"),
             };
             Ok(StdGenericParam {
-                name: symbol.name.clone(),
+                name: symbol.name.to_string(),
                 kind,
                 bounds,
             })
@@ -112,7 +112,7 @@ fn resolved_path(hir: &HirProgram, path: &etas_hir::ResolvedPath) -> Result<Vec<
                 .map(|segment| segment.name.as_str())
                 .collect::<Vec<_>>()
                 .join("."),
-            path.span.source.0
+            path.span().source.0
         ));
     };
     let symbol = hir
@@ -186,7 +186,7 @@ pub(super) fn project_type(hir: &HirProgram, ty: HirTypeId) -> Result<StdType, S
                 data.def,
                 SymbolDef::TypeParam { .. } | SymbolDef::EffectParam { .. }
             ) {
-                StdType::Var(data.name.clone())
+                StdType::Var(data.name.to_string())
             } else {
                 let name = resolved_path(hir, path)?.join(".");
                 if args.is_empty() {
@@ -219,7 +219,7 @@ pub(super) fn project_type(hir: &HirProgram, ty: HirTypeId) -> Result<StdType, S
                             .get(field.symbol)
                             .expect("source field")
                             .name
-                            .clone(),
+                            .to_string(),
                         ty: project_type(hir, field.ty)?,
                     })
                 })
@@ -243,7 +243,7 @@ fn project_row(
     Ok(etas_std::StdEffectRowExpr {
         tail: row.tail.as_ref().map(|path| {
             let ResolveResult::Resolved(symbol) = path.resolution else { return Err("source row tail is unresolved".to_owned()) };
-            Ok(hir.symbols.get(symbol).expect("source row binder").name.clone())
+            Ok(hir.symbols.get(symbol).expect("source row binder").name.to_string())
         }).transpose()?,
         effects: row.effects.iter().map(|effect| Ok(etas_std::StdEffectRef {
             path: resolved_path(hir, &effect.path)?,

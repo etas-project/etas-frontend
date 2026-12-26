@@ -684,7 +684,7 @@ pub(super) fn application_arguments(
         let argument = inputs
             .arguments
             .iter()
-            .find(|argument| argument.name.as_ref() == Some(&symbol.name))
+            .find(|argument| argument.name.as_deref() == Some(symbol.name.as_str()))
             .or_else(|| {
                 let found = positional.get(position).copied();
                 position += 1;

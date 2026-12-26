@@ -59,7 +59,7 @@ where
             .path
             .segments
             .iter()
-            .map(|segment| segment.name.clone())
+            .map(|segment| segment.name.to_string())
             .collect::<Vec<_>>();
         for segment in &path {
             self.text(segment, annotation.span)?;
@@ -141,14 +141,14 @@ where
                     .map(|field| {
                         let (name, value) = match field {
                             HirFieldInit::Named { name, value, .. } => {
-                                (name.clone(), self.value(*value, span)?)
+                                (name.to_string(), self.value(*value, span)?)
                             }
                             HirFieldInit::Shorthand {
                                 name, resolution, ..
                             } => {
                                 self.node(span)?;
                                 (
-                                    name.clone(),
+                                    name.to_string(),
                                     Arc::new(StaticValueInfo::Reference(
                                         self.resolved(resolution, span)?,
                                     )),
@@ -180,8 +180,8 @@ where
                     .iter()
                     .map(|arg| match arg {
                         HirArg::Positional(value) => self.argument(None, *value, span),
-                        HirArg::Named { name, value, .. } => {
-                            self.argument(Some(name.clone()), *value, span)
+                        HirArg::Named { label, value } => {
+                            self.argument(Some(label.name.to_string()), *value, span)
                         }
                     })
                     .collect::<Result<Vec<_>, _>>()?;
@@ -223,15 +223,15 @@ where
             HirLiteral::Bool { value, .. } => AnnotationLiteralInfo::Bool(*value),
             HirLiteral::Int { text, .. } => {
                 self.text(text, span)?;
-                AnnotationLiteralInfo::Integer(text.clone())
+                AnnotationLiteralInfo::Integer(text.to_string())
             }
             HirLiteral::Float { text, .. } => {
                 self.text(text, span)?;
-                AnnotationLiteralInfo::Float(text.clone())
+                AnnotationLiteralInfo::Float(text.to_string())
             }
             HirLiteral::String { value, .. } => {
                 self.text(value, span)?;
-                AnnotationLiteralInfo::String(value.clone())
+                AnnotationLiteralInfo::String(value.to_string())
             }
             HirLiteral::Char { value, .. } => {
                 self.text(&value.to_string(), span)?;

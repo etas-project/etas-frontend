@@ -29,20 +29,29 @@ pub fn numeric_literals(
             let HirExpr::Literal(literal) = value else {
                 return None;
             };
-            let ty = types.expression_producer_type(expr)?;
-            let kind = match store.get(ty)? {
-                Type::Primitive(kind) => *kind,
-                Type::IntegerLiteral { .. } => PrimitiveType::I32,
-                _ => return None,
-            };
-            let number = match literal {
-                HirLiteral::Int { text, .. } => NumericValue::parse_integer(text, kind).ok()?,
-                HirLiteral::Float { text, .. } => NumericValue::parse_float(text, kind).ok()?,
-                _ => return None,
-            };
-            Some((expr, (ty, number)))
+            Some((expr, numeric_literal(expr, literal, types, store)?))
         })
         .collect()
+}
+
+pub fn numeric_literal(
+    expr: HirExprId,
+    literal: &HirLiteral,
+    types: &etas_types::TypeFacts,
+    store: &etas_types::TypeStore,
+) -> Option<(etas_types::TypeId, NumericValue)> {
+    let ty = types.expression_producer_type(expr)?;
+    let kind = match store.get(ty)? {
+        Type::Primitive(kind) => *kind,
+        Type::IntegerLiteral { .. } => PrimitiveType::I32,
+        _ => return None,
+    };
+    let number = match literal {
+        HirLiteral::Int { text, .. } => NumericValue::parse_integer(text, kind).ok()?,
+        HirLiteral::Float { text, .. } => NumericValue::parse_float(text, kind).ok()?,
+        _ => return None,
+    };
+    Some((ty, number))
 }
 const MAX_NODES: usize = 128;
 

@@ -880,7 +880,7 @@ impl EffectSemantics<'_> {
                         .path
                         .segments
                         .iter()
-                        .map(|segment| segment.name.clone())
+                        .map(|segment| segment.name.to_string())
                         .collect(),
                     action: action.action.clone(),
                     action_symbol: Some(fact.action_symbol),

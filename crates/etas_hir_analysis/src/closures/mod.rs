@@ -131,7 +131,7 @@ fn analyze_captures(
                     }
                     owner = match owner {
                         HirOwner::Expr(expr) => match index.expr_owner.get(&expr) {
-                            Some(owner) => *owner,
+                            Some(owner) => owner,
                             None => break,
                         },
                         HirOwner::Body(body) => match index.body_owner.get(&body) {
@@ -139,7 +139,7 @@ fn analyze_captures(
                             None => break,
                         },
                         HirOwner::Block(block) => match index.block_owner.get(&block) {
-                            Some(owner) => *owner,
+                            Some(owner) => owner,
                             None => break,
                         },
                         HirOwner::Stmt(stmt) => match index.stmt_block.get(&stmt) {
@@ -147,7 +147,7 @@ fn analyze_captures(
                             None => break,
                         },
                         HirOwner::Pattern(pat) => match index.pat_owner.get(&pat) {
-                            Some(owner) => *owner,
+                            Some(owner) => owner,
                             None => break,
                         },
                         HirOwner::HandlerArm(arm) => match index.handler_arm_owner.get(&arm) {

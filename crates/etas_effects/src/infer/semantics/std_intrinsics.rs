@@ -724,7 +724,7 @@ impl EffectSemantics<'_> {
         Some(etas_types::EffectArgRef::Path(
             path.segments
                 .iter()
-                .map(|segment| segment.name.clone())
+                .map(|segment| segment.name.to_string())
                 .collect(),
         ))
     }
