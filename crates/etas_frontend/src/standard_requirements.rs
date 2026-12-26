@@ -7,7 +7,7 @@ use etas_std::{StdDecl, StdSymbolId};
 use etas_types::{DefaultArgument, ParameterDefaultRef, method::MethodTarget};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    sync::OnceLock,
+    sync::{Arc, OnceLock, Weak},
 };
 
 /// These operations can select additional definitions at run time. They need
@@ -48,13 +48,64 @@ impl etas_core::memory::RetainedSize for RequirementsCache {
     }
 }
 
+/// Type-driven dependencies are used before Effect inference to select public
+/// behavior. Reuse them for linking only if the same HIR and type owners are
+/// still current after refinement. Weak keys do not keep old revisions alive.
+pub(crate) struct PreparedRequirements {
+    hir: Weak<etas_hir::HirProgram>,
+    types: Weak<etas_types::TypeFacts>,
+    store: Weak<etas_types::TypeStore>,
+    pub(crate) facts: StandardLibraryRequirements,
+}
+
+impl PreparedRequirements {
+    pub(crate) fn new(
+        hir: &etas_hir::HirRevision,
+        types: &etas_types::TypeOutput,
+        registry: &etas_std::StdRegistry,
+        reachability: &crate::ReachabilityFacts,
+    ) -> Self {
+        Self {
+            hir: Arc::downgrade(hir.shared_program()),
+            types: Arc::downgrade(&types.facts),
+            store: Arc::downgrade(&types.store),
+            facts: StandardLibraryRequirements::from_types(
+                hir,
+                &types.facts,
+                &types.store,
+                registry,
+                reachability,
+            ),
+        }
+    }
+
+    pub(crate) fn publish(self, program: &CheckedProgramData) {
+        if self.hir.as_ptr() == Arc::as_ptr(program.hir.shared_program())
+            && self.types.as_ptr() == Arc::as_ptr(&program.types)
+            && self.store.as_ptr() == Arc::as_ptr(&program.type_store)
+        {
+            program
+                .standard_requirements
+                .0
+                .get_or_init(|| self.facts.finish(program));
+        }
+    }
+}
+
 impl CheckedProgramData {
     /// This projection belongs to the checked call sites. ABI materialization
     /// appends type identities without changing those sites.
     pub fn standard_library_requirements(&self) -> &StandardLibraryRequirements {
-        self.standard_requirements
-            .0
-            .get_or_init(|| StandardLibraryRequirements::collect(self))
+        self.standard_requirements.0.get_or_init(|| {
+            StandardLibraryRequirements::from_types(
+                &self.hir,
+                &self.types,
+                &self.type_store,
+                &self.std_registry,
+                &self.reachability,
+            )
+            .finish(self)
+        })
     }
 
     pub fn referenced_standard_methods(&self) -> BTreeSet<MethodId> {
@@ -71,7 +122,7 @@ impl CheckedProgramData {
 
     pub fn requires_definition_catalog(&self) -> bool {
         // An archived executable can answer this without restoring call sites.
-        StandardLibraryRequirements::definition_catalog(self).is_some()
+        StandardLibraryRequirements::definition_catalog(&self.types).is_some()
     }
 
     pub fn requires_executable_standard_library(&self) -> bool {
@@ -102,9 +153,8 @@ impl StandardLibraryRequirements {
             .filter(|id| id.as_method().is_none() || source.item_owner(id).is_some())
     }
 
-    fn definition_catalog(program: &CheckedProgramData) -> Option<StandardLibraryCatalogReason> {
+    fn definition_catalog(types: &etas_types::TypeFacts) -> Option<StandardLibraryCatalogReason> {
         use etas_std::intrinsic::runtime::{AGENT_STEP, TOOL_INVOKE, TOOL_REFERENCE};
-        let types = &program.types;
         if !types.reflections.is_empty() {
             Some(StandardLibraryCatalogReason::Reflection)
         } else if !types.agent_inferences.is_empty()
@@ -119,11 +169,15 @@ impl StandardLibraryRequirements {
         }
     }
 
-    fn collect(program: &CheckedProgramData) -> Self {
+    fn from_types(
+        hir: &etas_hir::HirRevision,
+        types: &etas_types::TypeFacts,
+        store: &etas_types::TypeStore,
+        registry: &etas_std::StdRegistry,
+        reachability: &crate::ReachabilityFacts,
+    ) -> Self {
         use StandardLibraryCatalogReason::*;
-        let types = &program.types;
-        let registry = &program.std_registry;
-        let interface_symbols = program
+        let interface_symbols = hir
             .symbols
             .iter()
             .filter_map(|symbol| {
@@ -136,17 +190,16 @@ impl StandardLibraryRequirements {
             })
             .collect::<BTreeMap<_, _>>();
         let mut referenced_symbols = BTreeSet::new();
-        for (site, expr) in program.hir.exprs.iter() {
+        for (site, expr) in hir.exprs.iter() {
             if let HirExpr::Path(path) = expr
                 && let ResolveResult::Resolved(symbol) = path.resolution
                 && let Some(&import) = interface_symbols.get(&symbol)
-                && (program.reachability.analysis_items.is_empty()
-                    || program
-                        .hir
+                && (reachability.analysis_items.is_empty()
+                    || hir
                         .index()
                         .expr_item
                         .get(&site)
-                        .is_none_or(|owner| program.reachability.analysis_items.contains(owner)))
+                        .is_none_or(|owner| reachability.analysis_items.contains(owner)))
             {
                 referenced_symbols.insert(import);
             }
@@ -164,7 +217,7 @@ impl StandardLibraryRequirements {
             referenced_symbols.insert(call.symbol);
             executable_roots.insert(call.callable.clone());
         }
-        let mut catalog_reason = Self::definition_catalog(program)
+        let mut catalog_reason = Self::definition_catalog(types)
             .or_else(|| (!types.definition_operations.is_empty()).then_some(DefinitionOperation))
             .or_else(|| (!types.action_calls.is_empty()).then_some(Action));
         let mut aliases = BTreeMap::new();
@@ -182,35 +235,19 @@ impl StandardLibraryRequirements {
             }
         }
         let mut required_methods = types.referenced_external_methods();
-        required_methods.extend(types.value_equality_dependencies(&program.type_store));
-        // Model steps reconstruct provider data through the source Map adapter.
-        if types.model_step_provider_map(&program.type_store).is_some() {
-            required_methods.extend(types.storage_methods().filter_map(|(method, identity)| {
-                let owner = identity.implementation().subject();
-                (method.name == etas_std::SOURCE_STORAGE_BUILD
-                    && owner.declaration().last().is_some_and(|name| name == "Map"))
-                .then(|| identity.clone())
-            }));
-        }
+        required_methods.extend(types.value_equality_dependencies(store));
         executable_roots.extend(required_methods.iter().cloned().map(CallableId::method));
-        let generic_witnesses = if catalog_reason.is_none()
+        let generic_witnesses = if types.definition_operations.is_empty()
             && (!types.generic_instantiations.is_empty()
                 || types
                     .checked_method_calls
                     .values()
                     .any(|call| !call.owner_bindings.is_empty()))
         {
-            types.generic_method_dependencies(&program.type_store)
+            types.generic_method_dependencies(store)
         } else {
             Ok(BTreeSet::new())
         };
-        if catalog_reason.is_none()
-            && executable_roots.is_empty()
-            && matches!(&generic_witnesses, Ok(methods) if methods.is_empty())
-            && Self::has_implicit_target(program)
-        {
-            catalog_reason = Some(ImplicitTarget);
-        }
         Self {
             interface_symbols,
             referenced_symbols,
@@ -220,6 +257,37 @@ impl StandardLibraryRequirements {
             generic_witnesses,
             catalog_reason,
         }
+    }
+
+    fn finish(mut self, program: &CheckedProgramData) -> Self {
+        let types = &program.types;
+        // Model steps reconstruct provider data through the source Map adapter.
+        if types.model_step_provider_map(&program.type_store).is_some() {
+            let adapters = types.storage_methods().filter_map(|(method, identity)| {
+                let owner = identity.implementation().subject();
+                (method.name == etas_std::SOURCE_STORAGE_BUILD
+                    && owner.declaration().last().is_some_and(|name| name == "Map"))
+                .then(|| identity.clone())
+            });
+            for method in adapters {
+                self.executable_roots
+                    .insert(CallableId::method(method.clone()));
+                self.required_methods.insert(method);
+            }
+        }
+        if !self.requires_execution() && Self::has_implicit_target(program) {
+            self.catalog_reason = Some(StandardLibraryCatalogReason::ImplicitTarget);
+        }
+        self
+    }
+
+    pub fn object_roots(&self) -> Result<impl Iterator<Item = CallableId> + '_, &str> {
+        let witnesses = self.generic_witnesses.as_ref().map_err(String::as_str)?;
+        Ok(self
+            .executable_roots
+            .iter()
+            .cloned()
+            .chain(witnesses.iter().cloned().map(CallableId::method)))
     }
 
     fn has_implicit_target(program: &CheckedProgramData) -> bool {

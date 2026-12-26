@@ -101,7 +101,11 @@ pub(crate) enum StandardLibraryInput {
 }
 
 pub(crate) type StandardMethodLoader = dyn Fn(
-        Option<(&etas_hir::HirProgram, &etas_types::TypeOutput)>,
+        Option<(
+            &etas_hir::HirProgram,
+            &etas_types::TypeOutput,
+            &crate::StandardLibraryRequirements,
+        )>,
     ) -> Result<crate::StandardLibraryBehaviors, String>
     + Send
     + Sync;
@@ -192,10 +196,33 @@ where
     /// Keep implementation graphs out of signature checking; load checked
     /// behavior only for methods selected by the consumer's type facts.
     pub fn with_installed_standard_library(
-        mut self,
+        self,
         interface: Arc<crate::StandardLibraryInterface>,
         methods: impl Fn(
             Option<(&etas_hir::HirProgram, &etas_types::TypeOutput)>,
+        ) -> Result<crate::StandardLibraryBehaviors, String>
+        + Send
+        + Sync
+        + 'static,
+        load: Option<Arc<StandardLibraryLoader>>,
+    ) -> Self {
+        self.with_installed_standard_library_facts(
+            interface,
+            move |consumer| methods(consumer.map(|(hir, types, _)| (hir, types))),
+            load,
+        )
+    }
+
+    /// Reuse the type checker's SDK requirements when loading checked behaviors.
+    pub fn with_installed_standard_library_facts(
+        mut self,
+        interface: Arc<crate::StandardLibraryInterface>,
+        methods: impl Fn(
+            Option<(
+                &etas_hir::HirProgram,
+                &etas_types::TypeOutput,
+                &crate::StandardLibraryRequirements,
+            )>,
         ) -> Result<crate::StandardLibraryBehaviors, String>
         + Send
         + Sync

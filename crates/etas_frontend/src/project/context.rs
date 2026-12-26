@@ -32,6 +32,7 @@ pub struct ProjectContext {
     pub std_registry: Arc<etas_std::StdRegistry>,
     pub standard_library: Option<Arc<crate::StandardLibrary>>,
     pub(crate) standard_library_interface: Option<Arc<crate::StandardLibraryInterface>>,
+    pub(crate) standard_requirements: Option<crate::standard_requirements::PreparedRequirements>,
     pub(crate) standard_method_loader: Option<Arc<crate::session::StandardMethodLoader>>,
     pub(crate) deferred_standard_library: Option<Arc<crate::session::StandardLibraryLoader>>,
     pub incremental: bool,
@@ -113,7 +114,15 @@ impl ProjectContext {
             .types
             .as_ref()
             .ok_or("method behavior loading requires checked types")?;
-        let behaviors = load(Some((&self.hir.as_ref().expect("checked HIR").hir, types)))?;
+        let hir = &self.hir.as_ref().expect("checked HIR").hir;
+        let facts = crate::standard_requirements::PreparedRequirements::new(
+            hir,
+            types,
+            &self.std_registry,
+            self.reachability.as_ref().expect("analysis reachability"),
+        );
+        let behaviors = load(Some((hir, types, &facts.facts)))?;
+        self.standard_requirements = Some(facts);
         // The type checker is finished with the unfiltered environment.
         // Reuse it when uniquely owned, leaving session snapshots untouched.
         let current = self
@@ -178,6 +187,7 @@ impl ProjectContext {
             std_registry,
             standard_library: None,
             standard_library_interface: None,
+            standard_requirements: None,
             standard_method_loader: None,
             deferred_standard_library: None,
             incremental: false,

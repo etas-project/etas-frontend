@@ -248,6 +248,9 @@ impl Pass<ProjectContext> for BuildCheckedProjectPass {
                 reachability: reachability.clone(),
                 residual: std::sync::Arc::default(),
             };
+            if let Some(requirements) = context.standard_requirements.take() {
+                requirements.publish(&data);
+            }
             if !context.collect_body_artifacts {
                 // The one-shot entry has completed all source and body passes.
                 // Retire their state before materializing the SDK and its
