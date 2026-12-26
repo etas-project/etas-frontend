@@ -122,7 +122,16 @@ fn validate_annotation_target(
             )
         }
         KnownAnnotation::Derive => matches!(hir_item, HirItem::Type(_) | HirItem::Enum(_)),
-        KnownAnnotation::Test => matches!(hir_item, HirItem::Flow(_)),
+        KnownAnnotation::Test => {
+            matches!(hir_item, HirItem::Flow(flow)
+                if flow.type_params.is_empty()
+                    && flow.params.is_empty()
+                    && matches!(flow.body, etas_hir::HirFlowBody::Block(_) | etas_hir::HirFlowBody::Expr { .. }))
+                && ctx
+                    .hir
+                    .item_module(item)
+                    .is_some_and(|module| ctx.hir.modules_arena[module].items.contains(&item))
+        }
         KnownAnnotation::Deprecated => !matches!(hir_item, HirItem::Error { .. }),
         KnownAnnotation::Inject => false,
     };
@@ -130,10 +139,15 @@ fn validate_annotation_target(
         ctx.diagnostics.push(Diagnostic::type_check(
             TypeDiagnosticCode::InvalidAnnotation,
             annotation.span,
-            format!(
-                "annotation `@{}` cannot be applied to this item",
-                annotation_name(annotation)
-            ),
+            if kind == KnownAnnotation::Test {
+                "`@test` requires a top-level, non-generic, zero-argument flow with a body"
+                    .to_owned()
+            } else {
+                format!(
+                    "annotation `@{}` cannot be applied to this item",
+                    annotation_name(annotation)
+                )
+            },
         ));
     }
 }
@@ -369,6 +383,43 @@ fn validate_test_annotation(ctx: &mut AnnotationContext<'_>, annotation: &HirAnn
         annotation.span,
         "`@test` does not accept arguments",
     ));
+}
+
+// Check a resolved type, including aliases, as soon as the result becomes known.
+// Omitted return types are materialized only by callable output inference.
+pub(crate) fn validate_test_outputs(
+    ctx: &mut crate::pipeline::TypePipelineContext<'_>,
+    inferred: bool,
+) {
+    for (&item, annotations) in &ctx.hir.item_annotations {
+        let Some(HirItem::Flow(flow)) = ctx.hir.items.get(item) else {
+            continue;
+        };
+        if flow.return_type.is_none() != inferred {
+            continue;
+        }
+        let Some(annotation) = annotations
+            .iter()
+            .find(|a| known_annotation(a) == Some(KnownAnnotation::Test))
+        else {
+            continue;
+        };
+        let Some(crate::ItemSignature::Flow(signature)) =
+            ctx.signature_facts.item_signatures.get(&item)
+        else {
+            continue;
+        };
+        if !matches!(
+            ctx.interner.store().get(signature.output),
+            Some(crate::Type::Primitive(crate::PrimitiveType::Unit))
+        ) {
+            ctx.diagnostics.push(Diagnostic::type_check(
+                TypeDiagnosticCode::InvalidAnnotation,
+                annotation.span,
+                "`@test` flow must return `unit`",
+            ));
+        }
+    }
 }
 
 fn validate_deprecated_annotation(ctx: &mut AnnotationContext<'_>, annotation: &HirAnnotation) {

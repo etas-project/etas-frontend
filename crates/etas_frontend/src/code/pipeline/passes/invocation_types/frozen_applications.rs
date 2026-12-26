@@ -170,7 +170,10 @@ pub(super) fn prepare(
                     .map_err(InstantiationError::Interrupted)?;
             }
             let (types, rows) = instance
-                .bindings(Some(signature))
+                .bindings(
+                    Some(signature),
+                    instantiation::owner_parameters(&candidate.hir, &candidate.types, owner),
+                )
                 .map_err(InstantiationError::Invalid)?;
             let mut source_parameters = HashMap::new();
             for parameter in &signature.generic_params {

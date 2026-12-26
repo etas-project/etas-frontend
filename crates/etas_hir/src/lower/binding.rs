@@ -474,6 +474,30 @@ impl LowerCtx {
         self.resolve_name_in_context(name, span, scope, report, PreludeContext::Any)
     }
 
+    // Importing a wrapper such as std.security.trust.Secret introduces a type
+    // without hiding the same-spelled effect used by requests and trace specs.
+    pub(super) fn is_type_binding(&self, id: SymbolId) -> bool {
+        let target = self
+            .hir
+            .source_import_targets
+            .get(&id)
+            .copied()
+            .unwrap_or(id);
+        let Some(symbol) = self.symbols.get(target) else {
+            return false;
+        };
+        if let SymbolDef::ImportAlias { path, .. } = &symbol.def {
+            return self
+                .std_registry
+                .lookup_qualified(path)
+                .is_some_and(|symbol| symbol.kind.namespace() == etas_std::StdNamespace::Type);
+        }
+        matches!(
+            symbol.kind,
+            SymbolKind::Type | SymbolKind::TypeAlias | SymbolKind::Enum
+        )
+    }
+
     fn resolve_name_in_context(
         &mut self,
         name: &str,
@@ -482,14 +506,22 @@ impl LowerCtx {
         report: bool,
         context: PreludeContext,
     ) -> ResolveResult {
-        match crate::resolve_name(
+        let resolution = crate::resolve_name(
             name,
             span,
             scope,
             &self.scopes,
             &mut self.diagnostics,
             false,
-        ) {
+        );
+        if matches!(context, PreludeContext::Effect)
+            && matches!(resolution, ResolveResult::Resolved(id) if self.is_type_binding(id))
+            && let effect @ ResolveResult::Resolved(_) =
+                self.resolve_std_prelude_name(name, span, context)
+        {
+            return effect;
+        }
+        match resolution {
             ResolveResult::Unresolved => {
                 let result = self.resolve_std_prelude_name(name, span, context);
                 if report && !name.is_empty() {

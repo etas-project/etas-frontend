@@ -11,6 +11,7 @@ fn paged_memory_intrinsics_use_the_checked_store_selector_through_alias_imports(
         let source = format!(
             r#"
 module app.main;
+import std.memory.{{MemoryRegion, Store}};
 import std.memory.{name} as read_store;
 alias Schema = MemoryRegion<{{ Papers: Store<string, string> }}>;
 let Memory = std.memory.region<Schema>(stable_id = "paging-effects", store = "test");
@@ -65,6 +66,7 @@ fn memory_selector_survives_local_alias_and_source_wrappers() {
         let source = format!(
             r#"
 module app.main;
+import std.memory.{{MemoryRegion, Store}};
 import std.memory.get_entry as read_store;
 alias Schema = MemoryRegion<{{ Papers: Store<string, string> }}>;
 let Memory = std.memory.region<Schema>(stable_id = "provenance", store = "test");
@@ -110,6 +112,7 @@ fn selected_store_preserves_alternative_actions_without_inventing_a_sequence() {
     let mut session = FrontendSession::new();
     let source = r#"
 module app.main;
+import std.memory.{MemoryRegion, Store};
 import std.memory.get_entry;
 alias Schema = MemoryRegion<{ Papers: Store<string, string>, Notes: Store<string, string> }>;
 let Memory = std.memory.region<Schema>(stable_id = "choice", store = "test");

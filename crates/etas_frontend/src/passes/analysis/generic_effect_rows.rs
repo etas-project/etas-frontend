@@ -125,7 +125,8 @@ impl Pass<ProjectContext> for MaterializeGenericEffectRowsPass {
                             row,
                             &artifacts.registry,
                             instantiation::signature(&types.facts, *owner),
-                            scoped_parameters,
+                            instantiation::owner_effect_parameters(&hir.hir, &types.facts, *owner)
+                                .chain(scoped_parameters),
                         )?,
                     ));
                 }
@@ -161,7 +162,7 @@ impl Pass<ProjectContext> for MaterializeGenericEffectRowsPass {
                 &inferred,
                 &artifacts.registry,
                 instantiation::signature(&types.facts, owner),
-                std::iter::empty(),
+                instantiation::owner_effect_parameters(&hir.hir, &types.facts, owner),
             ) {
                 Ok(row) => row,
                 Err(reason) => return reject(context, value, reason),
@@ -201,8 +202,85 @@ impl Pass<ProjectContext> for MaterializeGenericEffectRowsPass {
                 latent.flow_type = *ty;
             }
         }
+        if let Some((call, reason)) = unsupported_source_union(context) {
+            return reject(context, call, reason);
+        }
         PassResult::changed(PreservedArtifacts::All, self.descriptor().produces)
     }
+}
+
+// The checked ABI currently has one open tail. Source adapters compose the
+// receiver's latent row with the callback row. Until both tails are portable,
+// reject a specialization if its projected result would discard either one.
+fn unsupported_source_union(context: &ProjectContext) -> Option<(HirExprId, String)> {
+    use etas_types::{CallableGenericParamKind, method::MethodTarget};
+    let sdk = context.standard_library_interface()?;
+    let types = context.types.as_ref()?;
+    let mut calls = types.facts.checked_method_calls.iter().collect::<Vec<_>>();
+    calls.sort_by_key(|(call, _)| **call);
+    for (&call, method) in calls {
+        let MethodTarget::External { identity } = &method.target else {
+            continue;
+        };
+        let owner = identity.implementation();
+        let subject = owner.subject();
+        if subject.module() != ["std", "stream"]
+            || subject.declaration() != ["Source"]
+            || owner.selected_spec().is_some()
+            || !matches!(identity.name(), "map" | "filter")
+            || !sdk.metadata.methods.iter().any(|m| &m.identity == identity)
+        {
+            continue;
+        }
+        let Some(declaration) = types
+            .facts
+            .methods
+            .declaration(&method.target, &method.evidence)
+        else {
+            continue;
+        };
+        let rows = &method.instantiation.effect_row_bindings;
+        let result = etas_types::pipeline::finalize::task_rows::value_row(
+            &types.store,
+            &types.facts,
+            method.signature.output,
+        );
+        for param in declaration
+            .owner_params
+            .iter()
+            .chain(&declaration.signature.generic_params)
+            .filter(|p| p.kind == CallableGenericParamKind::Effect)
+        {
+            let Some((_, required)) = rows.iter().find(|(name, _)| name == &param.name) else {
+                continue;
+            };
+            if required.effects.is_empty() && required.tail.is_none() {
+                continue;
+            }
+            if !result.is_some_and(|out| {
+                (required.tail.is_none() || required.tail == out.tail)
+                    && required.effects.iter().all(|effect| {
+                        out.effects.iter().any(|candidate| {
+                            etas_types::solver::effect_row::effect_refs_equal(
+                                &types.store,
+                                effect,
+                                candidate,
+                            )
+                        })
+                    })
+            }) {
+                return Some((
+                    call,
+                    format!(
+                        "std.stream.Source.{} cannot preserve the union of receiver and callback effects in this specialization (missing row `{}`)",
+                        identity.name(),
+                        param.name
+                    ),
+                ));
+            }
+        }
+    }
+    None
 }
 
 fn reject(context: &mut ProjectContext, call: HirExprId, reason: String) -> PassResult {

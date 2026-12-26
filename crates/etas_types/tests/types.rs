@@ -1750,10 +1750,11 @@ let StopFallback: ![Error for string] = handler {
     let output = check_top_level_items(&hir, check_program(&hir));
 
     assert!(
-        output
-            .diagnostics
-            .iter()
-            .any(|diagnostic| diagnostic.message.contains("return type is never")),
+        output.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == DiagnosticCode::Type(TypeDiagnosticCode::TypeMismatch)
+                && diagnostic.message.contains("resume payload")
+                && diagnostic.message.contains("not assignable to `never`")
+        }),
         "{:?}",
         output.diagnostics
     );
@@ -2375,6 +2376,7 @@ fn check_program_preserves_applied_standard_collection_types() {
         etas_core::SourceId(0),
         None,
         r#"
+import std.collections.{Deque, OrderedMap, OrderedSet, PriorityQueue, Queue, Stack};
 flow main(
   deque: Deque<i32>,
   queue: Queue<string>,
@@ -2978,6 +2980,7 @@ fn check_program_rejects_secret_prompt_encoding_by_default() {
         etas_core::SourceId(0),
         None,
         r#"
+import std.security.trust.Secret;
 import std.agent.prompt.Prompt;
 
 flow main(input: string) -> Prompt {
@@ -3024,7 +3027,7 @@ fn message_constructor_chain_keeps_inferred_payload_for_methods_and_fields() {
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
         etas_core::SourceId(0),
         None,
-        "module app.main; import std.agent.message.Message; flow main() -> string { let message = Message::new(\"payload\"); return message.body; }",
+        "module app.main; import std.agent.message.Message; flow main() -> string { let message = Message::new(\"payload\"); return message.content; }",
     ));
     let hir = lower_program(&parsed.value);
     let output = check_program(&hir);
@@ -3043,14 +3046,14 @@ fn method_payload_projection_preserves_existing_generic_substitutions() {
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
         etas_core::SourceId(0),
         None,
-        "module app.main; import std.agent.message.Message; type Inner<T> = { value: T }; type Outer<T> = { inner: Inner<T> }; flow main() -> string { let row = Outer<string> { inner = Inner<string> { value = \"kept\" } }; return Message::new(row).body.inner.value; }",
+        "module app.main; import std.agent.message.Message; type Inner<T> = { value: T }; type Outer<T> = { inner: Inner<T> }; flow main() -> string { let row = Outer<string> { inner = Inner<string> { value = \"kept\" } }; return Message::new(row).content.inner.value; }",
     ));
     let output = check_program(&lower_program(&parsed.value));
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
 }
 
 #[test]
-fn check_program_types_message_body_as_payload() {
+fn check_program_rejects_removed_message_body_field() {
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
         etas_core::SourceId(0),
         None,
@@ -3065,7 +3068,7 @@ flow main(input: Message<string>) -> string {
     let hir = lower_program(&parsed.value);
     let output = check_program(&hir);
 
-    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    assert!(!output.diagnostics.is_empty(), "{:?}", output.diagnostics);
 }
 
 #[test]
@@ -3085,9 +3088,11 @@ flow id(input: Message<string>) -> MessageId {
   return input.id;
 }
 
-flow sender(input: Message<string>) -> Option<Participant> {
+flow sender(input: Message<string>) -> Participant {
   return input.from;
 }
+
+flow recipient(input: Message<string>) -> Participant { return input.to; }
 
 flow role(input: Message<string>) -> Role {
   return input.role;
@@ -3097,7 +3102,7 @@ flow session(input: Message<string>) -> Option<SessionId> {
   return input.session;
 }
 
-flow provenance(input: Message<string>) -> Option<Provenance> {
+flow provenance(input: Message<string>) -> Provenance {
   return input.provenance;
 }
 "#,
@@ -3153,15 +3158,16 @@ flow main(input: string) -> Option<Message<i32>> {
 }
 
 #[test]
-fn check_program_types_session_policy_constructors_from_std_prelude() {
+fn check_program_types_imported_session_policy_constructors() {
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
         etas_core::SourceId(0),
         None,
         r#"
+import std.agent.session.{ContextPolicy, RetentionPolicy};
 flow main(limit: Limit) -> unit {
-  let recent: ContextPolicy = LastTurns(8);
-  let summarized: ContextPolicy = SummaryPlusRecent(4);
-  let retention: RetentionPolicy = Days(90);
+  let recent: ContextPolicy = std.agent.session.ContextPolicy::LastTurns(8);
+  let summarized: ContextPolicy = std.agent.session.ContextPolicy::SummaryPlusRecent(4);
+  let retention: RetentionPolicy = std.agent.session.RetentionPolicy::Days(90);
   return;
 }
 "#,
@@ -3178,6 +3184,7 @@ fn check_program_types_session_config_continue_or_new_method() {
         etas_core::SourceId(0),
         None,
         r#"
+import std.agent.session.SessionConfig;
 flow main(ticket: string) -> SessionConfig {
   return SessionConfig::continue_or_new(ticket);
 }
@@ -3195,11 +3202,12 @@ fn check_program_types_session_config_record_shape() {
         etas_core::SourceId(0),
         None,
         r#"
+import std.agent.session.{SessionConfig, SessionId};
 flow main(ticket: SessionId, limit: Limit) -> SessionConfig {
   return SessionConfig {
     id = ticket,
-    context = SummaryPlusRecent(4),
-    retention = Days(90),
+    context = std.agent.session.ContextPolicy::SummaryPlusRecent(4),
+    retention = std.agent.session.RetentionPolicy::Days(90),
   };
 }
 "#,
@@ -3216,12 +3224,13 @@ fn check_program_types_session_config_fields() {
         etas_core::SourceId(0),
         None,
         r#"
+import std.agent.session.{ContextPolicy, RetentionPolicy, SessionConfig, SessionId};
 flow main(ticket: string, limit: Limit) -> (SessionId, ContextPolicy, RetentionPolicy) {
   let continued = SessionConfig::continue_or_new(ticket);
   let configured = SessionConfig {
     id = continued.id,
-    context = SummaryPlusRecent(4),
-    retention = Days(90),
+    context = std.agent.session.ContextPolicy::SummaryPlusRecent(4),
+    retention = std.agent.session.RetentionPolicy::Days(90),
   };
   return (continued.id, configured.context, configured.retention);
 }
@@ -3234,11 +3243,12 @@ flow main(ticket: string, limit: Limit) -> (SessionId, ContextPolicy, RetentionP
 }
 
 #[test]
-fn check_program_types_std_prelude_support_values() {
+fn check_program_types_explicitly_imported_support_values() {
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
         etas_core::SourceId(0),
         None,
         r#"
+import std.host.sandbox.{DefaultCommandSandbox, SandboxProfile};
 flow main() -> SandboxProfile {
   return DefaultCommandSandbox;
 }
@@ -3859,6 +3869,7 @@ fn check_program_types_extended_store_methods() {
         etas_core::SourceId(0),
         None,
         r#"
+import std.memory.Store;
 flow main(store: Store<string, string>) -> unit {
   let paper = store.get("paper-1");
   let has_paper = store.contains("paper-1");
@@ -3920,15 +3931,14 @@ fn check_program_types_memory_selection_chains() {
         etas_core::SourceId(0),
         None,
         r#"
+import std.memory.Store;
 flow main(store: Store<string, string>) -> unit {
   let selected = store.select("topic");
   let queried = store.query("topic");
   let scanned = store.scan();
-  let related = store.related_to("topic");
   let selected_items = selected.limit(Tokens(1));
   let queried_items = queried.limit(Tokens(1));
   let scanned_items = scanned.limit(Tokens(1));
-  let related_items = related.limit(Tokens(1));
   return;
 }
 "#,
@@ -3949,7 +3959,7 @@ flow main(store: Store<string, string>) -> unit {
             .nth(ordinal)
     };
 
-    for method in ["select", "query", "scan", "related_to"] {
+    for method in ["select", "query", "scan"] {
         let ty = method_ty(method, 0).unwrap_or_else(|| panic!("{method} should type-check"));
         assert!(matches!(
             output.store.get(ty),
@@ -3957,7 +3967,7 @@ flow main(store: Store<string, string>) -> unit {
         ));
     }
 
-    for ordinal in 0..4 {
+    for ordinal in 0..3 {
         let ty = method_ty("limit", ordinal)
             .unwrap_or_else(|| panic!("limit #{ordinal} should type-check"));
         assert!(matches!(
@@ -3973,6 +3983,7 @@ fn check_program_types_memory_transaction_support_surfaces() {
         etas_core::SourceId(0),
         None,
         r#"
+import std.memory.{MemoryConflict, MemoryTransaction, MemoryVersion};
 flow main(
   transaction: MemoryTransaction,
   version: MemoryVersion,
@@ -3994,6 +4005,7 @@ fn check_program_types_memory_version_and_conflict_fields() {
         etas_core::SourceId(0),
         None,
         r#"
+import std.memory.{MemoryConflict, MemoryVersion};
 flow main(version: MemoryVersion, conflict: MemoryConflict) -> (string, Option<MemoryVersion>, Option<MemoryVersion>, Option<std.json.JsonValue>) {
   return (version.opaque, conflict.expected, conflict.actual, conflict.current_value);
 }
@@ -4011,6 +4023,7 @@ fn check_program_types_standard_runtime_error_family() {
         etas_core::SourceId(0),
         None,
         r#"
+import std.runtime.error.{EffectBoundaryViolation, HumanRejected, MissingCitation, PolicyDenied, PromptInjectionRisk, ProtocolViolation, SandboxViolation, SchemaError, ToolDenied, ToolTimeout, ValidationError};
 flow main(
   schema: SchemaError,
   validation: ValidationError,
@@ -5530,6 +5543,7 @@ fn check_program_accepts_static_agent_annotations() {
         etas_core::SourceId(0),
         None,
         r#"
+import std.runtime.trace.{Logical, VirtualStages};
 tool Search(q: string) -> string;
 
 @model("local", adapter = "omlx-openai")
@@ -5672,6 +5686,52 @@ flow optimized_test() -> unit {
     let output = check_program(&hir);
 
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+}
+
+#[test]
+fn overloaded_methods_reject_nonnumeric_targets_for_integer_literals() {
+    let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
+        etas_core::SourceId(0),
+        None,
+        r#"
+type Lookup = {};
+impl Lookup {
+    flow get(self, key: string) -> i32 ![] { return 1; }
+    flow get(self, index: usize) -> i32 ![] { return 2; }
+}
+flow select(lookup: Lookup) -> i32 { return lookup.get(0) + lookup.get("name"); }
+"#,
+    ));
+    let output = check_program(&lower_program(&parsed.value));
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+}
+
+#[test]
+fn test_annotation_requires_an_executable_unit_flow() {
+    for source in [
+        "@test type Wrong;",
+        "@test flow generic<T>() -> unit { return; }",
+        "@test flow arguments(x: i32) -> unit { return; }",
+        "@test flow value() -> i32 { return 0; }",
+        "@test flow inferred_value() { return 0; }",
+        "@test flow declaration() -> unit;",
+        "type Counter = { value: i32 }; impl Counter { @test flow invalid() -> unit { return; } }",
+    ] {
+        let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
+            etas_core::SourceId(0),
+            None,
+            source,
+        ));
+        let output = check_program(&lower_program(&parsed.value));
+        assert!(
+            output.diagnostics.iter().any(|diagnostic| {
+                diagnostic.code == DiagnosticCode::Type(TypeDiagnosticCode::InvalidAnnotation)
+                    && diagnostic.message.contains("`@test`")
+            }),
+            "{source}: {:?}",
+            output.diagnostics
+        );
+    }
 }
 
 #[test]
@@ -5918,6 +5978,7 @@ fn check_program_accepts_schema_and_response_decode_as_specs_and_descriptor_type
         etas_core::SourceId(0),
         None,
         r#"
+import std.agent.schema.ResponseDecode;
 type Review = {
   summary: string,
 }
@@ -6071,6 +6132,7 @@ fn check_program_propagates_explicit_generic_args_through_method_chain() {
         etas_core::SourceId(0),
         None,
         r#"
+import std.collections.Deque;
 flow main() -> Deque<i32> {
   return Deque::new<i32>().push_back(2).push_front(1);
 }
@@ -6202,6 +6264,7 @@ fn action_signature_generics_infer_payloads_and_rows_without_becoming_selectors(
         None,
         r#"
 module app;
+import std.task.Task;
 effect Examples {
     action<T> echo(value: T) -> T;
     action<T> select<Key>(key: Key, value: T) -> T;

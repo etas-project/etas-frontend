@@ -30,6 +30,13 @@ use crate::passes::artifacts::{
     serde::Deserialize,
 )]
 pub struct ConcurrencyFacts {
+    /// Combinator calls whose job array is statically empty. In particular,
+    /// no callback of the array element type needs to exist in this program.
+    #[serde(default)]
+    pub empty_job_arrays: std::collections::BTreeSet<HirExprId>,
+    /// First known resource bound requiring a shared budget for a nonempty group.
+    #[serde(default, serialize_with = "etas_utils::serde_ordered::map")]
+    pub group_budgets: HashMap<HirExprId, etas_std::StdLimitKind>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
     pub sites: HashMap<HirExprId, ConcurrencySiteFact>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]

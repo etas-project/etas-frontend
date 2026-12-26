@@ -63,7 +63,10 @@ pub(super) fn collect(program: &CheckedProgramData) -> Result<ControlTypes, Stri
                 push(request, output);
             }
             for instance in instances.get(&owner).into_iter().flatten() {
-                let (types, rows) = instance.bindings(signature)?;
+                let (types, rows) = instance.bindings(
+                    signature,
+                    instantiation::owner_parameters(&program.hir, &program.types, owner),
+                )?;
                 let parameters = instance.type_parameters(signature);
                 let mut substitution =
                     TypeSubstitutionEngine::existing(&program.type_store, &types)

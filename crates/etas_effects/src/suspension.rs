@@ -244,6 +244,7 @@ pub fn analyze(
                         | etas_std::StdExecutionRole::Park
                         | etas_std::StdExecutionRole::ScopeEnter
                         | etas_std::StdExecutionRole::ResourceScope
+                        | etas_std::StdExecutionRole::StreamCursor(_)
                         | etas_std::StdExecutionRole::ChannelWait
                         | etas_std::StdExecutionRole::TaskNextCompletion,
                     ) => SuspensionSummary::SUSPENDING,

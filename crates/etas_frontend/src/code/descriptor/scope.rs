@@ -66,6 +66,14 @@ impl DefinitionDescriptorProjector<'_> {
                 if let Some(subject) = parameter.subject {
                     self.scopes[scope].type_parameters.insert(subject, binder);
                 }
+                // Row tails retain lexical names. Keep the impl binder's
+                // canonical identity without treating it as a method argument.
+                if parameter.effect {
+                    self.scopes[scope]
+                        .binders
+                        .entry(parameter.name.clone())
+                        .or_insert(binder);
+                }
             }
         }
         Ok(scope)

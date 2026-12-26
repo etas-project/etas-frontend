@@ -252,7 +252,10 @@ impl CheckedProgramData {
                 continue;
             }
             let (types, rows) = instance
-                .bindings(Some(template))
+                .bindings(
+                    Some(template),
+                    super::instantiation::owner_parameters(&self.hir, &self.types, owner),
+                )
                 .map_err(CallableApplicationError::InvalidPreparedPlan)?;
             applications.push(self.checked_callable_application_with_owner_bindings(
                 owner,
@@ -317,7 +320,12 @@ impl CheckedProgramData {
         {
             return Err(inconsistent("signature binder count disagrees with HIR"));
         }
-        if parameters.len() != type_bindings.len() + effect_row_bindings.len() {
+        let owner_parameters =
+            super::instantiation::owner_parameters(&self.hir, &self.types, owner);
+        if super::instantiation::invocation_parameters(&template.generic_params, owner_parameters)
+            .count()
+            != type_bindings.len() + effect_row_bindings.len()
+        {
             return Err(invalid(
                 "generic argument count disagrees with the declaration",
             ));
@@ -373,8 +381,13 @@ impl CheckedProgramData {
                 }
             }
         }
-        let owner_parameters =
-            super::instantiation::owner_parameters(&self.hir, &self.types, owner);
+        for owner in super::instantiation::invocation_parameters(&[], owner_parameters) {
+            let row = rows
+                .get(&owner.name)
+                .ok_or_else(|| invalid("missing implementation effect-row argument"))?;
+            validation.validate_closed_effect_argument(row)?;
+            arguments.push(CallableGenericArg::EffectRow(row.clone()));
+        }
         let mut checked_owner_bindings = Vec::new();
         if !arguments.is_empty() || !owner_parameters.is_empty() {
             let prepared = self
@@ -385,7 +398,7 @@ impl CheckedProgramData {
             // The row set has been proved equal. Preserve the prepared spelling
             // for readonly type lookup: it owns the already-materialized TypeIds.
             rows = prepared
-                .bindings(Some(template))
+                .bindings(Some(template), owner_parameters)
                 .map_err(CallableApplicationError::InvalidPreparedPlan)?
                 .1;
             checked_owner_bindings = prepared.owner_bindings.clone();

@@ -61,43 +61,7 @@ pub(super) fn solve<E>(
                 known_substitutions: report.substitutions.clone(),
             },
         );
-        // Literal constraints are normally finalized after calls. Candidate
-        // probes must still respect them: an unconstrained integer variable
-        // cannot make a string or tuple overload look applicable.
-        for constraint in input.constraints {
-            checkpoint()?;
-            let TypeConstraint::NumericLiteral {
-                ty,
-                text,
-                kind,
-                origin,
-                ..
-            } = constraint
-            else {
-                continue;
-            };
-            let before = resolve_known_substitutions(input.store, report, *ty);
-            let after = resolve_known_substitutions(input.store, &solved, *ty);
-            if before != after
-                && !is_unresolved_type_var(input.store, after)
-                && let Err(reason) = numeric_literal::validate_with_facts(
-                    input.store,
-                    input.spec_facts,
-                    *kind,
-                    text,
-                    after,
-                )
-            {
-                solved.push(SolverFailure {
-                    code: etas_core::TypeDiagnosticCode::TypeMismatch,
-                    span: origin.span,
-                    message: format!(
-                        "numeric literal `{text}` does not match overload input: {reason}"
-                    ),
-                });
-                break;
-            }
-        }
+        check_probe_literals(input, report, &mut solved, checkpoint)?;
         if solved.failures.is_empty() {
             if selected.is_some() {
                 report.push(SolverFailure { code: etas_core::TypeDiagnosticCode::TypeMismatch, span: call.origin.span, message: "call input types match more than one overload; supply unambiguous arguments".into() });
@@ -227,5 +191,51 @@ pub(super) fn solve<E>(
         }
     }
     report.append(solved);
+    Ok(())
+}
+
+pub(super) fn check_probe_literals<E>(
+    input: &TypeSolveInput<'_>,
+    report: &SolverReport,
+    solved: &mut SolverReport,
+    checkpoint: &impl Fn() -> Result<(), E>,
+) -> Result<(), E> {
+    // Literal constraints are normally finalized after calls. Candidate
+    // probes must still respect them: an unconstrained integer variable
+    // cannot make a string or tuple overload look applicable.
+    for constraint in input.constraints {
+        checkpoint()?;
+        let TypeConstraint::NumericLiteral {
+            ty,
+            text,
+            kind,
+            origin,
+            ..
+        } = constraint
+        else {
+            continue;
+        };
+        let before = resolve_known_substitutions(input.store, report, *ty);
+        let after = resolve_known_substitutions(input.store, solved, *ty);
+        if before != after
+            && !is_unresolved_type_var(input.store, after)
+            && let Err(reason) = numeric_literal::validate_with_facts(
+                input.store,
+                input.spec_facts,
+                *kind,
+                text,
+                after,
+            )
+        {
+            solved.push(SolverFailure {
+                code: etas_core::TypeDiagnosticCode::TypeMismatch,
+                span: origin.span,
+                message: format!(
+                    "numeric literal `{text}` does not match overload input: {reason}"
+                ),
+            });
+            break;
+        }
+    }
     Ok(())
 }

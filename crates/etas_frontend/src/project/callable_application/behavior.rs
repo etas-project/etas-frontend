@@ -135,7 +135,14 @@ impl CheckedCallableApplication {
                 .ok_or_else(|| {
                     CallableBehaviorError::InvalidApplication("prepared instance is missing".into())
                 })?
-                .bindings(Some(template))
+                .bindings(
+                    Some(template),
+                    crate::project::instantiation::owner_parameters(
+                        &checked.hir,
+                        &checked.types,
+                        self.owner(),
+                    ),
+                )
                 .map_err(CallableBehaviorError::InvalidApplication)?
                 .1
         };

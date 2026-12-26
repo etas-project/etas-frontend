@@ -96,7 +96,7 @@ fn compiler_check_accepts_a_typed_flow_descriptor_but_not_a_raw_callable() {
 fn direct_compiler_actions_select_typed_flow_overloads() {
     for operation in ["check", "compile"] {
         let (_, output) = check(&format!(
-            "flow target(text: string) -> string ![] {{ return text; }} flow invoke() -> unit {{ let result = perform Code::{operation}(^target); return; }}"
+            "import std.effects.Code; flow target(text: string) -> string ![] {{ return text; }} flow invoke() -> unit {{ let result = perform Code::{operation}(^target); return; }}"
         ));
         assert!(
             output.diagnostics.is_empty(),
@@ -126,9 +126,9 @@ fn direct_compiler_actions_select_typed_flow_overloads() {
 #[test]
 fn direct_compiler_actions_reject_erasure_and_wrong_expected_callable() {
     for body in [
-        "import std.compiler.CallableDef; flow invalid(info: CallableDef) -> (string) -> string ![] { return perform Code::compile(info); }",
-        "flow target(text: string) -> string ![] { return text; } flow invalid() -> (i32) -> i32 ![] { return perform Code::compile(^target); }",
-        "flow target(text: string) -> string ![] { return text; } flow invalid() -> unit { let report = perform Code::check<(string) -> string ![]>(^target); return; }",
+        "import std.effects.Code; import std.compiler.CallableDef; flow invalid(info: CallableDef) -> (string) -> string ![] { return perform Code::compile(info); }",
+        "import std.effects.Code; flow target(text: string) -> string ![] { return text; } flow invalid() -> (i32) -> i32 ![] { return perform Code::compile(^target); }",
+        "import std.effects.Code; flow target(text: string) -> string ![] { return text; } flow invalid() -> unit { let report = perform Code::check<(string) -> string ![]>(^target); return; }",
     ] {
         let (_, output) = check(body);
         assert!(!output.diagnostics.is_empty(), "{body}");
@@ -139,6 +139,7 @@ fn direct_compiler_actions_reject_erasure_and_wrong_expected_callable() {
 fn compiler_action_signature_keeps_payload_generic_and_default_handler_effect_types() {
     let (_, output) = check(
         r#"
+import std.effects.Code;
 agent Worker;
 flow verify() -> unit ![Code::check] { let report = perform Code::check(^Worker); return; }
 "#,
@@ -176,6 +177,7 @@ flow verify() -> unit ![Code::check] { let report = perform Code::check(^Worker)
 fn compiler_handler_infers_the_request_identity_for_resume() {
     let (_, output) = check(
         r#"
+import std.effects.Code;
 import std.compiler.compile as build;
 agent Worker() -> i32 { return 7; }
 flow main() -> Worker {
@@ -201,6 +203,7 @@ fn compiler_handler_uses_the_selected_flow_request_input_signature() {
     for request in ["build(^target)", "perform Code::compile(^target)"] {
         let (_, output) = check(&format!(
             r#"
+import std.effects.Code;
 import std.compiler.compile as build;
 flow target(value: i32) -> i32 ![] {{ return value; }}
 flow main() -> i32 {{
@@ -238,6 +241,7 @@ fn compiler_check_handler_payload_uses_inputs_even_when_both_overloads_return_th
     for request in ["inspect(^target)", "perform Code::check(^target)"] {
         let (_, output) = check(&format!(
             r#"
+import std.effects.Code;
 import std.compiler.{{check as inspect, CheckReport, CallableDef}};
 flow target(value: i32) -> i32 ![] {{ return value; }}
 flow main(report: CheckReport) -> CheckReport {{
@@ -266,6 +270,7 @@ fn compiler_handler_rejects_mixed_request_families_and_wrong_resume_signatures()
     ] {
         let (_, output) = check(&format!(
             r#"
+import std.effects.Code;
 import std.compiler.compile;
 agent Worker() -> i32 {{ return 7; }}
 flow target(value: i32) -> i32 ![] {{ return value; }}
@@ -286,8 +291,8 @@ flow main() -> unit {{
 #[test]
 fn handler_finish_cannot_replace_the_checked_nominal_or_callable_result_type() {
     for source in [
-        "import std.compiler.compile; agent A() -> i32 { return 1; } agent B() -> i32 { return 2; } flow bad() -> A { return handle { compile(^A) } with { Code::compile(_) => { finish B; } }; }",
-        "import std.compiler.compile; flow original(x: i32) -> i32 ![] { return x; } flow other(x: string) -> string ![] { return x; } flow bad() -> unit { let selected = handle { compile(^original) } with { Code::compile(_) => { finish other; } }; return; }",
+        "import std.effects.Code; import std.compiler.compile; agent A() -> i32 { return 1; } agent B() -> i32 { return 2; } flow bad() -> A { return handle { compile(^A) } with { Code::compile(_) => { finish B; } }; }",
+        "import std.effects.Code; import std.compiler.compile; flow original(x: i32) -> i32 ![] { return x; } flow other(x: string) -> string ![] { return x; } flow bad() -> unit { let selected = handle { compile(^original) } with { Code::compile(_) => { finish other; } }; return; }",
     ] {
         let (_, output) = check(source);
         assert!(!output.diagnostics.is_empty(), "{source}");
@@ -318,6 +323,7 @@ fn unit_literal_and_zero_tuple_type_have_one_checked_identity() {
 fn compiler_handler_request_inference_is_local_to_each_handle() {
     let (_, output) = check(
         r#"
+import std.effects.Code;
 import std.compiler.compile;
 agent First() -> i32 { return 1; }
 agent Second() -> i32 { return 2; }
@@ -339,6 +345,7 @@ flow main() -> unit {
 fn compiler_handler_infers_multiple_requests_of_the_same_identity() {
     let (_, output) = check(
         r#"
+import std.effects.Code;
 import std.compiler.compile;
 agent Worker() -> i32 { return 7; }
 flow main() -> Worker {
@@ -358,6 +365,7 @@ flow main() -> Worker {
 fn compiler_handler_does_not_collect_requests_from_an_uncalled_lambda() {
     let (_, output) = check(
         r#"
+import std.effects.Code;
 import std.compiler.compile;
 agent Worker() -> i32 { return 1; }
 agent Other() -> i32 { return 2; }
@@ -408,6 +416,7 @@ flow main() -> i32 {
 fn compiler_handler_preserves_the_obligation_to_validate_indirect_requests() {
     let (_, output) = check(
         r#"
+import std.effects.Code;
 import std.compiler.compile;
 agent Worker() -> i32 { return 1; }
 agent Other() -> i32 { return 2; }
@@ -438,6 +447,7 @@ fn compiler_handler_does_not_infer_identity_from_resume_or_unrelated_requests() 
     ] {
         let (_, output) = check(&format!(
             r#"
+import std.effects.Code;
 import std.compiler.compile;
 agent Worker() -> i32 {{ return 1; }}
 agent Other() -> i32 {{ return 2; }}
@@ -484,6 +494,7 @@ flow main() -> unit {
 fn an_inner_total_handler_owns_its_request_instances() {
     let (_, output) = check(
         r#"
+import std.effects.Code;
 import std.compiler.compile;
 agent Worker() -> i32 { return 1; }
 agent Other() -> i32 { return 2; }
@@ -506,6 +517,7 @@ flow main() -> Worker {
 fn pure_definition_editing_inside_a_request_preserves_its_inferred_identity() {
     let (_, output) = check(
         r#"
+import std.effects.Code;
 import std.compiler.{compile, parse_body};
 agent Worker() -> i32 { return 1; }
 flow main() -> Worker {

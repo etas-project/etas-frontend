@@ -305,7 +305,8 @@ pub(crate) fn prepare_from_targets(
         let owner = instance.owner;
         (|| -> Result<(), InstantiationError> {
             let template = signature(&types.facts, instance.owner);
-            let (type_bindings, row_bindings) = instance.bindings(template)?;
+            let owners = super::owner_parameters(hir, &types.facts, instance.owner);
+            let (type_bindings, row_bindings) = instance.bindings(template, owners)?;
             let parameters = instance.type_parameters(template);
             let mut substitution =
                 TypeSubstitutionEngine::materializing(&mut interner, &type_bindings, None)
@@ -443,7 +444,7 @@ pub(crate) fn prepare_from_targets(
                             let application = super::witness::ForeignFlowInstantiation {
                                 symbol,
                                 site: *call,
-                                arguments: bind_call(&mut substitution, signature, fact)?,
+                                arguments: bind_call(&mut substitution, signature, fact, &[])?,
                             };
                             if flows_seen.insert(application.clone()) {
                                 foreign_flows.push(application);
@@ -456,7 +457,8 @@ pub(crate) fn prepare_from_targets(
                         // Imported type-owned methods receive witness dictionaries
                         // for both impl binders and their own generic parameters.
                         // These source bodies must be checked before SDK linkage.
-                        let dictionary = witnesses.method_bound_bodies(method, &mut substitution)?;
+                        let (dictionary, owners) =
+                            witnesses.method_bound_bodies(method, &mut substitution)?;
                         method_bodies.extend(dictionary.bodies);
                         pending.extend(dictionary.applications);
                         if !method
@@ -479,6 +481,7 @@ pub(crate) fn prepare_from_targets(
                                 &mut substitution,
                                 &method.signature,
                                 &method.instantiation,
+                                owners,
                             )?,
                             owner_bindings,
                         };
@@ -556,6 +559,7 @@ pub(crate) fn prepare_from_targets(
                             &mut substitution,
                             target_signature,
                             method_fact.as_ref().unwrap_or(fact),
+                            super::owner_parameters(hir, &types.facts, *item),
                         )?;
                         pending.push_back(NativeInstantiation {
                             owner: *item,
@@ -669,6 +673,7 @@ pub(super) fn bind_call(
     substitution: &mut TypeSubstitutionEngine<'_>,
     target: &etas_types::CallableSignature,
     fact: &GenericInstantiationFact,
+    owners: &[etas_types::CallableGenericParam],
 ) -> Result<Vec<NativeGenericArgument>, InstantiationError> {
     if !fact.deferred_effect_row_obligations.is_empty() {
         return Err("native invocation has unmaterialized deferred effect rows".into());
@@ -683,12 +688,11 @@ pub(super) fn bind_call(
         .iter()
         .cloned()
         .collect::<HashMap<_, _>>();
-    if target.generic_params.len() != types.len() + rows.len() {
+    let parameters = super::invocation_parameters(&target.generic_params, owners);
+    if parameters.clone().count() != types.len() + rows.len() {
         return Err("native invocation has an inconsistent generic argument count".into());
     }
-    target
-        .generic_params
-        .iter()
+    parameters
         .map(|param| match param.kind {
             CallableGenericParamKind::Type => {
                 let ty = types

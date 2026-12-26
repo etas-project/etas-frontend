@@ -128,7 +128,7 @@ impl<'a> WitnessResolver<'a> {
             return Ok(Some(MethodApplication::Foreign(Some(
                 ForeignMethodInstantiation {
                     identity: identity.clone(),
-                    arguments: super::prepare::bind_call(substitution, target, &mapped)?,
+                    arguments: super::prepare::bind_call(substitution, target, &mapped, &[])?,
                     owner_bindings,
                 },
             ))));
@@ -153,7 +153,7 @@ impl<'a> WitnessResolver<'a> {
             body: callable,
             instance: Some(NativeInstantiation {
                 owner: callable,
-                arguments: super::prepare::bind_call(substitution, target, &mapped)?,
+                arguments: super::prepare::bind_call(substitution, target, &mapped, &[])?,
                 owner_bindings,
             }),
         }))

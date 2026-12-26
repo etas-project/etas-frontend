@@ -6053,6 +6053,7 @@ fn frontend_check_classifies_top_level_memory_region_handle() {
             path: Some(std::path::PathBuf::from("src/app/main.es")),
             text: r##"
 module app.main;
+import std.memory.{MemoryRegion, Store};
 
 alias ProjectMemorySchema = MemoryRegion<{
   Papers: Store<string, string>,
@@ -6247,6 +6248,7 @@ fn frontend_check_accepts_parent_memory_region_effect_upper_bound() {
             path: Some(std::path::PathBuf::from("src/app/main.es")),
             text: r##"
 module app.main;
+import std.memory.{MemoryRegion, Store};
 
 alias ProjectMemorySchema = MemoryRegion<{
   Papers: Store<string, string>,
@@ -6295,6 +6297,7 @@ fn frontend_check_rejects_narrow_memory_region_effect_upper_bound() {
             path: Some(std::path::PathBuf::from("src/app/main.es")),
             text: r##"
 module app.main;
+import std.memory.{MemoryRegion, Store};
 
 alias ProjectMemorySchema = MemoryRegion<{
   Papers: Store<string, string>,
@@ -6342,6 +6345,7 @@ fn frontend_check_lowers_command_sandbox_effect_args_as_static_resource_paths() 
             path: Some(std::path::PathBuf::from("src/app/main.es")),
             text: r#"
 module app.main;
+import std.host.sandbox.DefaultCommandSandbox;
 import std.host.command.{Command, CommandResult, run};
 
 flow main(cmd: Command) -> CommandResult ![Command::run<DefaultCommandSandbox>]
@@ -6425,6 +6429,7 @@ fn frontend_check_accepts_memory_selection_limit_chain() {
             path: Some(std::path::PathBuf::from("src/app/main.es")),
             text: r##"
 module app.main;
+import std.memory.{MemoryRegion, Store};
 
 alias ProjectMemorySchema = MemoryRegion<{
   Papers: Store<string, string>,
@@ -11311,6 +11316,7 @@ fn frontend_package_metadata_publishes_item_annotations() {
             id: etas_core::SourceId(58),
             path: Some(std::path::PathBuf::from("src/app/main.es")),
             text: r#"module app.main;
+import std.runtime.trace.{Logical, VirtualStages};
 
 @derive([Schema, PromptEncode])
 @doc("review output")

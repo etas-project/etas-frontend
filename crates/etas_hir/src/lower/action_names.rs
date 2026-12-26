@@ -125,7 +125,11 @@ impl LowerCtx {
         // As for ordinary names, implicit prelude bindings are a fallback.
         if candidates.is_empty() {
             let visible = self.action_names.prelude.iter().filter(|(name, _)| {
-                matches!(self.scopes.lookup(scope, name), ResolveResult::Unresolved)
+                match self.scopes.lookup(scope, name) {
+                    ResolveResult::Unresolved => true,
+                    ResolveResult::Resolved(id) => self.is_type_binding(id),
+                    _ => false,
+                }
             });
             self.collect_actions(visible, &action.text, &mut candidates);
         }

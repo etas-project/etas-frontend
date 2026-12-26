@@ -1,4 +1,5 @@
 module method_resolution.generic_projection;
+import std.memory.Store;
 
 flow first_key(store: Store<string, string>) -> string {
     let first = store.page(None(), 50);

@@ -26,6 +26,8 @@ pub struct ProjectSourceLoadOptions {
 pub enum ProjectSourceLoadScope {
     #[default]
     FullSourceTree,
+    /// Include the package's separate tests/ tree alongside its production sources.
+    TestTarget,
     ImportClosureFromEntry,
 }
 
@@ -90,8 +92,30 @@ impl<L: SourceLoader> ProjectSourceLoader<L> {
 
     pub fn load(&self, options: ProjectSourceLoadOptions) -> io::Result<LoadedProjectInput> {
         let plan = self.load_plan(&options)?;
-        if plan.collect_source_files && options.scope == ProjectSourceLoadScope::FullSourceTree {
-            let paths = self.collect_source_files(&plan.source_root)?;
+        let test_root = plan.project_root.join("tests");
+        let test_target = options.scope == ProjectSourceLoadScope::TestTarget;
+        let production_package = !test_target
+            && self
+                .source_loader
+                .is_file(&plan.project_root.join("etas.toml"));
+        if plan.collect_source_files
+            && options.scope != ProjectSourceLoadScope::ImportClosureFromEntry
+        {
+            let mut paths = self.collect_source_files(&plan.source_root)?;
+            if test_target && self.source_loader.is_dir(&test_root) {
+                let tests = self.collect_source_files(&test_root)?;
+                if tests.iter().any(|path| !path.starts_with(&test_root)) {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        "test source outside the tests/ root",
+                    ));
+                }
+                paths.extend(tests);
+                paths.sort();
+                paths.dedup();
+            } else if production_package {
+                paths.retain(|path| !path.starts_with(&test_root));
+            }
             return self.load_project_paths(
                 plan.project_root,
                 Some(plan.source_root),
@@ -119,6 +143,9 @@ impl<L: SourceLoader> ProjectSourceLoader<L> {
 
         while let Some(path) = queue.pop_front() {
             let path = self.source_loader.canonicalize(&path)?;
+            if production_package && path.starts_with(&test_root) {
+                continue;
+            }
             if !loaded_paths.insert(path.clone()) {
                 continue;
             }

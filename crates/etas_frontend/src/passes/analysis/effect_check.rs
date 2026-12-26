@@ -1,6 +1,7 @@
 mod anchors;
 mod body_artifacts;
 mod external_metadata;
+mod json_codec;
 pub(super) mod residual_identity;
 mod task_rows;
 
@@ -627,6 +628,10 @@ impl RunEffectPipelinePass {
             Err(error) => return pipeline_failure(error),
         };
         let mut output = pipeline_output.effects;
+        match json_codec::validate(&hir.hir, types, &output.facts) {
+            Ok(diagnostics) => output.diagnostics.extend(diagnostics),
+            Err(reason) => return PassResult::failed(reason),
+        }
         match super::session_lease::returned_captures(&hir.hir, types, &output.facts) {
             Ok(diagnostics) => output.diagnostics.extend(diagnostics),
             Err(reason) => return PassResult::failed(reason),

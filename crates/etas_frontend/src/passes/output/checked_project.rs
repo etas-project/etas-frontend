@@ -303,7 +303,11 @@ impl Pass<ProjectContext> for BuildCheckedProjectPass {
                             &contract.public_row,
                             &data.effect_registry,
                             Some(signature),
-                            std::iter::empty(),
+                            crate::project::instantiation::owner_effect_parameters(
+                                &data.hir,
+                                &data.types,
+                                *item,
+                            ),
                         ) {
                             Ok(row) => row,
                             Err(reason) => return PassResult::failed(reason),

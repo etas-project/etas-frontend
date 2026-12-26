@@ -100,14 +100,16 @@ impl NativeInstantiation {
     pub fn bindings(
         &self,
         signature: Option<&CallableSignature>,
+        owners: &[etas_types::CallableGenericParam],
     ) -> Result<NativeBindings, String> {
         let parameters = signature.map_or(&[][..], |signature| signature.generic_params.as_slice());
-        if parameters.len() != self.arguments.len() {
+        let parameters = invocation_parameters(parameters, owners);
+        if parameters.clone().count() != self.arguments.len() {
             return Err("native instantiation has an inconsistent binder count".into());
         }
         let mut types = HashMap::new();
         let mut rows = HashMap::new();
-        for (parameter, argument) in parameters.iter().zip(&self.arguments) {
+        for (parameter, argument) in parameters.zip(&self.arguments) {
             match (parameter.kind, argument) {
                 (CallableGenericParamKind::Type, NativeGenericArgument::Type(ty)) => {
                     types.insert(parameter.name.clone(), *ty);
@@ -120,6 +122,20 @@ impl NativeInstantiation {
         }
         Ok((types, rows))
     }
+}
+
+// Method-local generic arguments retain their source positions. Effect rows
+// inferred from the receiver follow those arguments in impl declaration order.
+// Impl type arguments continue to use owner_bindings keyed by subject identity.
+pub(super) fn invocation_parameters<'a>(
+    parameters: &'a [etas_types::CallableGenericParam],
+    owners: &'a [etas_types::CallableGenericParam],
+) -> impl Iterator<Item = &'a etas_types::CallableGenericParam> + Clone {
+    parameters.iter().chain(
+        owners
+            .iter()
+            .filter(|owner| owner.kind == CallableGenericParamKind::Effect),
+    )
 }
 
 pub(crate) fn signature(
@@ -147,4 +163,17 @@ pub(crate) fn owner_parameters<'a>(
             .map_or(&[], |method| method.owner_params.as_slice()),
         _ => &[],
     }
+}
+
+/// Method signatures carry the method's own binders only. A solved open row
+/// can also refer to an effect parameter declared on its enclosing impl.
+pub(crate) fn owner_effect_parameters<'a>(
+    hir: &etas_hir::HirProgram,
+    facts: &'a etas_types::TypeFacts,
+    item: HirItemId,
+) -> impl Iterator<Item = String> + 'a {
+    owner_parameters(hir, facts, item)
+        .iter()
+        .filter(|param| param.kind == CallableGenericParamKind::Effect)
+        .map(|param| param.name.clone())
 }

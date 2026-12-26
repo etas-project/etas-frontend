@@ -40,15 +40,39 @@ impl Builder<'_, '_> {
             .and_then(|symbol| self.projection.checked.types.type_impl_methods.get(&symbol))
         {
             for (position, parameter) in method.owner_params.iter().enumerate() {
-                let Some(CallableGenericValue::Type(argument)) =
-                    snapshot.generics.get(&CallableGenericParameter::Native {
+                let value = snapshot
+                    .generics
+                    .get(&CallableGenericParameter::Native {
                         owner: method.implementation,
                         position: position as u32,
                     })
-                else {
-                    return Err(invalid(
-                        "captured method is missing its checked owner argument",
-                    ));
+                    .ok_or_else(|| {
+                        invalid("captured method is missing its checked owner argument")
+                    })?;
+                let argument = match (parameter.kind, value) {
+                    (CallableGenericParamKind::Type, CallableGenericValue::Type(argument)) => {
+                        argument
+                    }
+                    (
+                        CallableGenericParamKind::Effect,
+                        CallableGenericValue::EffectRow(row)
+                        | CallableGenericValue::EffectRowFromCall { row, .. },
+                    ) => {
+                        projection.rows.insert(
+                            parameter.name.clone(),
+                            self.projection.effect_row_metadata(
+                                row,
+                                &projection.type_names,
+                                &projection.effect_names,
+                            )?,
+                        );
+                        continue;
+                    }
+                    _ => {
+                        return Err(invalid(
+                            "captured method owner argument has the wrong checked kind",
+                        ));
+                    }
                 };
                 let parameter = self
                     .identities
@@ -128,7 +152,7 @@ impl Builder<'_, '_> {
             .filter(|parameter| parameter.kind == CallableGenericParamKind::Type)
             .map(|parameter| parameter.name.clone())
             .collect::<BTreeSet<_>>();
-        let effect_names = free_parameters
+        let mut effect_names = free_parameters
             .iter()
             .filter(|parameter| parameter.kind == CallableGenericParamKind::Effect)
             .map(|parameter| parameter.name.clone())
@@ -156,6 +180,7 @@ impl Builder<'_, '_> {
                     .map_err(|_| invalid("captured generic position exceeds u32"))?,
             });
         }
+        self.bind_owner_effects(owner, &mut effect_names, &mut bindings)?;
         Ok(CapturedProjection {
             bindings,
             owner_type_names: type_names.clone(),

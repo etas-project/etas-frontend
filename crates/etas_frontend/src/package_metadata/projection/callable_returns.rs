@@ -527,6 +527,36 @@ impl Builder<'_, '_> {
         false
     }
 
+    // Impl type parameters use canonical declaration identities. Open
+    // effect rows use lexical labels, so publish their owner positions in
+    // the root scope separately from the method's own callable parameters.
+    fn bind_owner_effects(
+        &self,
+        owner: HirItemId,
+        names: &mut BTreeSet<String>,
+        bindings: &mut Vec<etas_package_metadata::CallableValueGenericBinding>,
+    ) -> Result<(), PackageMetadataError> {
+        if !self.method_root || owner != self.root {
+            return Ok(());
+        }
+        let checked = self.projection.checked;
+        let params =
+            crate::project::instantiation::owner_parameters(&checked.hir, &checked.types, owner);
+        for (position, param) in params.iter().enumerate() {
+            if param.kind != etas_types::CallableGenericParamKind::Effect {
+                continue;
+            }
+            names.insert(param.name.clone());
+            bindings.push(etas_package_metadata::CallableValueGenericBinding {
+                label: param.name.clone(),
+                scope: CallableValueScope::Root,
+                position: u32::try_from(position)
+                    .map_err(|_| invalid("impl generic position exceeds u32"))?,
+            });
+        }
+        Ok(())
+    }
+
     fn unavailable_node(
         &self,
         index: u32,
@@ -552,7 +582,7 @@ impl Builder<'_, '_> {
             .owner()
             .ok_or_else(|| invalid("returned callable has no declaration owner"))?;
         let signature = checked.types.item_signatures.get(&owner);
-        let (type_names, effect_names) = signature
+        let (type_names, mut effect_names) = signature
             .map(|signature| {
                 (
                     callable_type_generic_names(signature),
@@ -589,7 +619,9 @@ impl Builder<'_, '_> {
         let generic_bindings = if let Some(captured) = &captured {
             captured.bindings.clone()
         } else {
-            generics::bindings(parameters, generic_scope)?
+            let mut bindings = generics::bindings(parameters, generic_scope)?;
+            self.bind_owner_effects(owner, &mut effect_names, &mut bindings)?;
+            bindings
         };
         let (type_names, effect_names) = captured
             .as_ref()

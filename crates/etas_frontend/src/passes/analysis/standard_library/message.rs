@@ -99,9 +99,9 @@ fn message_layout(types: &TypeOutput, ty: TypeId, payload: TypeId) -> bool {
         return false;
     };
     record.fields.len() == 8 && record.fields.iter().all(|field| match field.name.as_str() {
-        "body" | "content" => field.ty == payload,
+        "content" => field.ty == payload,
         "id" => nominal_string(types, field.ty, "std.agent.message.MessageId"),
-        "from" => optional_string(types, field.ty, "std.agent.message.Participant"),
+        "from" | "to" => nominal_string(types, field.ty, "std.agent.message.Participant"),
         "session" => optional_string(types, field.ty, "std.agent.session.SessionId"),
         "created_at" => time(types, field.ty),
         "role" => matches!(types.store.get(field.ty), Some(Type::Enum(value)) if value.name == "std.agent.message.Role")
@@ -111,7 +111,8 @@ fn message_layout(types: &TypeOutput, ty: TypeId, payload: TypeId) -> bool {
                         layout.variants.iter().any(|variant| variant.name == name
                             && variant.fields.is_empty() && variant.field_names.is_none()))
             }),
-        "provenance" => option(types, field.ty).is_some_and(|ty| {
+        "provenance" => {
+            let ty = field.ty;
             named(types, ty, "std.agent.message.Provenance")
                 && fields(types, ty).is_some_and(|fields| fields.fields.len() == 2
                     && fields.fields.iter().all(|field| match field.name.as_str() {
@@ -119,7 +120,7 @@ fn message_layout(types: &TypeOutput, ty: TypeId, payload: TypeId) -> bool {
                         "source" => option(types, field.ty).is_some_and(|ty| primitive(types, ty, P::String)),
                         _ => false,
                     }))
-        }),
+        },
         _ => false,
     })
 }

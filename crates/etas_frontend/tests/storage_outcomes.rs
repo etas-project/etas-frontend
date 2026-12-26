@@ -6,6 +6,7 @@ fn memory_wildcard_import_does_not_export_type_owned_variants() {
     let project = session.open_project(ProjectInput::single_source(SourceInput::anonymous(
         r#"
 module app.main;
+import std.memory.WriteOutcome;
 import std.memory.*;
 flow main() -> WriteOutcome<string, i32> {
     return Committed("not a module export");

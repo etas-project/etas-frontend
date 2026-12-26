@@ -757,16 +757,33 @@ impl EffectSemantics<'_> {
         let mut generics = BTreeMap::new();
         if let Some(method) = self.native_impl_method(item) {
             for (position, parameter) in method.owner_params.iter().enumerate() {
-                let argument = arguments
-                    .owner_bindings
-                    .get(&parameter.subject)
-                    .ok_or_else(|| invalid("source method owner binding is missing"))?;
+                let argument = match parameter.kind {
+                    CallableGenericParamKind::Type => CallableGenericValue::Type(
+                        *arguments
+                            .owner_bindings
+                            .get(&parameter.subject)
+                            .ok_or_else(|| invalid("source method owner binding is missing"))?,
+                    ),
+                    CallableGenericParamKind::Effect => CallableGenericValue::EffectRow(
+                        self.row_from_type_ref(
+                            arguments
+                                .generics
+                                .effect_row_bindings
+                                .iter()
+                                .find(|(name, _)| name == &parameter.name)
+                                .map(|(_, row)| row)
+                                .ok_or_else(|| {
+                                    invalid("source method owner effect binding is missing")
+                                })?,
+                        ),
+                    ),
+                };
                 generics.insert(
                     CallableGenericParameter::Native {
                         owner: method.implementation,
                         position: position as u32,
                     },
-                    CallableGenericValue::Type(*argument),
+                    argument,
                 );
             }
         }

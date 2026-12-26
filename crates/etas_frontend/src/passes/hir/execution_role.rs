@@ -134,6 +134,7 @@ fn canonical_execution_owner(
                         | StdExecutionRole::ChannelLoad
                         | StdExecutionRole::ChannelCommit
                         | StdExecutionRole::ChannelWait
+                        | StdExecutionRole::StreamCursor(_)
                         | StdExecutionRole::ReadScopeEnter
                         | StdExecutionRole::ScopeEnter
                         | StdExecutionRole::ResourceScope

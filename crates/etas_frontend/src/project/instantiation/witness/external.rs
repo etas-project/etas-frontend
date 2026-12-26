@@ -31,7 +31,7 @@ impl WitnessResolver<'_> {
         &self,
         call: &CheckedMethodCallFact,
         substitution: &mut TypeSubstitutionEngine<'_>,
-    ) -> Result<PackBodies, InstantiationError> {
+    ) -> Result<(PackBodies, &[etas_types::CallableGenericParam]), InstantiationError> {
         let declaration = self
             .types
             .facts
@@ -64,7 +64,10 @@ impl WitnessResolver<'_> {
             .with_type_parameters(&parameters);
         let mut generic_params = declaration.owner_params.clone();
         generic_params.extend(call.signature.generic_params.iter().cloned());
-        self.parameter_bodies(&generic_params, &mut bindings)
+        Ok((
+            self.parameter_bodies(&generic_params, &mut bindings)?,
+            &declaration.owner_params,
+        ))
     }
 
     fn parameter_bodies(

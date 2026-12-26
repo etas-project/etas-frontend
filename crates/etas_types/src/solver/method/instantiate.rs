@@ -143,6 +143,18 @@ pub(super) fn probe(
             substitutions.extend(&bindings);
         }
     }
+    // Explicit arguments bind only the method's own parameters. Effect
+    // binders on the impl are inferred from the receiver (including the
+    // row arguments encoded in an applied type such as Source<T, ![E]>).
+    let mut parameters = std::borrow::Cow::Borrowed(candidate.signature.generic_params.as_slice());
+    if call.generic_args.len() <= parameters.len() {
+        for owner in owner_params
+            .iter()
+            .filter(|p| p.kind == crate::CallableGenericParamKind::Effect)
+        {
+            parameters.to_mut().push(owner.clone());
+        }
+    }
     result.report = solve_callable_constraint(
         input.store,
         input.spec_facts,
@@ -151,7 +163,7 @@ pub(super) fn probe(
             rigid_type_parameters: input.rigid_type_parameters,
             call: Some(*call.expr),
             callee: candidate.ty,
-            generic_params: &candidate.signature.generic_params,
+            generic_params: &parameters,
             explicit_generic_args: call.generic_args,
             selector_bindings: &[],
             arg_exprs: call.arg_exprs,

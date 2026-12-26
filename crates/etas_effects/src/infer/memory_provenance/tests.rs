@@ -38,6 +38,7 @@ fn branch_origins_are_unioned_and_identical_origins_deduplicated() {
         let source = format!(
             r#"
 module app.main;
+import std.memory.{{MemoryRegion, MemoryWriteIntent, Store}};
 import std.memory.{{prepare_put, Any}};
 alias Schema = MemoryRegion<{{ Items: Store<string, string>, Other: Store<string, string> }}>;
 let Region = std.memory.region<Schema>(stable_id = "branch-provenance", store = "test");
@@ -94,7 +95,7 @@ fn prepared_intent_preserves_store_through_multiple_source_calls() {
         None,
         r#"
 module app.main;
-import std.memory.{prepare_put, Any};
+import std.memory.{Any, MemoryRegion, MemoryWriteIntent, Store, prepare_put};
 alias Schema = MemoryRegion<{ Items: Store<string, string> }>;
 let Region = std.memory.region<Schema>(stable_id = "intent-provenance", store = "test");
 flow prepare(store: Store<string, string>) -> MemoryWriteIntent<string, string> {

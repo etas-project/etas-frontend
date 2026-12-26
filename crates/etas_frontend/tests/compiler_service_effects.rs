@@ -581,6 +581,7 @@ fn check(body: &str) -> etas_frontend::ProjectOutput {
     let mut input = ProjectInput::single_source(SourceInput::anonymous(format!(
         r#"
 module app.main;
+import std.effects.Code;
 import std.compiler.check;
 import std.compiler.compile;
 import std.compiler.CompileError;

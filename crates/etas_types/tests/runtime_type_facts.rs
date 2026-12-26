@@ -8,6 +8,7 @@ fn standard_value_facts_follow_resolved_aliases_and_checked_type_identity() {
         None,
         r#"
 module app.main;
+import std.runtime.trace.Logical;
 import std.host.sandbox.{SandboxProfile, DefaultCommandSandbox as Profile};
 flow profile() -> SandboxProfile { return Profile; }
 flow logical() -> std.runtime.trace.TraceLabel { return Logical; }
@@ -37,8 +38,9 @@ fn session_and_limit_abi_facts_are_canonical_and_fully_typed() {
         None,
         r#"
 module app.main;
+import std.agent.session.{SessionConfig, SessionId};
 flow config() -> SessionConfig {
-    return SessionConfig { id = SessionId("s"), context = LastTurns(8), retention = Days(90) };
+    return SessionConfig { id = SessionId("s"), context = std.agent.session.ContextPolicy::LastTurns(8), retention = std.agent.session.RetentionPolicy::Days(90) };
 }
 flow limit() -> Limit { return Tokens(32); }
 "#,

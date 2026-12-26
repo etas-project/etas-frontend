@@ -29,7 +29,9 @@ impl SourcePackage {
             "module std.runtime.time; public type Duration = { millis: u128 };",
         )
         .unwrap();
-        let package = Self(root);
+        // The loader canonicalizes source paths (e.g. /var -> /private/var).
+        // Derive package-relative keys in that same coordinate system.
+        let package = Self(root.canonicalize().unwrap());
         package.write("mod.es", "module std.text;");
         package.write(
             "assembly.es",
@@ -245,7 +247,7 @@ module std.agent.message;
 impl Message<Source> {
     public flow with_body<Target>(self, value: Target) -> Message<Target> ![] {
         return Message {
-            body= value, content= value, id= self.id, from= self.from,
+            content= value, id= self.id, from= self.from, to= self.to,
             role= self.role, session= self.session, created_at= self.created_at,
             provenance= self.provenance,
         };
@@ -694,6 +696,7 @@ public flow describe() -> unit { let definition = ^generic_echo; return; }
                     | etas_std::StdExecutionRole::Park
                     | etas_std::StdExecutionRole::ScopeEnter
                     | etas_std::StdExecutionRole::ResourceScope
+                    | etas_std::StdExecutionRole::StreamCursor(_)
                     | etas_std::StdExecutionRole::ChannelWait
                     | etas_std::StdExecutionRole::TaskNextCompletion => {
                         assert_eq!(
@@ -1099,4 +1102,47 @@ flow pty_unknown(session: PtyHandle) -> unit ![Error<PtyError>] {
             );
         }
     }
+}
+
+#[test]
+fn public_method_abi_preserves_an_effect_parameter_declared_on_the_impl() {
+    let package = SourcePackage::new();
+    package.write(
+        "cursor.es",
+        r#"
+module std.text;
+type Cursor;
+public type Source<T, effect E> = { private cursor: Cursor };
+effect State {
+    @default_handler
+    action<T, effect E> pull(source: Source<T, ![E]>) -> T ![E];
+}
+impl<T, effect E> Source<T, ![E]> {
+    public flow next(self) -> T ![E] { return perform State::pull(self); }
+    public flow same(self) -> Source<T, ![E]> ![] { return self; }
+}
+public flow read(source: Source<i32, ![]>) -> i32 ![] {
+    let alias = source.same();
+    return alias.next();
+}
+"#,
+    );
+    let output = Frontend.check_standard_library_source(package.load().input);
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    let checked = output.checked.expect("open impl row must have an ABI");
+    let method = checked
+        .types
+        .type_impl_methods
+        .values()
+        .find(|method| method.name == "next")
+        .expect("checked next method");
+    let row = &checked
+        .compiler_effects()
+        .unwrap()
+        .public_contracts
+        .iter()
+        .find(|contract| contract.item == method.body)
+        .expect("public effect contract")
+        .public_row;
+    assert_eq!(row.open, Some(etas_effects::effect_var_id_from_name("E")));
 }

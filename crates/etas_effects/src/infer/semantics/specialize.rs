@@ -106,10 +106,25 @@ impl EffectSemantics<'_> {
         obligations: &[etas_types::DeferredEffectRowObligation],
         existing: &BTreeMap<String, EffectRow>,
     ) -> Result<BTreeMap<String, EffectRow>, EffectSpecializationError> {
+        self.solve_value_rows(
+            state,
+            obligations,
+            existing,
+            &mut std::collections::HashSet::new(),
+        )
+    }
+
+    fn solve_value_rows(
+        &self,
+        state: &EffectState,
+        obligations: &[etas_types::DeferredEffectRowObligation],
+        existing: &BTreeMap<String, EffectRow>,
+        visiting: &mut std::collections::HashSet<HirExprId>,
+    ) -> Result<BTreeMap<String, EffectRow>, EffectSpecializationError> {
         let mut equations = BTreeMap::<String, Vec<(EffectRow, EffectRow)>>::new();
         for obligation in obligations {
             let source_summary =
-                self.latent_summary_for_expr(state, obligation.source, &obligation.param)?;
+                self.value_summary(state, obligation.source, &obligation.param, visiting)?;
             equations
                 .entry(obligation.param.clone())
                 .or_default()
@@ -172,7 +187,17 @@ impl EffectSemantics<'_> {
         expr: HirExprId,
         param: &str,
     ) -> Result<EffectSummary, EffectSpecializationError> {
-        if let Some(summary) = self.task_effect_summary(state, expr)? {
+        self.value_summary(state, expr, param, &mut std::collections::HashSet::new())
+    }
+
+    fn value_summary(
+        &self,
+        state: &EffectState,
+        expr: HirExprId,
+        param: &str,
+        visiting: &mut std::collections::HashSet<HirExprId>,
+    ) -> Result<EffectSummary, EffectSpecializationError> {
+        if let Some(summary) = self.value_effect_summary(state, expr, visiting)? {
             return Ok(summary);
         }
         let Some(sources) = self.latent_sources_for_expr(state, expr) else {
@@ -191,13 +216,14 @@ impl EffectSemantics<'_> {
         self.latent_summary_for_origins(sources, span, param)
     }
 
-    fn task_effect_summary(
+    fn value_effect_summary(
         &self,
         state: &EffectState,
         expr: HirExprId,
+        visiting: &mut std::collections::HashSet<HirExprId>,
     ) -> Result<Option<EffectSummary>, EffectSpecializationError> {
-        let Some((origin, task_row)) =
-            self.task_value_row(expr, &mut std::collections::HashSet::new())
+        let Some((origin, value_row)) =
+            self.checked_value_row(expr, &mut std::collections::HashSet::new())
         else {
             return Ok(None);
         };
@@ -207,12 +233,17 @@ impl EffectSemantics<'_> {
             .iter()
             .map(|(name, row)| (name.clone(), self.row_from_type_ref(row)))
             .collect::<BTreeMap<_, _>>();
-        let solved = self.solve_deferred_effect_row_obligations(
-            state,
-            &checked.deferred_effect_rows,
-            &existing,
-        )?;
-        let mut effects = self.row_from_type_ref(task_row);
+        // Alias cycles and calls whose value depends on its own unsolved
+        // row cannot supply evidence. Independent uses may share an origin.
+        if !visiting.insert(origin) {
+            return Err(EffectSpecializationError::InvalidCallableEnvironment {
+                reason: "cyclic deferred effect-row binding".into(),
+            });
+        }
+        let solved =
+            self.solve_value_rows(state, &checked.deferred_effect_rows, &existing, visiting)?;
+        visiting.remove(&origin);
+        let mut effects = self.row_from_type_ref(value_row);
         if let Some(open) = effects.open
             && let Some(binding) = solved
                 .iter()
@@ -228,7 +259,7 @@ impl EffectSemantics<'_> {
         Ok(Some(summary))
     }
 
-    fn task_value_row(
+    fn checked_value_row(
         &self,
         expr: HirExprId,
         visited: &mut std::collections::HashSet<HirExprId>,
@@ -237,10 +268,29 @@ impl EffectSemantics<'_> {
             return None;
         }
         // Follow local values to the call whose checked row arguments produced
-        // the Task. A source forwarding flow has no task_owners entry itself.
+        // this value. Forwarding flows have no task_owners entry themselves.
         if let etas_hir::HirExpr::Path(path) = self.hir.exprs.get(expr)?
             && let etas_hir::ResolveResult::Resolved(symbol) = path.resolution
         {
+            // A mutable nominal receiver may no longer denote its initializer.
+            // Only its own checked, closed row can justify specialization.
+            if let Some(etas_types::SymbolTypeFact::Local { ty, mutable: true }) =
+                self.types.facts.symbol_types.get(&symbol)
+                && etas_types::source_execution::task(
+                    &self.types.store,
+                    &self.types.facts.known_std_types,
+                    *ty,
+                )
+                .is_none()
+            {
+                return etas_types::pipeline::finalize::task_rows::value_row(
+                    &self.types.store,
+                    &self.types.facts,
+                    *ty,
+                )
+                .filter(|row| row.tail.is_none())
+                .map(|row| (expr, row));
+            }
             let initializer = match &self.hir.symbols.get(symbol)?.def {
                 etas_hir::SymbolDef::Local { initializer, .. }
                 | etas_hir::SymbolDef::PatternBinding { initializer, .. } => *initializer,
@@ -248,19 +298,19 @@ impl EffectSemantics<'_> {
                 _ => None,
             };
             if let Some(initializer) = initializer {
-                return self.task_value_row(initializer, visited);
+                return self.checked_value_row(initializer, visited);
             }
         }
         if let Some(task) = self.types.facts.task_owners.get(&expr) {
             return Some((expr, &task.effects));
         }
         let ty = self.types.facts.expr_types.get(&expr)?;
-        etas_types::source_execution::task(
+        etas_types::pipeline::finalize::task_rows::value_row(
             &self.types.store,
-            &self.types.facts.known_std_types,
+            &self.types.facts,
             *ty,
         )
-        .map(|task| (expr, task.effects))
+        .map(|row| (expr, row))
     }
 
     pub(crate) fn latent_summary_for_origins(

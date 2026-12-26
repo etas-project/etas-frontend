@@ -40,7 +40,7 @@ impl CheckedProgramData {
                 &contract.public_row,
                 &self.effect_registry,
                 Some(signature),
-                std::iter::empty(),
+                instantiation::owner_effect_parameters(&self.hir, &self.types, item),
             );
         }
         // Private Etas reconstruction methods are available only through their
@@ -123,7 +123,8 @@ impl StandardLibrary {
                 .binders
                 .iter()
                 .filter(|parameter| {
-                    parameter.owner == scope
+                    (parameter.owner == scope
+                        || Some(&parameter.owner) == implementation_scope.as_ref())
                         && parameter.kind == etas_code::descriptor::GenericParameterKind::EffectRow
                 })
             {
@@ -133,7 +134,7 @@ impl StandardLibrary {
                     .binders
                     .iter()
                     .find(|candidate| {
-                        candidate.owner == scope
+                        candidate.owner == parameter.owner
                             && candidate.position == parameter.position
                             && candidate.kind == parameter.kind
                     })

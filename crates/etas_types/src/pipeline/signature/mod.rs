@@ -219,6 +219,7 @@ fn run_with_annotations(ctx: &mut TypePipelineContext<'_>, mode: crate::Annotati
     validate::exported_contracts::validate_exported_contracts(ctx, &state);
     collect::methods::collect(ctx, &mut state);
     materialize::materialize_signature_facts(ctx, state);
+    validate::annotations::validate_test_outputs(ctx, false);
     validate::type_applications::run(ctx);
     let injection_owners = ctx
         .hir

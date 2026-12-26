@@ -227,6 +227,28 @@ pub fn solve_callable_with_named_substitutions(
     report
 }
 
+// The selected error can occur solely in the callback row, e.g. race's
+// Error<X> or collect's Error<X> inside Array<() -> T>. A unique concrete
+// family supplies evidence for X. Keep ambiguous rows for explicit selection.
+fn callback_error_pair(
+    expected: &crate::FlowType,
+    actual: &crate::FlowType,
+) -> Option<(TypeId, TypeId)> {
+    fn unique_error(row: &crate::EffectRowRef) -> Option<TypeId> {
+        let mut errors = row.effects.iter().filter(|effect| effect.name == "Error");
+        let [crate::EffectArgRef::Type(ty)] = errors.next()?.args.as_slice() else {
+            return None;
+        };
+        errors.next().is_none().then_some(*ty)
+    }
+    let row = expected.declared_effects()?;
+    row.tail.as_ref()?;
+    Some((
+        unique_error(row)?,
+        unique_error(actual.declared_effects()?)?,
+    ))
+}
+
 fn unify_schematic_type(
     store: &TypeStore,
     schematic: TypeId,
@@ -380,6 +402,9 @@ fn unify_schematic_type(
                     unify_schematic_type(store, lhs, rhs, named_substitutions, unifier)
                 })
                 && unify_schematic_type(store, lhs.output, rhs.output, named_substitutions, unifier)
+                && callback_error_pair(lhs, rhs).is_none_or(|(expected, actual)| {
+                    unify_schematic_type(store, expected, actual, named_substitutions, unifier)
+                })
         }
         (
             Some(Type::Applied {
@@ -840,6 +865,13 @@ fn infer_type_substitution(
                 return;
             }
             substitutions.entry(name.name.clone()).or_insert(actual);
+        }
+        Some(Type::Function(expected)) => {
+            if let Some(Type::Function(actual)) = store.get(actual)
+                && let Some((expected, actual)) = callback_error_pair(expected, actual)
+            {
+                infer_type_substitution(store, expected, actual, substitutions);
+            }
         }
         Some(Type::Array(expected)) => {
             if let Some(Type::Array(actual)) = store.get(actual) {

@@ -29,10 +29,17 @@ impl CheckedProgramData {
         for instance in self.native_instantiations.instances() {
             let signature = signature(&self.types, instance.owner);
             let owner_params = owner_parameters(&self.hir, &self.types, instance.owner);
-            if signature.map_or(0, |signature| signature.generic_params.len())
-                != instance.arguments.len()
-                || owner_params.len() != instance.owner_bindings.len()
-                || owner_params.iter().any(|parameter| {
+            let mut type_owners = owner_params
+                .iter()
+                .filter(|p| p.kind == etas_types::CallableGenericParamKind::Type);
+            let argument_count = super::instantiation::invocation_parameters(
+                signature.map_or(&[][..], |s| s.generic_params.as_slice()),
+                owner_params,
+            )
+            .count();
+            if argument_count != instance.arguments.len()
+                || type_owners.clone().count() != instance.owner_bindings.len()
+                || type_owners.any(|parameter| {
                     !instance
                         .owner_bindings
                         .iter()
@@ -41,7 +48,7 @@ impl CheckedProgramData {
             {
                 continue;
             }
-            let (types, rows) = instance.bindings(signature)?;
+            let (types, rows) = instance.bindings(signature, owner_params)?;
             let bindings = ordered(types, instance.type_parameters(signature), rows);
             let instances = owners.entry(instance.owner).or_default();
             if !instances.contains(&bindings) {

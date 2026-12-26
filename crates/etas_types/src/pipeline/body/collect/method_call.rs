@@ -284,6 +284,9 @@ pub(super) fn collect_selected<E>(
             .owner_params
             .iter()
             .zip(&owner_params)
+            // Effect owners are inferred as rows. Their parameter subjects
+            // are lexical names, never executable type arguments.
+            .filter(|(old, _)| old.kind == crate::CallableGenericParamKind::Type)
             .map(|(old, new)| (old.subject, new.subject))
             .collect();
         let flow = FlowType {

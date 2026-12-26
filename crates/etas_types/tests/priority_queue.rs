@@ -14,6 +14,7 @@ fn priority_queue_overload_uses_declared_not_occurrence_generic_parameter_order(
     ] {
         let output = check(&format!(
             r#"
+import std.collections.PriorityQueue;
 flow compare(a: i32, b: i32) -> i32 ![] {{ return 0; }}
 flow main() -> PriorityQueue<string, i32> {{ return {construction}.push("ok", 1); }}
 "#
@@ -31,7 +32,7 @@ fn priority_queue_comparison_rejects_wrong_parameters_result_and_effects() {
         "flow compare(a: i32, b: i32) -> i32 ![Console::stdout_write] { return 0; }",
     ] {
         let output = check(&format!(
-            "{signature} flow main() -> unit {{ let queue = PriorityQueue::new<string, i32>(compare); return; }}"
+            "import std.collections.PriorityQueue; {signature} flow main() -> unit {{ let queue = PriorityQueue::new<string, i32>(compare); return; }}"
         ));
         assert!(
             output

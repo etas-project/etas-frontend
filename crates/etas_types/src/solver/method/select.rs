@@ -54,7 +54,7 @@ pub(super) fn solve<E>(
             inaccessible = Some(matches!(entry.owner, crate::method::MethodOwner::Agent(_)));
             continue;
         }
-        let solved = instantiate::probe(
+        let mut solved = instantiate::probe(
             input,
             call,
             candidate,
@@ -63,6 +63,14 @@ pub(super) fn solve<E>(
             *probe,
             &report.substitutions,
         );
+        if solved.report.is_solved() && applicable.len() > 1 {
+            super::super::overload::check_probe_literals(
+                input,
+                report,
+                &mut solved.report,
+                checkpoint,
+            )?;
+        }
         if solved.report.is_solved() {
             matches.push(candidate);
         } else {

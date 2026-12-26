@@ -4,7 +4,8 @@ use etas_effects::{
     EffectFacts, EffectRegistry, InterpreterSupport, LimitKind, LimitValue, RequirementFact,
     TaskCallFact, TaskCallKind,
 };
-use etas_hir::{HirArg, HirExpr, HirPat, HirStmt, ResolveResult};
+use etas_hir::{HirArg, HirExpr, HirExprId, HirPat, HirStmt, ResolveResult};
+use etas_std::StdLimitKind;
 
 use super::{
     AwaitSiteId, ConcurrencyFacts, ConcurrencyPlanFact, ConcurrencySiteFact,
@@ -20,7 +21,8 @@ pub(super) fn analyze(
     standard: &etas_std::StdRegistry,
 ) -> (ConcurrencyFacts, Vec<etas_core::Diagnostic>) {
     let hir = view.program();
-    let mut diagnostics = constant_limit_diagnostics(hir, standard);
+    let mut groups = ConcurrencyFacts::default();
+    let mut diagnostics = constant_limit_diagnostics(hir, types, standard, &mut groups);
     if !diagnostics.is_empty() {
         return (ConcurrencyFacts::default(), diagnostics);
     }
@@ -179,6 +181,7 @@ pub(super) fn analyze(
             plans,
             resource_callables,
             resource_closures,
+            ..groups
         },
         diagnostics,
     )
@@ -186,38 +189,137 @@ pub(super) fn analyze(
 
 fn constant_limit_diagnostics(
     hir: &etas_hir::HirProgram,
+    types: &etas_types::TypeFacts,
     standard: &etas_std::StdRegistry,
+    groups: &mut ConcurrencyFacts,
 ) -> Vec<etas_core::Diagnostic> {
+    // Follow immutable aliases only. A var or a decoded array must be
+    // validated in input order by the SDK at admission time.
+    let mut bindings = HashMap::new();
+    for (_, statement) in hir.stmts.iter() {
+        if let HirStmt::Let { pat, value, .. } = statement
+            && let HirPat::Binding { symbol, .. } = hir.pats[*pat]
+        {
+            bindings.insert(symbol, *value);
+        }
+    }
+    let resolve = |mut id: HirExprId| {
+        for _ in 0..bindings.len() {
+            let HirExpr::Path(path) = &hir.exprs[id] else {
+                break;
+            };
+            let ResolveResult::Resolved(symbol) = path.resolution else {
+                break;
+            };
+            let Some(next) = bindings.get(&symbol) else {
+                break;
+            };
+            id = *next;
+        }
+        id
+    };
+    let constructor = |id: HirExprId| {
+        let HirExpr::Call { callee, args, .. } = &hir.exprs[id] else {
+            return None;
+        };
+        let HirExpr::Path(path) = &hir.exprs[*callee] else {
+            return None;
+        };
+        let ResolveResult::Resolved(symbol) = path.resolution else {
+            return None;
+        };
+        let [arg] = args.as_slice() else { return None };
+        let kind = etas_types::facts::enums::standard_limit_constructor(hir, standard, symbol)?;
+        Some((kind, resolve(argument_expr(arg))))
+    };
     let mut diagnostics = Vec::new();
-    for (_, expr) in hir.exprs.iter() {
+    for (id, expr) in hir.exprs.iter() {
         let HirExpr::Call { callee, args, .. } = expr else {
             continue;
         };
-        let HirExpr::Path(path) = &hir.exprs[*callee] else {
-            continue;
-        };
-        let ResolveResult::Resolved(symbol) = path.resolution else {
-            continue;
-        };
-        if etas_types::facts::enums::standard_limit_constructor(hir, standard, symbol)
-            != Some(etas_std::StdLimitKind::Concurrency)
+        if let Some((StdLimitKind::Concurrency, value)) = constructor(id)
+            && let HirExpr::Literal(etas_hir::HirLiteral::Int { text, span }) = &hir.exprs[value]
+            && let Ok(value) =
+                etas_types::checked_integer_literal(text, etas_types::PrimitiveType::USize)
+            && (value.magnitude == 0
+                || value.magnitude > u128::from(etas_std::intrinsic::task::MAX_CONCURRENCY))
         {
-            continue;
+            diagnostics.push(invalid_limit(*span, value.magnitude));
         }
-        let [HirArg::Positional(value) | HirArg::Named { value, .. }] = args.as_slice() else {
-            continue;
-        };
-        let HirExpr::Literal(etas_hir::HirLiteral::Int { text, span }) = &hir.exprs[*value] else {
-            continue;
-        };
-        let Ok(value) = etas_types::checked_integer_literal(text, etas_types::PrimitiveType::USize)
+
+        // Only a resolved standard combinator gives Iterations its task-specific
+        // meaning. The same value is legal in a loop or a user-defined API.
+        let Some(path) = types
+            .library_flow_calls
+            .get(&id)
+            .and_then(|call| standard.symbol(call.symbol))
+            .map(|symbol| symbol.qualified_path.as_slice())
+            .or_else(|| {
+                types
+                    .std_intrinsic_calls
+                    .get(&id)
+                    .map(|call| call.qualified_path.as_slice())
+            })
+            .or_else(|| {
+                // A single-overload SDK flow can use ordinary direct-call
+                // facts instead of the overload-specific library call table.
+                let symbol = etas_types::source_execution::callable_symbol(hir, *callee)?;
+                let path = hir.declaration_path(symbol)?;
+                standard
+                    .lookup_qualified(&path)
+                    .map(|flow| flow.qualified_path.as_slice())
+            })
         else {
             continue;
         };
-        if value.magnitude == 0
-            || value.magnitude > u128::from(etas_std::intrinsic::task::MAX_CONCURRENCY)
-        {
-            diagnostics.push(invalid_limit(*span, value.magnitude));
+        let [root, module, name] = path else { continue };
+        if root != "std" || module != "task" {
+            continue;
+        }
+        let (input, index) = match name.as_str() {
+            "join" | "try_join" | "collect" | "race" => ("jobs", 1),
+            "map_concurrent" | "map_concurrent_collect" => ("values", 2),
+            _ => continue,
+        };
+        let argument = |index: usize, label: &str| {
+            args.iter().enumerate().find_map(|(i, arg)| match arg {
+                HirArg::Positional(value) if i == index => Some(resolve(*value)),
+                HirArg::Named { name, value, .. } if name == label => Some(resolve(*value)),
+                _ => None,
+            })
+        };
+        let empty = argument(0, input).is_some_and(|arg| match &hir.exprs[arg] {
+            HirExpr::EmptySequence { .. } => true,
+            HirExpr::Array { elems, .. } | HirExpr::Tuple { elems, .. } => elems.is_empty(),
+            _ => false,
+        });
+        if empty && input == "jobs" {
+            groups.empty_job_arrays.insert(id);
+        }
+        let Some(limits) = argument(index, "limits") else {
+            continue;
+        };
+        let HirExpr::Array { elems, .. } = &hir.exprs[limits] else {
+            continue;
+        };
+        for element in elems {
+            let element = resolve(*element);
+            match constructor(element) {
+                Some((StdLimitKind::Iterations, value)) => {
+                    if matches!(hir.exprs[value], HirExpr::Literal(_)) {
+                        diagnostics.push(etas_core::Diagnostic::effect_check(
+                            etas_core::EffectDiagnosticCode::MissingOrInvalidLimit,
+                            call_span(hir, element),
+                            "Iterations is a loop-only bound and cannot limit a task group",
+                        ));
+                    }
+                }
+                Some((StdLimitKind::Concurrency, _)) | None => {}
+                Some((kind, _)) if !empty => {
+                    groups.group_budgets.entry(id).or_insert(kind);
+                }
+                _ => {}
+            }
         }
     }
     diagnostics

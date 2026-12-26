@@ -3,7 +3,7 @@ use etas_frontend::{Frontend, ProjectInput, SourceInput};
 
 fn check(source: &str) -> etas_frontend::ProjectOutput {
     Frontend.check_project(ProjectInput::single_source(SourceInput::anonymous(
-        format!("module main; import std.compiler.{{AgentDef, CompileError, compile}}; effect Echo {{ action value<T>(payload: T) -> T; }} {source}"),
+        format!("module main; import std.effects.Code; import std.compiler.{{AgentDef, CompileError, compile}}; effect Echo {{ action value<T>(payload: T) -> T; }} {source}"),
     )))
 }
 
@@ -12,6 +12,44 @@ fn accepted(source: &str) {
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let checked = output.checked.unwrap();
     assert!(checked.types.deferred_handler_instantiations.is_empty());
+}
+
+#[test]
+fn a_deferred_callback_row_follows_an_immutable_nominal_receiver() {
+    let source = r#"
+type Token;
+public type Carrier<T, effect E> = { private token: Token };
+effect State {
+    @default_handler
+    action<T, effect E> create(f: () -> T ![E]) -> Carrier<T, ![E]> ![];
+    @default_handler
+    action<T, effect E> load(source: Carrier<T, ![E]>) -> T ![E];
+}
+flow make<T, effect E>(f: () -> T ![E]) -> Carrier<T, ![E]> ![] {
+    return perform State::create(f);
+}
+impl<T, effect E> Carrier<T, ![E]> {
+    public flow next(self) -> T ![E] { return perform State::load(self); }
+    public flow forward(self) -> Carrier<T, ![E]> ![] { return self; }
+}
+flow fail() -> i32 ![Error<string>] { return perform Error::raise<string>("expected"); }
+flow main() -> i32 ![] {
+    let source = make<i32>(() => 42);
+    let alias = source.forward();
+    return alias.next();
+}
+"#;
+    accepted(source);
+    let rejected = check(&source.replace("() => 42", "() => fail()"));
+    assert!(rejected.checked.is_none());
+    assert!(
+        rejected.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code
+                == DiagnosticCode::Effect(etas_core::EffectDiagnosticCode::EffectOutsideDeclaredRow)
+        }),
+        "{:?}",
+        rejected.diagnostics
+    );
 }
 
 #[test]
@@ -293,6 +331,7 @@ fn overloaded_wrappers_validate_annotated_payloads_against_every_selected_reques
         let source = format!(
             r#"
 module main;
+import std.effects.Code;
 import std.compiler.{{AgentDef, CallableDef, CheckReport, CompileError}};
 alias Task = (i32) -> i32 ![];
 agent Worker(value: i32) -> i32 ![] {{ return value + 1; }}

@@ -39,6 +39,36 @@ fn constant_concurrency_budget_rejects_values_outside_the_shared_ceiling() {
 }
 
 #[test]
+fn task_limit_constants_follow_immutable_bindings_only() {
+    let invalid = check(
+        r#"
+import std.runtime.limits.Concurrency;
+flow main() -> unit { let n: usize = 0; let cap = Concurrency(n); }
+"#,
+    );
+    assert!(
+        invalid.diagnostics.iter().any(|diagnostic| diagnostic.code
+            == etas_core::DiagnosticCode::Effect(
+                etas_core::EffectDiagnosticCode::MissingOrInvalidLimit
+            )),
+        "{:?}",
+        invalid.diagnostics
+    );
+    let dynamic = check(
+        r#"
+import std.runtime.limits.{Concurrency, Iterations};
+flow main() -> unit {
+    var n: usize = 0;
+    n = 1;
+    let cap = Concurrency(n);
+    let loop_limit = Iterations(2);
+}
+"#,
+    );
+    assert!(dynamic.diagnostics.is_empty(), "{:?}", dynamic.diagnostics);
+}
+
+#[test]
 fn independent_task_branches_are_planned_concurrently() {
     let output = check(
         r#"
@@ -344,6 +374,7 @@ fn package_cpu_callable_keeps_its_definition_owner() {
 fn memory_tasks_publish_runtime_key_selectors() {
     let output = check(
         r#"
+import std.memory.{MemoryRegion, Store};
 import std.task.{map_concurrent, run, Scheduler};
 alias Schema = MemoryRegion<{ Papers: Store<string, string> }>;
 let Memory = std.memory.region<Schema>(stable_id = "resources", store = "test");
@@ -383,6 +414,7 @@ flow main() -> unit {
 fn task_owner_resource_plan_excludes_children_and_non_memory_host_calls() {
     let output = check(
         r#"
+import std.memory.{MemoryRegion, Store};
 import std.io.read_line;
 import std.task.{run, start, Scheduler};
 alias Schema = MemoryRegion<{ Values: Store<string, i32> }>;
@@ -428,6 +460,7 @@ flow main() -> i32 {
 fn dynamic_memory_keys_publish_a_store_wide_resource_guard() {
     let output = check(
         r#"
+import std.memory.{MemoryRegion, Store};
 import std.io.read_line;
 import std.task.{run, start, Scheduler};
 import std.text.from_i32;
@@ -472,6 +505,7 @@ flow main() -> i32 {
 fn collector_resource_plans_cover_insert_nested_calls_and_non_memory_perform() {
     let output = check(
         r#"
+import std.memory.{MemoryRegion, Store};
 import std.io.read_line;
 import std.task.{run, start, Scheduler};
 alias Schema = MemoryRegion<{ Values: Store<string, string> }>;
@@ -513,6 +547,7 @@ flow main() -> i32 {
 fn resource_scanner_visits_match_arms_and_handler_owned_task_bodies() {
     let output = check(
         r#"
+import std.memory.{MemoryRegion, Store};
 import std.task.{run, start, Scheduler};
 effect Register { action job() -> unit; }
 alias Schema = MemoryRegion<{ Values: Store<string, string> }>;
@@ -560,6 +595,7 @@ flow main() -> i32 {
 fn inherited_memory_handlers_keep_the_opaque_fallback() {
     let output = check(
         r#"
+import std.memory.{MemoryRegion, Store};
 import std.task.{run, start, Scheduler};
 effect Publish { action value() -> unit; }
 alias Schema = MemoryRegion<{ Values: Store<string, string> }>;
@@ -590,6 +626,7 @@ flow main() -> i32 {
 fn source_tools_and_memory_free_inference_have_resource_plans() {
     let output = check(
         r#"
+import std.memory.{MemoryConflict, MemoryRegion, StorageError, Store};
 alias Schema = MemoryRegion<{ Values: Store<string, string> }>;
 let Memory = std.memory.region<Schema>(stable_id = "tool-memory", store = "test");
 tool save(value: string) -> unit ![Memory, Error<StorageError>, Error<MemoryConflict>] {
@@ -680,7 +717,7 @@ flow one() -> i32 ![Error<i32>] {{
     return 1;
 }}
 flow other() -> i32 ![Error<i32>] {{ return perform Error<i32>::raise(2); }}
-flow main() -> {output_type} ![Error<i32>] {{
+flow main() -> {output_type} ![Error<i32>, Error<std.task.TaskError>, Error<BudgetExceeded>] {{
     return run((scheduler: Scheduler) => {{ return {invocation}([one, other]); }});
 }}
 "#
@@ -733,4 +770,19 @@ flow main() -> unit {{
         assert_eq!(scope.branches[0].shape, TaskBranchShape::MapperInvocation);
         assert_eq!(scope.decision, SchedulingDecision::Serialize);
     }
+}
+
+#[test]
+fn a_unique_typed_callback_error_can_bind_the_captured_family() {
+    let output = check(
+        r#"
+flow capture<T, X, effect E>(job: () -> T ![Error<X>, E]) -> Result<T, X> ![E] {
+    return job()?;
+}
+flow fail() -> i32 ![Error<string>] { return perform Error::raise<string>("bad"); }
+flow main() -> bool { return capture(fail).is_err(); }
+"#,
+    );
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+    assert!(output.checked.is_some());
 }

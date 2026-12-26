@@ -97,6 +97,7 @@ pub(crate) fn run_with_checkpoint<E>(
         return Ok(());
     }
     crate::pipeline::signature::validate::flow_spec_satisfaction::validate_materialized_callable_signatures(ctx);
+    crate::pipeline::signature::validate::annotations::validate_test_outputs(ctx, true);
     for item in inferred {
         checkpoint()?;
         let Some(ItemSignature::Flow(signature)) = ctx.signature_facts.item_signatures.get(&item)

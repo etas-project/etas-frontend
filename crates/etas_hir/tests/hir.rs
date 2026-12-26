@@ -524,6 +524,7 @@ impl<'view, 'hir> HirVisitor<'view, 'hir> for RecordingVisitor {
 fn lowers_specs_effect_params_and_effect_row_tail() {
     let hir = lower(
         r#"
+import std.agent.schema.ResponseDecode;
 spec ByteStream;
 type TlsStream = string;
 spec Region;

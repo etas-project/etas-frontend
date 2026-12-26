@@ -530,6 +530,16 @@ pub(super) fn execution_role_diagnostics(
             }
             continue;
         }
+        if let etas_std::StdExecutionRole::StreamCursor(op) = role {
+            if !execution::cursor_signature_matches(types, item, *op) {
+                diagnostics.push(etas_core::Diagnostic::type_check(
+                    etas_core::TypeDiagnosticCode::TypeMismatch,
+                    *span,
+                    format!("invalid pull cursor signature for {}", role.role()),
+                ));
+            }
+            continue;
+        }
         if *role == etas_std::StdExecutionRole::ReadScopeEnter {
             if !execution::read_scope_signature_matches(types, item) {
                 diagnostics.push(etas_core::Diagnostic::type_check(

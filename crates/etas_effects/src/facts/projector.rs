@@ -282,7 +282,7 @@ fn materialize_task_calls(
             }
             crate::TaskCallKind::Run if source_transfer.is_some() => argument_at(1),
             crate::TaskCallKind::Run | crate::TaskCallKind::Start => argument_at(0),
-            crate::TaskCallKind::MapConcurrent => call_arguments(hir, *call).last().copied(),
+            crate::TaskCallKind::MapConcurrent => argument_at(1),
             _ => None,
         };
         let owner_scope = match kind {
@@ -408,7 +408,7 @@ fn task_call_effects(
         | crate::TaskCallKind::Collect
         | crate::TaskCallKind::Race => args.get(..1).unwrap_or_default(),
         crate::TaskCallKind::Park => args.get(1..2).unwrap_or_default(),
-        crate::TaskCallKind::MapConcurrent => args.as_slice(),
+        crate::TaskCallKind::MapConcurrent => args.get(1..2).unwrap_or_default(),
         crate::TaskCallKind::Requeue => &[],
     };
     let mut effects = EffectRow::empty();

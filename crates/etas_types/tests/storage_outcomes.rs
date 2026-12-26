@@ -13,6 +13,7 @@ fn check(source: &str) -> etas_types::TypeOutput {
 fn storage_outcome_constructors_preserve_their_enum_and_generic_identity() {
     let output = check(
         r#"
+import std.memory.{ConfirmedOutcome, ReconcileResult, WriteOutcome};
 flow classify(value: WriteOutcome<string, i32>) -> string {
     return match value {
         WriteOutcome::Committed(receipt) => receipt,
@@ -51,7 +52,9 @@ fn storage_confirmation_rejects_uncertain_or_wrong_generic_outcomes() {
         "flow bad(v: MemoryTombstone) -> WriteCondition { return Match(v); }",
         "flow bad(v: MemoryTombstone) -> MemoryWriteChange { return MemoryWriteChange::Written(v); }",
     ] {
-        let output = check(source);
+        let output = check(&format!(
+            "import std.memory.{{ConfirmedOutcome, MemoryTombstone, MemoryVersion, MemoryWriteChange, ReconcileResult, WriteCondition, WriteOutcome}}; {source}"
+        ));
         assert!(
             !output.diagnostics.is_empty(),
             "invalid outcome accepted: {source}"

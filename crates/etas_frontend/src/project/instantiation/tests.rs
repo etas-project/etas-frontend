@@ -252,7 +252,7 @@ fn a_wrong_kind_argument_is_not_an_open_template() {
     };
     assert!(
         instance
-            .bindings(Some(&signature))
+            .bindings(Some(&signature), &[])
             .unwrap_err()
             .contains("kind")
     );

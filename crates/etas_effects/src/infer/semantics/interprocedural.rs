@@ -178,6 +178,24 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
                 {
                     let mut summary = EffectSummary::local();
                     let outcome = match role {
+                        etas_std::StdExecutionRole::StreamCursor(_) => {
+                            summary = self
+                                .summary_for_item_signature(item, span)
+                                .expect("checked cursor signature");
+                            summary.require_runtime(crate::RuntimeRequirementReason::Stream);
+                            summary.determinism = crate::Determinism::NonDeterministic;
+                            summary.independent_determinism =
+                                Some(crate::Determinism::NonDeterministic);
+                            let etas_types::ItemSignature::Flow(signature) =
+                                &self.types.facts.item_signatures[&item]
+                            else {
+                                unreachable!()
+                            };
+                            crate::CallableOutcome::Returned {
+                                ty: signature.output,
+                                observation: crate::ReturnObservation::Any,
+                            }
+                        }
                         etas_std::StdExecutionRole::ChannelCreate
                         | etas_std::StdExecutionRole::ChannelLoad
                         | etas_std::StdExecutionRole::ChannelCommit

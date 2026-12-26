@@ -139,6 +139,7 @@ pub(super) fn relocate(
             .signature
             .generic_params
             .iter()
+            .chain(&import.declaration.owner_params)
             .filter(|p| p.kind == CallableGenericParamKind::Effect)
             .map(|p| (p.name.clone(), p.name.clone()))
             .collect::<HashMap<_, _>>();
@@ -166,7 +167,7 @@ pub(super) fn relocate(
                 &contract.public_row,
                 &source.effect_registry,
                 Some(&declaration.signature),
-                std::iter::empty(),
+                effect_parameters.keys().cloned(),
             )?);
         }
         let source_effects = declaration.signature.effects.clone();

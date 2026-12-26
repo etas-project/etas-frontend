@@ -3309,6 +3309,7 @@ fn check_program_materializes_standard_error_raise_action() {
         etas_core::SourceId(0),
         None,
         r#"
+import std.runtime.error.ValidationError;
 flow main(err: ValidationError) -> never ![Error<ValidationError>] {
     perform Error<ValidationError>::raise(err);
 }
@@ -3481,6 +3482,7 @@ fn check_program_records_stable_path_memory_action_args() {
         None,
         r#"
 module app.main;
+import std.memory.{MemoryRegion, Store};
 
 alias ProjectMemorySchema = MemoryRegion<{
   Papers: Store<string, string>,
@@ -3568,6 +3570,7 @@ fn check_program_treats_registry_declared_memory_selection_limit_as_pure_support
         None,
         r#"
 module app.main;
+import std.memory.{MemoryRegion, Store};
 
 alias ProjectMemorySchema = MemoryRegion<{
   Papers: Store<string, string>,
@@ -3623,11 +3626,12 @@ flow main() -> unit ![Memory::read<ProjectMemory>]
 }
 
 #[test]
-fn check_program_maps_store_upsert_to_memory_read_and_write_actions() {
+fn check_program_maps_store_upsert_to_only_memory_write() {
     let parsed = etas_syntax::parse_program(etas_core::SourceFile::new(
         etas_core::SourceId(0),
         None,
         r#"
+import std.memory.{MemoryRegion, Store};
 alias ProjectMemorySchema = MemoryRegion<{
   Papers: Store<string, string>
 }>;
@@ -3638,7 +3642,7 @@ let ProjectMemory =
     store = "project-main"
   );
 
-flow main() -> unit ![Memory::read<ProjectMemory>, Memory::write<ProjectMemory>]
+flow main() -> unit ![Memory::write<ProjectMemory>]
 {
   ProjectMemory.Papers.upsert("paper-1", "draft");
   return;
@@ -3658,20 +3662,18 @@ flow main() -> unit ![Memory::read<ProjectMemory>, Memory::write<ProjectMemory>]
         .item_effects
         .get(&main)
         .expect("main should have effect facts");
-    for expected in [MEMORY_READ_ACTION, MEMORY_WRITE_ACTION] {
-        assert!(
-            summary
-                .requested_actions
-                .effects
-                .iter()
-                .any(|effect| matches!(
-                    effect,
-                    Effect::AppliedAction(action)
-                        if action.action.action == expected
-                )),
-            "Store.upsert should request checked Memory.read and Memory.write actions: {summary:?}"
-        );
-    }
+    assert_eq!(summary.requested_actions.effects.iter().count(), 1);
+    assert!(
+        summary
+            .requested_actions
+            .effects
+            .iter()
+            .any(|effect| matches!(
+                effect,
+                Effect::AppliedAction(action) if action.action.action == MEMORY_WRITE_ACTION
+            )),
+        "Store.upsert must only request Memory.write: {summary:?}"
+    );
 }
 
 #[test]
@@ -3680,6 +3682,7 @@ fn check_program_treats_memory_transaction_support_types_as_local_only() {
         etas_core::SourceId(0),
         None,
         r#"
+import std.memory.{MemoryConflict, MemoryTransaction, MemoryVersion};
 flow main(
   transaction: MemoryTransaction,
   version: MemoryVersion,
@@ -3718,6 +3721,7 @@ fn check_program_rejects_missing_memory_place_fact_instead_of_empty_memory_summa
         None,
         r#"
 module app.main;
+import std.memory.{MemoryRegion, Store};
 
 alias ProjectMemorySchema = MemoryRegion<{
   Papers: Store<string, string>,
@@ -3785,6 +3789,7 @@ fn check_program_rejects_store_method_without_receiver_type_fact() {
         None,
         r#"
 module app.main;
+import std.memory.{MemoryRegion, Store};
 
 alias ProjectMemorySchema = MemoryRegion<{
   Papers: Store<string, string>,
@@ -3856,7 +3861,7 @@ fn check_program_rejects_std_memory_wrapper_without_receiver_arg() {
         r#"
 module app.main;
 
-import std.memory.{get};
+import std.memory.{MemoryRegion, Store, get};
 
 alias ProjectMemorySchema = MemoryRegion<{
   Papers: Store<string, string>,
@@ -3925,7 +3930,7 @@ fn check_program_rejects_unresolved_std_intrinsic_path_without_text_fallback() {
         r#"
 module app.main;
 
-import std.memory.{get};
+import std.memory.{MemoryRegion, Store, get};
 
 alias ProjectMemorySchema = MemoryRegion<{
   Papers: Store<string, string>,
@@ -5075,6 +5080,7 @@ fn check_program_materializes_std_command_wrapper_sandbox_action_parameter() {
         etas_core::SourceId(0),
         None,
         r#"
+import std.host.sandbox.DefaultCommandSandbox;
 import std.host.command.{Command, CommandResult, run};
 
 flow main(cmd: Command) -> CommandResult ![Command::run<DefaultCommandSandbox>]
@@ -5120,6 +5126,7 @@ fn check_program_rejects_runtime_sandbox_selector_in_declared_effect_row() {
         etas_core::SourceId(0),
         None,
         r#"
+import std.host.sandbox.SandboxProfile;
 import std.host.command.{Command, CommandResult, run};
 
 flow main(cmd: Command, sandbox: SandboxProfile) -> CommandResult ![Command::run<sandbox>]
@@ -7979,10 +7986,11 @@ fn check_program_treats_registry_declared_session_policy_constructors_as_pure_su
         etas_core::SourceId(0),
         None,
         r#"
+import std.agent.session.{ContextPolicy, RetentionPolicy};
 flow main(limit: Limit) -> unit ![] {
-    let recent: ContextPolicy = LastTurns(8);
-    let summarized: ContextPolicy = SummaryPlusRecent(4);
-    let retention: RetentionPolicy = Days(90);
+    let recent: ContextPolicy = std.agent.session.ContextPolicy::LastTurns(8);
+    let summarized: ContextPolicy = std.agent.session.ContextPolicy::SummaryPlusRecent(4);
+    let retention: RetentionPolicy = std.agent.session.RetentionPolicy::Days(90);
     return;
 }
 "#,
@@ -8021,6 +8029,7 @@ fn check_program_treats_session_config_continue_or_new_as_pure_support() {
         etas_core::SourceId(0),
         None,
         r#"
+import std.agent.session.SessionConfig;
 flow main(ticket: string) -> SessionConfig ![] {
     return SessionConfig::continue_or_new(ticket);
 }
@@ -8060,6 +8069,7 @@ fn check_program_records_conversation_load_memory_read_action() {
         etas_core::SourceId(0),
         None,
         r#"
+import std.agent.session.{Conversation, SessionConfig, SessionId};
 flow main(ticket: string) -> Conversation ![Memory::read<SessionId>] {
     let session = SessionConfig::continue_or_new(ticket);
     return Conversation::load(session);

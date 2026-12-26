@@ -86,16 +86,30 @@ impl EffectSemantics<'_> {
         let scope = CallableValueScope::Value(value);
         let mut generics = std::collections::BTreeMap::new();
         for (position, parameter) in graph.owner_params.iter().enumerate() {
-            let argument = owner_bindings
-                .get(&parameter.subject)
-                .ok_or_else(|| invalid("external method owner argument is missing"))?;
+            let argument = match parameter.kind {
+                etas_types::CallableGenericParamKind::Type => CallableGenericValue::Type(
+                    *owner_bindings
+                        .get(&parameter.subject)
+                        .ok_or_else(|| invalid("external method owner argument is missing"))?,
+                ),
+                etas_types::CallableGenericParamKind::Effect => CallableGenericValue::EffectRow(
+                    arguments
+                        .1
+                        .iter()
+                        .find(|(name, _)| name == &parameter.name)
+                        .map(|(_, row)| row.clone())
+                        .ok_or_else(|| {
+                            invalid("external method owner effect argument is missing")
+                        })?,
+                ),
+            };
             generics.insert(
                 CallableGenericParameter::Graph {
                     graph: graph.graph_key,
                     scope: CallableValueScope::Root,
                     position: position as u32,
                 },
-                CallableGenericValue::Type(*argument),
+                argument,
             );
         }
         for (position, parameter) in signature.generic_params.iter().enumerate() {

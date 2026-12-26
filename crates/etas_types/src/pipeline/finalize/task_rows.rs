@@ -39,7 +39,35 @@ pub fn refine_task_value_rows(
     refine_task_value_rows_with_changes(hir, output, solved).map(|changes| !changes.is_empty())
 }
 
-/// Publish solved task-result rows along their checked local value bindings.
+/// A nominal value may carry one declared effect-row argument, represented
+/// by a handler type. Never infer row semantics from an ordinary type slot.
+pub fn value_row<'a>(
+    store: &'a crate::TypeStore,
+    facts: &crate::TypeFacts,
+    ty: TypeId,
+) -> Option<&'a EffectRowRef> {
+    if let Some(task) = crate::source_execution::task(store, &facts.known_std_types, ty) {
+        return Some(task.effects);
+    }
+    let Type::Applied { constructor, args } = store.get(ty)? else {
+        return None;
+    };
+    let params = facts.type_generics.get(&TypeId(constructor.0))?;
+    let mut rows = params
+        .iter()
+        .zip(args)
+        .filter(|(param, _)| param.kind == CallableGenericParamKind::Effect);
+    let (_, argument) = rows.next()?;
+    if params.len() != args.len() || rows.next().is_some() {
+        return None;
+    }
+    let Type::Handler(row) = store.get(*argument)? else {
+        return None;
+    };
+    Some(&row.handled)
+}
+
+/// Publish solved result rows along their checked local value bindings.
 /// A template TypeId may be shared by different starts; refinements therefore
 /// belong to expressions and symbols, never a global `E` or TypeId replacement.
 pub fn refine_task_value_rows_with_changes(
@@ -49,14 +77,16 @@ pub fn refine_task_value_rows_with_changes(
 ) -> Result<TaskRowChanges, String> {
     let mut changes = TaskRowChanges::default();
     if !output.facts.generic_instantiations.keys().any(|call| {
-        output.facts.expr_types.get(call).is_some_and(|ty| {
-            crate::source_execution::task(&output.store, &output.facts.known_std_types, *ty)
-                .is_some()
-        })
+        output
+            .facts
+            .expr_types
+            .get(call)
+            .is_some_and(|ty| value_row(&output.store, &output.facts, *ty).is_some())
     }) {
         return Ok(changes);
     }
-    let known = output.facts.known_std_types.clone();
+    let declarations = &output.facts;
+    let known = &declarations.known_std_types;
     let mut next = output.clone();
     let mut interner = crate::TypeInterner::from_store(next.store.as_ref().clone());
     let facts = Arc::make_mut(&mut next.facts);
@@ -76,8 +106,7 @@ pub fn refine_task_value_rows_with_changes(
             let Some(&old) = facts.expr_types.get(call) else {
                 continue;
             };
-            if !crate::source_execution::task(interner.store(), &known, old)
-                .is_some_and(|task| task.effects.tail.is_some())
+            if !value_row(interner.store(), declarations, old).is_some_and(|row| row.tail.is_some())
             {
                 continue;
             }
@@ -95,11 +124,11 @@ pub fn refine_task_value_rows_with_changes(
                 .with_effect_arguments(&rows)
                 .substitute(old)
                 .map_err(|error| error.to_string())?;
-            if crate::source_execution::task(interner.store(), &known, ty)
-                .is_some_and(|task| task.effects.tail.is_none())
+            if value_row(interner.store(), declarations, ty).is_some_and(|row| row.tail.is_none())
                 && ty != old
             {
-                changes.payload_abi_changed |= !task_refines(interner.store(), &known, old, ty);
+                changes.payload_abi_changed |=
+                    !value_refines(interner.store(), declarations, old, ty);
                 changes.expressions.insert(*call, (old, ty));
                 facts.expr_types.insert(*call, ty);
                 changed = true;
@@ -120,8 +149,8 @@ pub fn refine_task_value_rows_with_changes(
                 let Some(&ty) = facts.expr_types.get(&source) else {
                     continue;
                 };
-                if !crate::source_execution::task(interner.store(), &known, ty)
-                    .is_some_and(|task| task.effects.tail.is_none())
+                if !value_row(interner.store(), declarations, ty)
+                    .is_some_and(|row| row.tail.is_none())
                 {
                     continue;
                 }
@@ -129,7 +158,7 @@ pub fn refine_task_value_rows_with_changes(
                     ty: old,
                     mutable: false,
                 }) = facts.symbol_types.get_mut(&symbol.id)
-                    && task_refines(interner.store(), &known, *old, ty)
+                    && value_refines(interner.store(), declarations, *old, ty)
                 {
                     changes.locals.insert(symbol.id, (*old, ty));
                     *old = ty;
@@ -147,7 +176,7 @@ pub fn refine_task_value_rows_with_changes(
                 let Some(old) = facts.expr_types.get_mut(&expr) else {
                     continue;
                 };
-                if task_refines(interner.store(), &known, *old, *ty) {
+                if value_refines(interner.store(), declarations, *old, *ty) {
                     changes.expressions.insert(expr, (*old, *ty));
                     *old = *ty;
                     local_change = true;
@@ -165,15 +194,36 @@ pub fn refine_task_value_rows_with_changes(
             // A producer may already have its final row before this pass.
             // Its action consumers still need their own declaration binders
             // solved from that closed Task value.
-            if !args.iter().any(|expr| {
-                facts.expr_types.get(expr).is_some_and(|ty| {
-                    crate::source_execution::task(interner.store(), &known, *ty)
-                        .is_some_and(|task| task.effects.tail.is_none())
+            let receiver = facts.checked_method_calls.get(&call).and_then(|method| {
+                let slot = method.receiver.value_slot()? as usize;
+                let actual = *facts.expr_types.get(args.get(slot)?)?;
+                if crate::source_execution::task(interner.store(), known, actual).is_some()
+                    || value_row(interner.store(), declarations, actual)?
+                        .tail
+                        .is_some()
+                {
+                    return None;
+                }
+                let declaration = facts
+                    .methods
+                    .declaration(&method.target, &method.evidence)?;
+                declaration
+                    .owner_params
+                    .iter()
+                    .any(|param| param.kind == CallableGenericParamKind::Effect)
+                    .then_some((slot, actual, declaration))
+            });
+            if receiver.is_none()
+                && !args.iter().any(|expr| {
+                    facts.expr_types.get(expr).is_some_and(|ty| {
+                        crate::source_execution::task(interner.store(), known, *ty)
+                            .is_some_and(|task| task.effects.tail.is_none())
+                    })
                 })
-            }) {
+            {
                 continue;
             }
-            let pairs = signature
+            let mut pairs = signature
                 .params
                 .iter()
                 .copied()
@@ -185,9 +235,19 @@ pub fn refine_task_value_rows_with_changes(
             if pairs.len() != signature.params.len() {
                 return Err("task row refinement lost its checked argument ABI".into());
             }
+            // Re-infer the impl row from the original receiver contract,
+            // not a provisional callee label retained by an earlier call.
+            if let Some((slot, actual, declaration)) = receiver {
+                pairs[slot] = (declaration.receiver_type, actual);
+            }
             let params = signature
                 .generic_params
                 .iter()
+                .chain(
+                    receiver
+                        .into_iter()
+                        .flat_map(|(_, _, method)| &method.owner_params),
+                )
                 .filter(|param| param.kind == CallableGenericParamKind::Effect)
                 .map(|param| param.name.clone())
                 .collect::<Vec<_>>();
@@ -214,7 +274,7 @@ pub fn refine_task_value_rows_with_changes(
                 &mut rows,
             );
             if inference.iter().any(|value| !value.matches) {
-                return Err("refined task row conflicts with its checked call contract".into());
+                return Err("refined effect row conflicts with its checked call contract".into());
             }
             let deferred = inference
                 .iter()
@@ -284,7 +344,7 @@ pub fn refine_task_value_rows_with_changes(
                     }
                     changes.payload_abi_changed |= old.params.len() != signature.params.len()
                         || abi(old).zip(abi(&signature)).any(|(old, new)| {
-                            old != new && !task_refines(interner.store(), &known, old, new)
+                            old != new && !value_refines(interner.store(), declarations, old, new)
                         });
                 }
             };
@@ -294,6 +354,9 @@ pub fn refine_task_value_rows_with_changes(
             } else if let Some(method) = facts.checked_method_calls.get_mut(&call) {
                 record_signature(&method.signature);
                 method.signature = signature;
+                if let Some((_, actual, _)) = receiver {
+                    method.receiver_type = actual;
+                }
                 method.instantiation.effect_row_bindings = fact.effect_row_bindings.clone();
                 method.instantiation.deferred_effect_row_obligations =
                     fact.deferred_effect_row_obligations.clone();
@@ -319,12 +382,39 @@ pub fn refine_task_value_rows_with_changes(
     Ok(changes)
 }
 
-fn task_refines(
+fn value_refines(
     store: &crate::TypeStore,
-    known: &crate::KnownStdTypes,
+    facts: &crate::TypeFacts,
     old: TypeId,
     new: TypeId,
 ) -> bool {
+    if old == new {
+        return false;
+    }
+    let known = &facts.known_std_types;
+    if let (
+        Some(Type::Applied {
+            constructor: a,
+            args: left,
+        }),
+        Some(Type::Applied {
+            constructor: b,
+            args: right,
+        }),
+    ) = (store.get(old), store.get(new))
+        && a == b
+        && known.execution.task != Some(TypeId(a.0))
+        && let Some(params) = facts.type_generics.get(&TypeId(a.0))
+    {
+        return value_row(store, facts, old).is_some_and(|row| row.tail.is_some())
+            && value_row(store, facts, new).is_some_and(|row| row.tail.is_none())
+            && params
+                .iter()
+                .zip(left.iter().zip(right))
+                .all(|(param, (before, after))| {
+                    param.kind == CallableGenericParamKind::Effect || before == after
+                });
+    }
     if matches!(store.get(old), Some(Type::Task(_)))
         != matches!(store.get(new), Some(Type::Task(_)))
     {

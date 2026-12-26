@@ -459,6 +459,7 @@ fn static_resources_are_checked_data_not_runtime_body_dependencies() {
     use etas_frontend::{CheckRequest, CheckScope, FrontendSession};
     let source = r#"
 module app.main;
+import std.memory.{MemoryRegion, Store};
 alias Schema = MemoryRegion<{ Entries: Store<string, string> }>;
 let Data = std.memory.region<Schema>(stable_id = "checked-region", store = "checked-store");
 flow main() -> unit { let value = Data.Entries.get("key"); return; }

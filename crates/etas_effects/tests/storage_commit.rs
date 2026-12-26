@@ -8,7 +8,7 @@ use etas_types::EffectArgRef;
 fn intent_commit_and_reconcile_keep_exact_resource_and_storage_error_effects() {
     let source = r#"
 module app.main;
-import std.memory.{prepare_put, commit, reconcile, operation_ref, Any};
+import std.memory.{Any, MemoryRegion, MemoryWriteIntent, MemoryWriteReceipt, MemoryWriteRejection, Store, WriteOutcome, commit, operation_ref, prepare_put, reconcile};
 alias Schema = MemoryRegion<{ Items: Store<string, string> }>;
 let Region = std.memory.region<Schema>(stable_id = "receipt-effects", store = "test");
 flow prepare(store: Store<string, string>) -> MemoryWriteIntent<string, string> {

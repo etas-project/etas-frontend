@@ -5,6 +5,57 @@ use super::{engine::EffectSemantics, specialize::EffectSpecializationError};
 use crate::infer::unit::EffectUnit;
 
 impl EffectSemantics<'_> {
+    /// A consuming cursor invokes its callback immediately. The imported
+    /// signature has a single open tail, but the applied method environment
+    /// retains both the receiver row and the inferred callback row.
+    pub(super) fn specialize_source_iteration(
+        &self,
+        call: HirExprId,
+        source: crate::MetadataCallableSource,
+        mut summary: crate::EffectSummary,
+    ) -> Result<crate::EffectSummary, EffectSpecializationError> {
+        let Some(MethodTarget::External { identity }) = self
+            .types
+            .facts
+            .checked_method_calls
+            .get(&call)
+            .map(|method| &method.target)
+        else {
+            return Ok(summary);
+        };
+        let owner = identity.implementation();
+        if !matches!(identity.name(), "fold" | "for_each") || owner.selected_spec().is_some() {
+            return Ok(summary);
+        }
+        let path = ["std", "stream", "Source"];
+        let subject = self
+            .std_registry
+            .lookup_type_dependency(&path)
+            .and_then(|symbol| self.std_registry.declaration_key(symbol.id))
+            .or_else(|| {
+                self.types
+                    .facts
+                    .reflection_declaration_identities
+                    .get(path.map(str::to_owned).as_slice())
+            });
+        if !subject.is_some_and(|key| owner.subject() == key && owner.package() == key.package()) {
+            return Ok(summary);
+        }
+        let (_, rows) = self.metadata_environment_generics(source)?;
+        for (_, row) in rows {
+            if let (Some(current), Some(incoming)) = (summary.escaping_effects.open, row.open)
+                && current != incoming
+            {
+                return Err(EffectSpecializationError::InvalidCallableEnvironment {
+                    reason: "cursor invocation requires the union of two distinct open effect rows"
+                        .into(),
+                });
+            }
+            summary.record_escaping_effect_row(row);
+        }
+        Ok(summary)
+    }
+
     /// Source Store bodies share a request across all receiver values. An
     /// application call can narrow that request to its checked resource place.
     pub(super) fn specialize_source_memory_method(

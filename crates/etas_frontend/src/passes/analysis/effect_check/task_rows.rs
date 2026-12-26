@@ -1,6 +1,6 @@
 use crate::{ProjectContext, project::instantiation};
 use etas_types::pipeline::finalize::task_rows::{
-    TaskRowChanges, refine_task_value_rows_with_changes,
+    TaskRowChanges, refine_task_value_rows_with_changes, value_row,
 };
 
 pub(super) fn refine(context: &mut ProjectContext) -> Result<TaskRowChanges, String> {
@@ -20,10 +20,8 @@ pub(super) fn refine(context: &mut ProjectContext) -> Result<TaskRowChanges, Str
             .facts
             .expr_types
             .get(call)
-            .and_then(|ty| {
-                etas_types::source_execution::task(&types.store, &types.facts.known_std_types, *ty)
-            })
-            .is_some_and(|task| task.effects.tail.is_some())
+            .and_then(|ty| value_row(&types.store, &types.facts, *ty))
+            .is_some_and(|row| row.tail.is_some())
         {
             continue;
         }

@@ -488,9 +488,10 @@ impl HirAnalysisSemantics for EffectSemantics<'_> {
         self.record_agent_dispatch(expr, &mut state);
         match self.spec_method_call_evidence(expr, &state) {
             Ok(super::spec_methods::MethodEvidence::Resolved(
-                source @ LatentSource::Metadata(_),
+                source @ LatentSource::Metadata(metadata),
             )) => match self
                 .latent_source_summary(source, span)
+                .and_then(|summary| self.specialize_source_iteration(expr, metadata, summary))
                 .and_then(|summary| self.specialize_source_memory_method(expr, summary))
                 .and_then(|summary| self.specialize_pty_call(expr, summary))
                 .and_then(|summary| {

@@ -30,7 +30,10 @@ pub(super) fn prepare(
         else {
             continue;
         };
-        let (names, rows) = call.bindings(Some(signature))?;
+        let (names, rows) = call.bindings(
+            Some(signature),
+            instantiation::owner_parameters(&library.hir, &library.types, call.owner),
+        )?;
         let parameters = call.type_parameters(Some(signature));
         let mut substitution = TypeSubstitutionEngine::existing(&library.type_store, &names)
             .with_type_parameters(&parameters)

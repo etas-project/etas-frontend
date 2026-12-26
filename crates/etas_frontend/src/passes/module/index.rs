@@ -58,8 +58,8 @@ impl Pass<ProjectContext> for BuildModuleIndexPass {
             .sources
             .as_ref()
             .map(|sources| sources.source_root.as_path());
-        let mut canonical_files: HashMap<ModulePath, (etas_core::SourceId, CanonicalRoot, Span)> =
-            HashMap::new();
+        let test_root = context.input.project_root.join("tests");
+        let mut canonical_files: HashMap<ModulePath, (etas_core::SourceId, Span)> = HashMap::new();
         let mut diagnostics = Vec::new();
 
         for parsed_index in 0..context.parsed_sources.len() {
@@ -101,17 +101,25 @@ impl Pass<ProjectContext> for BuildModuleIndexPass {
             };
 
             if source_file.kind.is_source_project_file() {
-                match source_path_mapping(source_file, source_root, &declared_module_path) {
+                let root = if matches!(source_file.kind, SourceKind::SourceProjectFile)
+                    && source_file
+                        .path
+                        .as_ref()
+                        .is_some_and(|path| path.starts_with(&test_root))
+                {
+                    Some(test_root.as_path())
+                } else {
+                    source_root
+                };
+                match source_path_mapping(source_file, root, &declared_module_path) {
                     Some(SourcePathMapping::ModulePart {
-                        canonical_root: Some(canonical_root),
+                        canonical_root: Some(_),
                     }) => {
-                        if let Some((previous_source, previous_root, previous_span)) =
-                            canonical_files.insert(
-                                module_path.clone(),
-                                (parsed.source, canonical_root, parsed.parse.value.span),
-                            )
-                        {
-                            if previous_source != parsed.source && previous_root != canonical_root {
+                        if let Some((previous_source, previous_span)) = canonical_files.insert(
+                            module_path.clone(),
+                            (parsed.source, parsed.parse.value.span),
+                        ) {
+                            if previous_source != parsed.source {
                                 diagnostics.push(project_diagnostic(
                                     parsed.source,
                                     parsed.parse.value.span,

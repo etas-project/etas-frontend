@@ -68,6 +68,7 @@ fn suspension_proofs_follow_source_calls_without_treating_empty_effects_as_evide
     use etas_frontend::CheckedCallableRoot;
     let source = r#"
 module app;
+import std.task.{Scheduler, Task};
 import std.io.println;
 import std.task.start;
 import std.task.run as within;

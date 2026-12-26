@@ -485,6 +485,36 @@ pub(super) fn transfer_signature_matches(
 
 /// This ABI describes a VM representation boundary. Data and DataError remain
 /// ordinary source definitions, without a duplicate public native declaration.
+pub(super) fn cursor_signature_matches(
+    types: &TypeOutput,
+    item: HirItemId,
+    op: etas_std::StreamCursorOp,
+) -> bool {
+    use etas_std::StreamCursorOp::*;
+    let Some(etas_types::ItemSignature::Flow(sig)) = types.facts.item_signatures.get(&item) else {
+        return false;
+    };
+    let (generics, arity) = match op {
+        Create => (3, 3),
+        ReadLines => (1, 3),
+        Own => (1, 1),
+        Limit => (2, 2),
+        Pull | Dispose | Transfer => (2, 1),
+    };
+    if sig.params.len() != arity || sig.generic_params.len() != generics {
+        return false;
+    }
+    let Some(row) = &sig.effects else {
+        return false;
+    };
+    let closed = row.tail.is_none();
+    match op {
+        Create | ReadLines => closed && row.effects.is_empty(),
+        Own | Limit | Transfer => closed && !row.effects.is_empty() && sig.params[0] == sig.output,
+        Pull | Dispose => !closed && !row.effects.is_empty(),
+    }
+}
+
 pub(super) fn read_scope_signature_matches(types: &TypeOutput, item: HirItemId) -> bool {
     let Some(etas_types::ItemSignature::Flow(signature)) = types.facts.item_signatures.get(&item)
     else {

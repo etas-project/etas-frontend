@@ -73,6 +73,7 @@ impl EffectSemantics<'_> {
         owner_params
             .iter()
             .enumerate()
+            .filter(|(_, parameter)| parameter.kind == etas_types::CallableGenericParamKind::Type)
             .map(|(position, parameter)| {
                 let key = Parameter::Graph {
                     graph: source.graph,
@@ -321,7 +322,9 @@ impl EffectSemantics<'_> {
                 values.insert(key, value.clone());
                 continue;
             }
-            if matches!(key, Parameter::Native { owner: declaration, .. } if declaration != owner) {
+            if parameter.kind == etas_types::CallableGenericParamKind::Type
+                && matches!(key, Parameter::Native { owner: declaration, .. } if declaration != owner)
+            {
                 let value = method_arguments
                     .and_then(|fact| {
                         fact.owner_bindings.iter().find_map(|(subject, argument)| {
@@ -448,11 +451,11 @@ impl EffectSemantics<'_> {
         EffectSpecializationError,
     > {
         let parameters = owner
-            .and_then(|owner| self.native_generic_params(owner))
-            .unwrap_or(&[])
-            .iter()
-            .filter(|param| param.kind == etas_types::CallableGenericParamKind::Effect)
-            .map(|param| param.name.clone())
+            .and_then(|owner| self.native_generic_interface(owner))
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|(_, param)| param.kind == etas_types::CallableGenericParamKind::Effect)
+            .map(|(_, param)| param.name.clone())
             .collect::<Vec<_>>();
         rows.iter()
             .map(|(name, row)| {
