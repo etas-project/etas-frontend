@@ -61,8 +61,15 @@ pub fn run_from_input<'a>(
     if let Some(prepared) = &input.prepared_external {
         prepared.initialize(ctx, &input.external);
     }
-    imports::reflection::initialize(ctx, &input.reflection);
-    imports::std::apply_hir_std_prelude(ctx);
+    if input.installed_prelude {
+        // The shared import base has already lowered the registry's flows,
+        // specs and contracts. HIR aliases are local to this project.
+        let bindings = imports::std::prelude_bindings(ctx);
+        imports::std::bind_symbols(ctx, &bindings);
+    } else {
+        imports::reflection::initialize(ctx, &input.reflection);
+        imports::std::apply_hir_std_prelude(ctx);
+    }
     if input.std.role_bindings.is_empty() {
         // The prelude has already lowered this registry's types, requirements
         // and callable signatures. Only the caller's imports remain to bind.
@@ -86,7 +93,7 @@ pub fn run_from_input<'a>(
             .source_spec_bindings
             .retain(|binding| binding.package != prepared.package);
         imports::external::apply_external_signature_input(ctx, &other);
-        prepared.bind(ctx, &input.external);
+        prepared.bind(ctx, &input.external, input.installed_prelude);
     } else {
         imports::external::apply_external_signature_input(ctx, &input.external);
     }
@@ -96,7 +103,13 @@ pub fn run_from_input<'a>(
     run_with_annotations(ctx, input.annotation_validation);
     imports::source::apply_source_signature_input(ctx, &input.source);
     crate::task_scope::infer(ctx);
-    imports::reflection::apply(ctx, &input.reflection);
+    if let Some(prepared) = &input.prepared_external
+        && input.installed_prelude
+    {
+        prepared.project_reflection(ctx);
+    } else {
+        imports::reflection::apply(ctx, &input.reflection);
+    }
 }
 
 pub fn run(ctx: &mut TypePipelineContext<'_>) {

@@ -10,6 +10,19 @@ pub fn initialize(ctx: &mut TypePipelineContext<'_>, input: &crate::api::Reflect
 }
 
 pub fn apply(ctx: &mut TypePipelineContext<'_>, input: &crate::api::ReflectionSignatureInput) {
+    apply_declarations(
+        ctx,
+        input
+            .declarations
+            .iter()
+            .map(|(path, identity)| (path, identity)),
+    );
+}
+
+pub(super) fn apply_declarations<'a>(
+    ctx: &mut TypePipelineContext<'_>,
+    declarations: impl IntoIterator<Item = (&'a Vec<String>, &'a etas_code::DefinitionKey)>,
+) {
     let mut imported = std::collections::HashMap::<_, Vec<_>>::new();
     for (symbol, identity) in &ctx.signature_facts.external_definition_bindings {
         let ty = match ctx.signature_facts.symbol_types.get(symbol) {
@@ -24,7 +37,7 @@ pub fn apply(ctx: &mut TypePipelineContext<'_>, input: &crate::api::ReflectionSi
             imported.entry(identity.clone()).or_default().push(ty);
         }
     }
-    for (path, identity) in &input.declarations {
+    for (path, identity) in declarations {
         // An alias owns a declaration, not a second nominal identity for its
         // target. The target's declaration binds that checked type.
         if ctx.external_type_aliases.contains_key(path) {

@@ -26,6 +26,9 @@ pub struct SignaturePipelineInput<'a> {
     pub std: StdSignatureInput,
     pub external: ExternalSignatureInput,
     pub prepared_external: Option<std::sync::Arc<crate::PreparedExternalSignatures>>,
+    /// Only set when the checked SDK is the sole external package and owns
+    /// both the registry and the imported signatures.
+    pub installed_prelude: bool,
     pub reflection: ReflectionSignatureInput,
     pub annotation_validation: AnnotationValidationMode,
 }
@@ -47,6 +50,7 @@ impl<'a> SignaturePipelineInput<'a> {
             std: StdSignatureInput::default(),
             external: ExternalSignatureInput::default(),
             prepared_external: None,
+            installed_prelude: false,
             reflection: ReflectionSignatureInput::default(),
             annotation_validation: AnnotationValidationMode::Immediate,
         }

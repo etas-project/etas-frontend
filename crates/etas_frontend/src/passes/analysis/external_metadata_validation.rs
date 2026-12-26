@@ -32,6 +32,25 @@ mod requests;
 mod specs;
 mod trace_aliases;
 
+impl ProjectContext {
+    /// The authenticated SDK must be the only external source of declarations.
+    /// Source-package and module ownership are still checked in every project.
+    pub(super) fn uses_installed_environment(&self) -> bool {
+        let environment = &self.input.environment;
+        environment.dependency_source_packages.is_empty()
+            && environment.external_definition_origins.is_empty()
+            && environment.external_packages.is_empty()
+            && environment.external_package_dependencies.is_empty()
+            && environment.external_modules.is_empty()
+            && environment.external_public_metadata.is_empty()
+            && environment.external_effect_metadata == Default::default()
+            && environment.tool_bindings.is_empty()
+            && self
+                .standard_library_interface()
+                .is_some_and(|library| library.has_installed_validation(&self.std_registry))
+    }
+}
+
 pub struct ValidateExternalEnvironmentPass;
 
 impl Pass<ProjectContext> for ValidateExternalEnvironmentPass {
@@ -56,17 +75,7 @@ impl Pass<ProjectContext> for ValidateExternalEnvironmentPass {
         // Source ownership is checked below on every invocation. A source-only
         // environment adds exactly the authenticated, prevalidated SDK package;
         // it introduces no additional external contract to validate.
-        let reuse_library_validation = environment.dependency_source_packages.is_empty()
-            && environment.external_definition_origins.is_empty()
-            && environment.external_packages.is_empty()
-            && environment.external_package_dependencies.is_empty()
-            && environment.external_modules.is_empty()
-            && environment.external_public_metadata.is_empty()
-            && environment.external_effect_metadata == Default::default()
-            && environment.tool_bindings.is_empty()
-            && context
-                .standard_library_interface()
-                .is_some_and(|library| library.has_installed_validation(&context.std_registry));
+        let reuse_library_validation = context.uses_installed_environment();
         if let Some(library) = context.standard_library_interface() {
             let package = library.append_environment(&mut environment);
             if !reuse_library_validation && let Some(load) = &context.standard_method_loader {

@@ -38,6 +38,21 @@ pub(super) fn build_signature_pipeline_input<'a>(
             .iter()
             .any(|(package, _)| *package == prepared.package)
     });
+    // The installed import image contains the prelude and reflection
+    // declarations for this registry. A bootstrap or another dependency
+    // requires the full projection and conflict checks.
+    let installed_prelude = prepared_external.is_some()
+        && context.input.options.standard_library_mode == crate::StandardLibraryMode::Artifact
+        && context.uses_installed_environment()
+        && !hir.items.iter().any(|(_, item)| {
+            matches!(
+                item,
+                etas_hir::HirItem::Flow(etas_hir::HirFlowDecl {
+                    body: etas_hir::HirFlowBody::Runtime { .. },
+                    ..
+                })
+            )
+        });
     let input = etas_types::SignaturePipelineInput {
         program,
         view: Some(hir.view()),
@@ -46,7 +61,12 @@ pub(super) fn build_signature_pipeline_input<'a>(
         std: std_signature_input(context, hir),
         external,
         prepared_external,
-        reflection: reflection::signature_input(context)?,
+        installed_prelude,
+        reflection: if installed_prelude {
+            Default::default()
+        } else {
+            reflection::signature_input(context)?
+        },
         annotation_validation: etas_types::AnnotationValidationMode::AfterTopLevelClassification,
     };
     Ok((input, diagnostics))

@@ -7,8 +7,18 @@ use crate::{
 };
 
 pub fn apply_hir_std_prelude(ctx: &mut TypePipelineContext<'_>) {
-    let bindings = ctx
-        .hir
+    let symbol_bindings = prelude_bindings(ctx);
+    apply_std_signature_input(
+        ctx,
+        &StdSignatureInput {
+            symbol_bindings,
+            role_bindings: Vec::new(),
+        },
+    );
+}
+
+pub(crate) fn prelude_bindings(ctx: &TypePipelineContext<'_>) -> Vec<StdSymbolBindingInput> {
+    ctx.hir
         .symbols
         .iter()
         .filter_map(|symbol| {
@@ -22,14 +32,7 @@ pub fn apply_hir_std_prelude(ctx: &mut TypePipelineContext<'_>) {
                 qualified_path: path.clone(),
             })
         })
-        .collect::<Vec<_>>();
-    apply_std_signature_input(
-        ctx,
-        &StdSignatureInput {
-            symbol_bindings: bindings,
-            role_bindings: Vec::new(),
-        },
-    );
+        .collect()
 }
 
 pub fn apply_std_signature_input(ctx: &mut TypePipelineContext<'_>, input: &StdSignatureInput) {

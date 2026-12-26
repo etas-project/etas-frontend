@@ -78,16 +78,34 @@ impl PreparedExternalSignatures {
         &self,
         ctx: &mut crate::pipeline::context::TypePipelineContext<'_>,
         input: &ExternalSignatureInput,
+        installed_prelude: bool,
     ) {
-        // Prelude binding runs against this caller's symbols. Keep the SDK's
-        // canonical source signatures rather than its registry bootstrap views.
-        ctx.signature_facts
-            .library_callable_signatures
-            .extend(self.facts.library_callable_signatures.clone());
-        ctx.signature_facts
-            .std_callable_signatures
-            .extend(self.facts.std_callable_signatures.clone());
+        // Only a rebuilt prelude could have replaced the canonical source
+        // signatures initialized from this image with registry views.
+        if !installed_prelude {
+            ctx.signature_facts
+                .library_callable_signatures
+                .extend(self.facts.library_callable_signatures.clone());
+            ctx.signature_facts
+                .std_callable_signatures
+                .extend(self.facts.std_callable_signatures.clone());
+        }
         external::bind_external_signature_input(ctx, input, &self.bindings);
+    }
+
+    pub(crate) fn project_reflection(
+        &self,
+        ctx: &mut crate::pipeline::context::TypePipelineContext<'_>,
+    ) {
+        // Imported symbols can bind additional local type IDs. Replay only
+        // the nominal projections, in the same path order as the installer.
+        let mut declarations = self
+            .facts
+            .reflection_declaration_identities
+            .iter()
+            .collect::<Vec<_>>();
+        declarations.sort_unstable_by_key(|(path, _)| *path);
+        super::reflection::apply_declarations(ctx, declarations);
     }
 }
 

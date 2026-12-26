@@ -379,10 +379,26 @@ pub struct ProjectExternalDefinitionOriginsInput {
     pub descriptors: Option<Arc<etas_code::descriptor::DefinitionDescriptorSet>>,
 }
 
-#[derive(Clone, Debug, etas_core::RetainedSize)]
+#[derive(Clone, Debug)]
 pub(crate) struct ValidatedExternalEnvironment {
     environment: ProjectEnvironmentInput,
-    fingerprint: String,
+    installed_descriptor: Option<(ExternalPackageId, etas_code::CodeFingerprint)>,
+    fingerprints: std::sync::OnceLock<EnvironmentFingerprints>,
+}
+
+#[derive(Clone, Debug, etas_core::RetainedSize)]
+struct EnvironmentFingerprints {
+    project: String,
+    single_dependency: Option<String>,
+}
+
+impl etas_core::memory::RetainedSize for ValidatedExternalEnvironment {
+    fn visit_retained<'a>(&'a self, visitor: &mut etas_core::memory::MemoryVisitor<'a>) {
+        self.environment.visit_retained(visitor);
+        if let Some(fingerprints) = self.fingerprints.get() {
+            fingerprints.visit_retained(visitor);
+        }
+    }
 }
 
 impl ValidatedExternalEnvironment {
@@ -394,8 +410,23 @@ impl ValidatedExternalEnvironment {
         environment: ProjectEnvironmentInput,
         library: Option<&StandardLibraryInterface>,
     ) -> Self {
-        let fingerprint = environment.environment_fingerprint_for(None, library);
-        Self::from_checked(environment, fingerprint)
+        // Authenticate the descriptor by allocation identity while the SDK
+        // is borrowed. The environment is immutable for this revision.
+        let installed_descriptor = library.and_then(|library| {
+            environment
+                .external_definition_origins
+                .iter()
+                .find_map(|input| {
+                    let fingerprint =
+                        library.installed_fingerprint(input.descriptors.as_deref()?)?;
+                    Some((input.package, fingerprint))
+                })
+        });
+        Self {
+            environment,
+            installed_descriptor,
+            fingerprints: Default::default(),
+        }
     }
 
     pub(crate) fn into_environment(self) -> ProjectEnvironmentInput {
@@ -404,7 +435,11 @@ impl ValidatedExternalEnvironment {
     pub(crate) fn from_checked(environment: ProjectEnvironmentInput, fingerprint: String) -> Self {
         Self {
             environment,
-            fingerprint,
+            installed_descriptor: None,
+            fingerprints: std::sync::OnceLock::from(EnvironmentFingerprints {
+                project: fingerprint,
+                single_dependency: None,
+            }),
         }
     }
 
@@ -412,8 +447,28 @@ impl ValidatedExternalEnvironment {
         &self.environment
     }
 
+    fn fingerprints(&self) -> &EnvironmentFingerprints {
+        // Loading selected method behaviors replaces the signature-only
+        // environment. Do not hash a revision that is never published.
+        self.fingerprints.get_or_init(|| {
+            self.environment
+                .environment_fingerprints_for(None, self.installed_descriptor)
+        })
+    }
+
     pub(crate) fn fingerprint(&self) -> &str {
-        &self.fingerprint
+        &self.fingerprints().project
+    }
+
+    pub(crate) fn dependency_fingerprints(&self) -> Vec<(String, String)> {
+        if let Some(digest) = &self.fingerprints().single_dependency {
+            return vec![(
+                self.environment.external_packages[0].import_root.clone(),
+                digest.clone(),
+            )];
+        }
+        self.environment
+            .dependency_fingerprints(self.installed_descriptor)
     }
 }
 
@@ -503,14 +558,14 @@ impl ProjectEnvironmentInput {
     }
 
     pub fn canonical_environment_fingerprint(&self) -> String {
-        self.environment_fingerprint_for(None, None)
+        self.environment_fingerprints_for(None, None).project
     }
 
-    fn environment_fingerprint_for(
+    fn environment_fingerprints_for(
         &self,
         selected: Option<ExternalPackageId>,
-        library: Option<&StandardLibraryInterface>,
-    ) -> String {
+        installed_descriptor: Option<(ExternalPackageId, etas_code::CodeFingerprint)>,
+    ) -> EnvironmentFingerprints {
         let mut parts = vec!["frontend_project_environment:v11".to_owned()];
         let mut stable_sources = self
             .stable_source_keys
@@ -543,6 +598,7 @@ impl ProjectEnvironmentInput {
                 entry.package.fingerprint()
             ));
         }
+        let dependency_start = parts.len();
         let mut dependency_sources: Vec<_> = self
             .dependency_source_packages
             .iter()
@@ -572,8 +628,9 @@ impl ProjectEnvironmentInput {
                 parts.push(format!(
                     "definition-descriptors:{}:{}",
                     input.package.0,
-                    library
-                        .and_then(|lib| lib.installed_fingerprint(descriptors))
+                    installed_descriptor
+                        .filter(|(package, _)| *package == input.package)
+                        .map(|(_, fingerprint)| fingerprint)
                         .unwrap_or_else(|| {
                             etas_package_metadata::definition_descriptors_fingerprint(descriptors)
                         })
@@ -769,24 +826,59 @@ impl ProjectEnvironmentInput {
                 crate::artifact::external_tool_binding(binding)
             ));
         }
-        let refs = parts.iter().map(String::as_str).collect::<Vec<_>>();
-        crate::artifact::fingerprint_text(&refs).to_string()
+        let mut refs = parts.iter().map(String::as_str).collect::<Vec<_>>();
+        let project = crate::artifact::fingerprint_text(&refs).to_string();
+        // With just one installed package its dependency key uses the same
+        // v11 fields, minus the project-only source bindings. Preserve the
+        // original length framing and order for both digests.
+        let single_dependency = if selected.is_none()
+            && let Some((id, _)) = installed_descriptor
+            && matches!(&self.external_packages[..], [package] if package.id == id)
+            && self
+                .dependency_source_packages
+                .iter()
+                .all(|p| p.package == id)
+            && self
+                .external_definition_origins
+                .iter()
+                .all(|p| p.package == id)
+            && self
+                .external_package_dependencies
+                .iter()
+                .all(|p| p.package == id)
+            && self.external_modules.iter().all(|m| m.package == Some(id))
+            && self
+                .external_public_metadata
+                .iter()
+                .all(|m| m.package == id)
+        {
+            refs.drain(1..dependency_start);
+            Some(crate::artifact::fingerprint_text(&refs).to_string())
+        } else {
+            None
+        };
+        EnvironmentFingerprints {
+            project,
+            single_dependency,
+        }
     }
 
     pub fn canonical_dependency_metadata_fingerprints(&self) -> Vec<(String, String)> {
-        self.dependency_fingerprints_with_library(None)
+        self.dependency_fingerprints(None)
     }
 
-    pub(crate) fn dependency_fingerprints_with_library(
+    fn dependency_fingerprints(
         &self,
-        library: Option<&StandardLibraryInterface>,
+        installed_descriptor: Option<(ExternalPackageId, etas_code::CodeFingerprint)>,
     ) -> Vec<(String, String)> {
         let mut packages: Vec<_> = self.external_packages.iter().collect();
         packages.sort_by(|left, right| left.import_root.cmp(&right.import_root));
         packages
             .into_iter()
             .map(|package| {
-                let fingerprint = self.environment_fingerprint_for(Some(package.id), library);
+                let fingerprint = self
+                    .environment_fingerprints_for(Some(package.id), installed_descriptor)
+                    .project;
                 (package.import_root.clone(), fingerprint)
             })
             .collect()
