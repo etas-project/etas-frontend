@@ -1,23 +1,48 @@
+use std::sync::Arc;
+
+use crate::{BodyTypeOutput, SignatureEnvironment, TypeInterner, TypeOutput, TypeStore};
+
 pub fn merge_body_deltas<'a>(
-    base: &crate::SignatureEnvironment,
-    bodies: impl IntoIterator<Item = &'a crate::BodyTypeOutput>,
-) -> Result<crate::TypeOutput, String> {
-    let mut facts = (*base.facts).clone();
-    let mut diagnostics = base.diagnostics.to_vec();
-    let mut interner =
-        crate::TypeInterner::from_store(crate::TypeStore::with_base(base.types.clone()));
-    for body in bodies {
-        let body_facts = super::remap::remap_body_delta(body, base, &mut interner)?;
-        merge_facts(&mut facts, body_facts)?;
-        diagnostics.extend(body.diagnostics.iter().cloned());
+    base: &SignatureEnvironment,
+    bodies: impl IntoIterator<Item = &'a BodyTypeOutput>,
+) -> Result<TypeOutput, String> {
+    let output = TypeOutput {
+        facts: base.facts.clone(),
+        store: Arc::new(TypeStore::with_base(base.types.clone())),
+        diagnostics: base.diagnostics.to_vec(),
+    };
+    output.extend_body_deltas(base, bodies)
+}
+
+impl TypeOutput {
+    /// Extend the monotone reachability closure. Existing IDs and reified
+    /// expression facts stay in place. Each new body still has its own local
+    /// type namespace relative to the original frozen signatures.
+    pub fn extend_body_deltas<'a>(
+        mut self,
+        base: &SignatureEnvironment,
+        bodies: impl IntoIterator<Item = &'a BodyTypeOutput>,
+    ) -> Result<Self, String> {
+        if !self
+            .store
+            .base()
+            .is_some_and(|owner| owner.ptr_eq(&base.types))
+        {
+            return Err("type facts belong to a different signature type base".into());
+        }
+        let mut interner = TypeInterner::from_store(Arc::unwrap_or_clone(self.store));
+        for body in bodies {
+            let body_facts = super::remap::remap_body_delta(body, base, &mut interner)?;
+            merge_facts(Arc::make_mut(&mut self.facts), body_facts)?;
+            self.diagnostics.extend(body.diagnostics.iter().cloned());
+        }
+        // Enum layouts and the global representation budget apply to the
+        // entire result, even when a round adds a single body.
+        super::runtime_layouts::materialize(&self.facts, &mut interner)
+            .map_err(|error| error.to_string())?;
+        self.store = Arc::new(interner.into_store());
+        Ok(self)
     }
-    super::runtime_layouts::materialize(&facts, &mut interner)
-        .map_err(|error| error.to_string())?;
-    Ok(crate::TypeOutput {
-        facts: std::sync::Arc::new(facts),
-        store: std::sync::Arc::new(interner.into_store()),
-        diagnostics,
-    })
 }
 
 pub fn merge_body_deltas_with_application<'a>(

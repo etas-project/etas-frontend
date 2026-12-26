@@ -76,6 +76,10 @@ impl SignatureEnvironment {
         result
     }
 
+    pub fn diagnostics(&self) -> &[Diagnostic] {
+        &self.diagnostics
+    }
+
     pub fn signature_facts(&self) -> &Arc<TypeFacts> {
         &self.facts
     }

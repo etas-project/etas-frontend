@@ -10,7 +10,7 @@ pub(crate) fn stateful_items(
     types: &TypeFacts,
 ) -> Result<HashSet<HirItemId>, String> {
     let mut stateful = HashSet::new();
-    for (expr, layout) in etas_hir_analysis::closures::analyze_runtime_captures(&hir.view())? {
+    for (&expr, layout) in hir.runtime_captures()? {
         if layout.captures.iter().any(|symbol| {
             matches!(
                 types.symbol_types.get(symbol),
@@ -94,8 +94,7 @@ pub(crate) fn stateful_items(
     Ok(stateful)
 }
 
-pub(super) type CaptureLayouts =
-    HashMap<etas_hir::HirExprId, etas_hir_analysis::closures::ClosureCaptureLayout>;
+pub(super) use etas_hir::closures::CaptureLayouts;
 
 /// Diagnose transfers of local mutable bindings across their owning scope.
 pub(crate) fn escape_diagnostics(
@@ -104,6 +103,9 @@ pub(crate) fn escape_diagnostics(
     layouts: &CaptureLayouts,
 ) -> Result<Vec<etas_core::Diagnostic>, String> {
     use etas_hir::{HirNodeRef, HirOwner, HirStmt};
+    if layouts.values().all(|layout| layout.captures.is_empty()) {
+        return Ok(Vec::new());
+    }
     let scopes = etas_hir_analysis::closures::ClosureScopes::build(&hir.scopes)?;
     let view = hir.view();
     let mut diagnostics = Vec::new();

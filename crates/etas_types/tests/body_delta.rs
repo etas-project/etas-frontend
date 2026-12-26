@@ -73,6 +73,13 @@ flow tuple() -> (i32, string) { return (identity(1), identity("x")); }
         assert!(body.facts.action_signatures.is_empty());
     }
     let merged = etas_types::finalize_body_deltas(&base, &bodies).unwrap();
+    let initial = etas_types::finalize_body_deltas(&base, &bodies[..2]).unwrap();
+    let original = initial.facts.expr_types.clone();
+    let extended = initial.extend_body_deltas(&base, &bodies[2..]).unwrap();
+    for (expr, ty) in &original {
+        assert_eq!(extended.facts.expr_types[expr], *ty);
+    }
+    assert_eq!(extended.diagnostics, merged.diagnostics);
     let reference = etas_types::check_program(&hir);
     assert!(
         reference.diagnostics.is_empty(),
@@ -83,12 +90,14 @@ flow tuple() -> (i32, string) { return (identity(1), identity("x")); }
         merged.facts.expr_types.len(),
         reference.facts.expr_types.len()
     );
-    for (expr, ty) in &reference.facts.expr_types {
-        assert_eq!(
-            etas_types::ty::display_type(&merged.store, merged.facts.expr_types[expr]),
-            etas_types::ty::display_type(&reference.store, *ty),
-            "expression {expr:?}"
-        );
+    for output in [&merged, &extended] {
+        for (expr, ty) in &reference.facts.expr_types {
+            assert_eq!(
+                etas_types::ty::display_type(&output.store, output.facts.expr_types[expr]),
+                etas_types::ty::display_type(&reference.store, *ty),
+                "expression {expr:?}"
+            );
+        }
     }
     assert!(merged.store.base().unwrap().ptr_eq(base.type_base()));
 }

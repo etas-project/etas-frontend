@@ -21,7 +21,7 @@ pub use call_site::{CallSite, ResolvedCallee};
 pub use context::{AnalysisPhase, UnitContext};
 pub use diagnostic::InterproceduralDiagnostic;
 pub use semantics::InterproceduralSemantics;
-pub use solver::{ComponentConvergence, SummarySolver, SummarySolverResult};
+pub use solver::{ComponentConvergence, ComponentSolutions, SummarySolver, SummarySolverResult};
 pub use store::SummaryStore;
 pub use target::CallTarget;
 pub use unit::AnalysisUnit;

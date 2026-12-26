@@ -1,8 +1,10 @@
-use etas_hir::{
-    HirExpr, HirExprId, HirFieldInit, HirNodeRef, HirProgram, HirTreeView, ResolveResult,
-    SymbolDef, SymbolId, SymbolKind,
+//! Capture layouts depend on lexical resolution and tree ownership only.
+use crate::{
+    HirExpr, HirExprId, HirFieldInit, HirNodeRef, HirProgram, HirRevision, HirTreeView,
+    ResolveResult, SymbolDef, SymbolId, SymbolKind,
 };
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
+use std::sync::OnceLock;
 mod scopes;
 pub use scopes::{ClosureScope, ClosureScopes};
 
@@ -12,10 +14,35 @@ pub fn is_runtime_local(kind: SymbolKind, def: &SymbolDef) -> bool {
         || matches!(def, SymbolDef::PatternBinding { .. })
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, etas_core::RetainedSize)]
 pub struct ClosureCaptureLayout {
     pub captures: Vec<SymbolId>,
     pub locals: Vec<SymbolId>,
+}
+
+pub type CaptureLayouts = HashMap<HirExprId, ClosureCaptureLayout>;
+
+#[derive(Debug, Default)]
+pub(crate) struct RuntimeCaptures(OnceLock<Result<CaptureLayouts, String>>);
+
+impl etas_core::memory::RetainedSize for RuntimeCaptures {
+    fn visit_retained<'a>(&'a self, visitor: &mut etas_core::memory::MemoryVisitor<'a>) {
+        if let Some(result) = self.0.get() {
+            result.visit_retained(visitor);
+        }
+    }
+}
+
+impl HirRevision {
+    /// Borrow the lambda and handler layouts for this resolved revision.
+    /// A rewritten, linked or deserialized revision starts with a fresh cache.
+    pub fn runtime_captures(&self) -> Result<&CaptureLayouts, String> {
+        self.captures
+            .0
+            .get_or_init(|| analyze_runtime_captures(&self.view()))
+            .as_ref()
+            .map_err(Clone::clone)
+    }
 }
 
 /// Captures are sorted symbol identities, including values forwarded to nested closures.
@@ -36,12 +63,11 @@ fn analyze_captures(
     handlers: bool,
 ) -> Result<HashMap<HirExprId, ClosureCaptureLayout>, String> {
     let hir: &HirProgram = view.program();
-    let local_symbols: HashSet<_> = hir
-        .symbols
-        .iter()
-        .filter(|symbol| is_runtime_local(symbol.kind, &symbol.def))
-        .map(|symbol| symbol.id)
-        .collect();
+    let local = |symbol| {
+        hir.symbols
+            .get(symbol)
+            .is_some_and(|symbol| is_runtime_local(symbol.kind, &symbol.def))
+    };
     let mut captures = HashMap::<_, BTreeSet<SymbolId>>::new();
     let mut locals = HashMap::<_, BTreeSet<SymbolId>>::new();
     for (expr, data) in hir.exprs.iter() {
@@ -62,7 +88,7 @@ fn analyze_captures(
             .symbols
             .iter()
             .copied()
-            .filter(|symbol| local_symbols.contains(symbol))
+            .filter(|symbol| local(*symbol))
         {
             if let Some(previous) = declarations.insert(symbol, scope.id)
                 && previous != scope.id
@@ -92,7 +118,7 @@ fn analyze_captures(
                 },
                 _ => return Ok(()),
             };
-            if !local_symbols.contains(&symbol) {
+            if !local(symbol) {
                 return Ok(());
             }
             let declaration = *declarations
@@ -107,7 +133,7 @@ fn analyze_captures(
                 ));
             }
             if handlers {
-                use etas_hir::{HirBodyKind, HirOwner};
+                use crate::{HirBodyKind, HirOwner};
                 let index = view.index();
                 let mut owner = HirOwner::Expr(expr);
                 loop {

@@ -16,7 +16,6 @@ mod passes;
 mod prepared_registry;
 mod rounds;
 pub use prepared_registry::PreparedEffectRegistry;
-pub(crate) use rounds::effect_workers;
 pub use rounds::{EffectRound, EffectRoundSession, RoundReason, with_effect_workers};
 
 use context::{EffectPipelineContext, effect_pipeline};

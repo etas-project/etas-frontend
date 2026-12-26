@@ -31,6 +31,14 @@ where
     pub diagnostics: Vec<InterproceduralDiagnostic<U>>,
 }
 
+/// A partial solution borrows the caller's discovery graph during solving.
+/// It only publishes transfers and convergence records for selected components.
+pub struct ComponentSolutions<U: AnalysisUnit, S> {
+    pub summaries: SummaryStore<U, S>,
+    pub convergence: Vec<ComponentConvergence<U>>,
+    pub diagnostics: Vec<InterproceduralDiagnostic<U>>,
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct SummarySolver {
     engine: FixpointEngine,
@@ -101,7 +109,7 @@ impl SummarySolver {
             &mut S,
             &CallGraph<S::Unit>,
             &[Vec<S::Unit>],
-        ) -> Result<Vec<SummarySolverResult<S::Unit, S::Summary>>, E>,
+        ) -> Result<Vec<ComponentSolutions<S::Unit, S::Summary>>, E>,
     ) -> Result<SummarySolverResult<S::Unit, S::Summary>, E>
     where
         S: InterproceduralSemantics
@@ -112,40 +120,64 @@ impl SummarySolver {
         units.sort();
         units.dedup();
 
+        // A sweep can refine values without invalidating any transfers. Its
+        // discovery graph, SCC order and summaries are then already complete.
+        let mut repartition = previous
+            .as_ref()
+            .is_none_or(|p| !p.diagnostics.is_empty() || !p.call_graph.same_units(&units));
         let rebuild_all = previous.as_ref().is_none_or(|p| !p.diagnostics.is_empty());
         let dirty = |unit| rebuild_all || dirty(unit);
         let mut diagnostics = Vec::new();
-        let (mut call_graph, mut summaries, mut retained) = match previous {
+        let (mut call_graph, mut summaries, prior) = match previous {
+            Some(previous) if !repartition && !units.iter().copied().any(&dirty) => {
+                return Ok(previous);
+            }
             Some(previous) => (
                 previous.call_graph,
                 previous.summaries,
-                previous
-                    .convergence
-                    .into_iter()
-                    .filter(|component| component.units.iter().all(|unit| !dirty(*unit)))
-                    .map(|component| (component.units[0], component))
-                    .collect::<BTreeMap<_, _>>(),
+                previous.convergence,
             ),
-            None => (CallGraph::new(), SummaryStore::new(), BTreeMap::new()),
+            None => (CallGraph::new(), SummaryStore::new(), Vec::new()),
         };
-        self.update_call_graph(&units, &mut call_graph, semantics, &dirty, checkpoint)?;
+        self.update_call_graph(
+            &units,
+            &mut call_graph,
+            semantics,
+            &dirty,
+            checkpoint,
+            &mut repartition,
+        )?;
         for unit in units.into_iter().filter(|unit| dirty(*unit)) {
             checkpoint()?;
             summaries.insert(unit, etas_utils::JoinSemiLattice::bottom());
         }
 
-        let components = match ordered_components(&call_graph) {
-            Ok(components) => components,
-            Err(()) => {
-                diagnostics.push(InterproceduralDiagnostic::InvalidCondensationGraph);
-                return Ok(SummarySolverResult {
-                    summaries,
-                    call_graph,
-                    convergence: Vec::new(),
-                    diagnostics,
-                });
+        // Reuse the canonical order until discovery changes the vertex or
+        // edge set. A late-bound call can merge or split existing SCCs.
+        let components = if repartition {
+            match ordered_components(&call_graph) {
+                Ok(components) => components,
+                Err(()) => {
+                    diagnostics.push(InterproceduralDiagnostic::InvalidCondensationGraph);
+                    return Ok(SummarySolverResult {
+                        summaries,
+                        call_graph,
+                        convergence: Vec::new(),
+                        diagnostics,
+                    });
+                }
             }
+        } else {
+            prior
+                .iter()
+                .map(|component| component.units.clone())
+                .collect()
         };
+        let mut retained = prior
+            .into_iter()
+            .filter(|component| component.units.iter().all(|unit| !dirty(*unit)))
+            .map(|component| (component.units[0], component))
+            .collect::<BTreeMap<_, _>>();
 
         // The serial order remains canonical, including the convergence
         // report. Workers return disjoint sets, ordered by component ID below.
@@ -171,51 +203,16 @@ impl SummarySolver {
             for unit in component.iter().copied().filter(|unit| !dirty(*unit)) {
                 summaries.insert(unit, etas_utils::JoinSemiLattice::bottom());
             }
-            let component_set = component.iter().copied().collect::<BTreeSet<_>>();
-            let cyclic = component.len() > 1
-                || component
-                    .iter()
-                    .any(|unit| call_graph.successors(unit).contains(unit));
-            semantics.begin_component(&component, cyclic);
-            let result = self.engine.try_solve_worklist(
+            let (next, report) = self.solve_component(
+                semantics,
+                &call_graph,
+                component,
                 summaries,
-                component.clone(),
-                |unit, summaries| {
-                    checkpoint()?;
-                    let changed = self.transfer_unit(
-                        *unit,
-                        semantics,
-                        summaries,
-                        &mut diagnostics,
-                        checkpoint,
-                    )?;
-                    checkpoint()?;
-                    Ok(changed)
-                },
-                |unit, _summaries| {
-                    call_graph
-                        .dependents(*unit)
-                        .into_iter()
-                        .filter(|dependent| component_set.contains(dependent))
-                        .collect()
-                },
+                &mut diagnostics,
+                checkpoint,
             )?;
-            if result.status == ConvergenceStatus::IterationLimitReached {
-                push_unique(
-                    &mut diagnostics,
-                    InterproceduralDiagnostic::IterationLimitReached {
-                        component: component.clone(),
-                    },
-                );
-            }
-            let mut result = result;
-            semantics.end_component(&component, &mut result.value);
-            convergence.push(ComponentConvergence {
-                units: component,
-                status: result.status,
-                stats: result.stats,
-            });
-            summaries = result.value;
+            summaries = next;
+            convergence.push(report);
         }
 
         checkpoint()?;
@@ -227,6 +224,109 @@ impl SummarySolver {
         })
     }
 
+    /// Solve closed sink SCCs selected from the partition supplied to
+    /// `solve_partitioned`. They have no dependencies outside each component.
+    /// Discovery, ordering and the graph itself belong to the enclosing sweep.
+    pub fn solve_independent<S, E>(
+        &self,
+        semantics: &mut S,
+        graph: &CallGraph<S::Unit>,
+        components: &[&[S::Unit]],
+        checkpoint: &impl Fn() -> Result<(), E>,
+    ) -> Result<ComponentSolutions<S::Unit, S::Summary>, E>
+    where
+        S: InterproceduralSemantics
+            + HirAnalysisSemantics<Domain = <S as InterproceduralSemantics>::Domain>,
+    {
+        let mut summaries = SummaryStore::new();
+        let mut convergence = Vec::with_capacity(components.len());
+        let mut diagnostics = Vec::new();
+        for &component in components {
+            checkpoint()?;
+            for &unit in component {
+                summaries.ensure_bottom(unit);
+            }
+            let (next, report) = self.solve_component(
+                semantics,
+                graph,
+                component.to_vec(),
+                summaries,
+                &mut diagnostics,
+                checkpoint,
+            )?;
+            summaries = next;
+            convergence.push(report);
+        }
+        checkpoint()?;
+        Ok(ComponentSolutions {
+            summaries,
+            convergence,
+            diagnostics,
+        })
+    }
+
+    fn solve_component<S, E>(
+        &self,
+        semantics: &mut S,
+        call_graph: &CallGraph<S::Unit>,
+        component: Vec<S::Unit>,
+        summaries: SummaryStore<S::Unit, S::Summary>,
+        diagnostics: &mut Vec<InterproceduralDiagnostic<S::Unit>>,
+        checkpoint: &impl Fn() -> Result<(), E>,
+    ) -> Result<
+        (
+            SummaryStore<S::Unit, S::Summary>,
+            ComponentConvergence<S::Unit>,
+        ),
+        E,
+    >
+    where
+        S: InterproceduralSemantics
+            + HirAnalysisSemantics<Domain = <S as InterproceduralSemantics>::Domain>,
+    {
+        let cyclic = component.len() > 1 || call_graph.has_call(component[0], component[0]);
+        semantics.begin_component(&component, cyclic);
+        let result = self.engine.try_solve_worklist(
+            summaries,
+            component.clone(),
+            |unit, summaries| {
+                checkpoint()?;
+                let changed =
+                    self.transfer_unit(*unit, semantics, summaries, diagnostics, checkpoint)?;
+                checkpoint()?;
+                Ok(changed)
+            },
+            |unit, _summaries| {
+                if !cyclic {
+                    return Vec::new();
+                }
+                call_graph
+                    .dependents(*unit)
+                    .into_iter()
+                    .filter(|dependent| component.binary_search(dependent).is_ok())
+                    .collect()
+            },
+        )?;
+        if result.status == ConvergenceStatus::IterationLimitReached {
+            push_unique(
+                diagnostics,
+                InterproceduralDiagnostic::IterationLimitReached {
+                    component: component.clone(),
+                },
+            );
+        }
+        let mut result = result;
+        semantics.end_component(&component, &mut result.value);
+        Ok((
+            result.value,
+            ComponentConvergence {
+                units: component,
+                status: result.status,
+                stats: result.stats,
+            },
+        ))
+    }
+
     fn update_call_graph<S, E>(
         &self,
         units: &[S::Unit],
@@ -234,6 +334,7 @@ impl SummarySolver {
         semantics: &mut S,
         dirty: &impl Fn(S::Unit) -> bool,
         checkpoint: &impl Fn() -> Result<(), E>,
+        repartition: &mut bool,
     ) -> Result<(), E>
     where
         S: InterproceduralSemantics
@@ -247,19 +348,20 @@ impl SummarySolver {
         for unit in units.iter().filter(|unit| dirty(**unit)) {
             checkpoint()?;
             semantics.select_unit(*unit);
-            graph.clear_dependencies(*unit);
+            let previous = graph.clear_dependencies(*unit);
             for dependency in semantics.unit_dependencies(*unit) {
                 graph.add_call(*unit, dependency);
             }
             let body = semantics.body_of(*unit);
-            if !body.is_traversable() {
-                continue;
+            if body.is_traversable() {
+                let adapter = CallGraphCollectionAdapter::new(semantics, *unit, graph);
+                let mut interpreter = HirAbstractInterpreter::new(adapter);
+                traverse_body(&mut interpreter, body, CallGraphDiscoveryState, checkpoint)?;
+                checkpoint()?;
             }
-
-            let adapter = CallGraphCollectionAdapter::new(semantics, *unit, graph);
-            let mut interpreter = HirAbstractInterpreter::new(adapter);
-            traverse_body(&mut interpreter, body, CallGraphDiscoveryState, checkpoint)?;
-            checkpoint()?;
+            if !*repartition && !graph.has_dependencies(*unit, &previous) {
+                *repartition = true;
+            }
         }
 
         Ok(())

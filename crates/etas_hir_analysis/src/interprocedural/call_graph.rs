@@ -51,10 +51,20 @@ where
             .is_some_and(|edges| edges.contains(&callee))
     }
 
-    pub(super) fn clear_dependencies(&mut self, unit: U) {
-        for dependency in std::mem::take(self.dependencies.entry(unit).or_default()) {
-            self.dependents.get_mut(&dependency).unwrap().remove(&unit);
+    pub(super) fn clear_dependencies(&mut self, unit: U) -> BTreeSet<U> {
+        let prior = std::mem::take(self.dependencies.entry(unit).or_default());
+        for dependency in &prior {
+            self.dependents.get_mut(dependency).unwrap().remove(&unit);
         }
+        prior
+    }
+
+    pub(super) fn has_dependencies(&self, unit: U, previous: &BTreeSet<U>) -> bool {
+        self.dependencies.get(&unit) == Some(previous)
+    }
+
+    pub(super) fn same_units(&self, units: &[U]) -> bool {
+        self.dependencies.len() == units.len() && self.dependencies.keys().eq(units)
     }
 
     pub fn units(&self) -> Vec<U> {

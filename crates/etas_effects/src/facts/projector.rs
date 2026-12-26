@@ -297,8 +297,8 @@ fn materialize_task_calls(
                 .task_owners
                 .get(call)
                 .map(|owner| owner.owner_scope)
-                .or_else(|| task_owner_scope(view.index(), hir, *call, &run_callbacks)),
-            _ => task_owner_scope(view.index(), hir, *call, &run_callbacks),
+                .or_else(|| view.task_owner_scope(*call, &run_callbacks)),
+            _ => view.task_owner_scope(*call, &run_callbacks),
         };
         let Some(owner_scope) = owner_scope
             .or_else(|| source_transfer.and_then(|_| view.enclosing_scope(HirNodeRef::Expr(*call))))
@@ -503,69 +503,6 @@ fn argument_expr(argument: &etas_hir::HirArg) -> Option<etas_hir::HirExprId> {
         etas_hir::HirArg::Positional(expr) | etas_hir::HirArg::Named { value: expr, .. } => {
             Some(*expr)
         }
-    }
-}
-
-fn task_owner_scope(
-    index: &etas_hir::HirTreeIndex,
-    hir: &etas_hir::HirProgram,
-    expr: etas_hir::HirExprId,
-    run_callbacks: &std::collections::HashSet<etas_hir::HirExprId>,
-) -> Option<etas_hir::ScopeId> {
-    use etas_hir::{HirBodyKind, HirExpr, HirOwner};
-
-    let mut body = body_containing_expr(index, expr)?;
-    loop {
-        body = match body.kind {
-            HirBodyKind::Lambda(lambda) => {
-                if run_callbacks.contains(&lambda) {
-                    let HirExpr::Lambda { scope, .. } = hir.exprs[lambda] else {
-                        return None;
-                    };
-                    return Some(scope);
-                }
-                body_containing_expr(index, lambda)?
-            }
-            HirBodyKind::HandlerArm(arm) => {
-                let HirOwner::Expr(handler) = *index.handler_arm_owner.get(&arm)? else {
-                    return None;
-                };
-                body_containing_expr(index, handler)?
-            }
-            HirBodyKind::MatchArm { expr, .. } => body_containing_expr(index, expr)?,
-            HirBodyKind::Flow
-            | HirBodyKind::Tool
-            | HirBodyKind::Agent
-            | HirBodyKind::TopLevelLet
-            | HirBodyKind::ImplFlow(_)
-            | HirBodyKind::ParameterDefault { .. }
-            | HirBodyKind::AnnotationArg { .. }
-            | HirBodyKind::FieldAnnotation { .. } => return None,
-        };
-    }
-}
-
-fn body_containing_expr(
-    index: &etas_hir::HirTreeIndex,
-    expr: etas_hir::HirExprId,
-) -> Option<etas_hir::HirBodyRef> {
-    use etas_hir::HirOwner;
-
-    let mut owner = index.expr_owner.get(&expr)?;
-    loop {
-        owner = match owner {
-            HirOwner::Body(body) => return Some(body),
-            HirOwner::Expr(expr) => index.expr_owner.get(&expr)?,
-            HirOwner::Block(block) => index.block_owner.get(&block)?,
-            HirOwner::Stmt(stmt) => {
-                let block = *index.stmt_block.get(&stmt)?;
-                index.block_owner.get(&block)?
-            }
-            HirOwner::HandlerArm(_)
-            | HirOwner::Item(_)
-            | HirOwner::Module(_)
-            | HirOwner::Pattern(_) => return None,
-        };
     }
 }
 

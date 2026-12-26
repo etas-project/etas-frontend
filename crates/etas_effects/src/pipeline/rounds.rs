@@ -114,25 +114,8 @@ impl EffectRoundSession {
     }
 }
 
-thread_local! {
-    static WORKERS: std::cell::Cell<Option<usize>> = const { std::cell::Cell::new(None) };
-}
-
-/// Limit independent effect components for this check, including nested
-/// checks. The previous thread-local policy is restored on unwind.
+/// Limit independent effect components for this check. Nested checks may
+/// narrow the request quota and reuse the same pool.
 pub fn with_effect_workers<R>(jobs: usize, check: impl FnOnce() -> R) -> R {
-    struct Restore(Option<usize>);
-    impl Drop for Restore {
-        fn drop(&mut self) {
-            WORKERS.set(self.0);
-        }
-    }
-    let _restore = Restore(WORKERS.replace(Some(jobs.max(1))));
-    check()
-}
-
-pub(crate) fn effect_workers() -> usize {
-    std::thread::available_parallelism()
-        .map_or(1, |n| n.get())
-        .min(WORKERS.get().unwrap_or(8))
+    etas_utils::CompilerExecutor::for_request(jobs).scope(check)
 }

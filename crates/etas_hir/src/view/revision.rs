@@ -8,6 +8,8 @@ use super::{HirTreeIndex, HirTreeIndexError, HirTreeView};
 pub struct HirRevision {
     program: Arc<HirProgram>,
     index: Arc<HirTreeIndex>,
+    #[serde(skip)]
+    pub(crate) captures: Arc<crate::closures::RuntimeCaptures>,
 }
 
 impl HirRevision {
@@ -17,7 +19,11 @@ impl HirRevision {
 
     pub fn from_shared_program(program: Arc<HirProgram>) -> Result<Self, HirTreeIndexError> {
         let index = Arc::new(HirTreeIndex::try_build(&program)?);
-        Ok(Self { program, index })
+        Ok(Self {
+            program,
+            index,
+            captures: Arc::default(),
+        })
     }
 
     pub fn program(&self) -> &HirProgram {
@@ -73,6 +79,7 @@ impl HirRevision {
         Self {
             program: Arc::new(program),
             index: Arc::new(index),
+            captures: Arc::default(),
         }
     }
 

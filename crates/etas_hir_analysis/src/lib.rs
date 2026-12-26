@@ -1,5 +1,5 @@
 pub mod alias;
-pub mod closures;
+pub use etas_hir::closures;
 pub mod context;
 pub mod interprocedural;
 pub mod intraprocedural;

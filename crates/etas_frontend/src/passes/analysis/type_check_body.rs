@@ -200,37 +200,15 @@ impl Pass<ProjectContext> for CheckLibraryBodiesPass {
         let registry = &context.std_registry;
         let control = manager.execution_control();
         // Each worker keeps its own type interner and body-local constraints.
-        let workers = std::thread::available_parallelism()
-            .map_or(1, |n| n.get())
-            .min(8);
-        let results = std::thread::scope(|scope| {
-            let workers = work
-                .chunks(work.len().div_ceil(workers))
-                .map(|chunk| {
-                    std::thread::Builder::new()
-                        .stack_size(8 << 20)
-                        .spawn_scoped(scope, move || {
-                            chunk
-                                .iter()
-                                .map(|(_, item)| check_body(hir, base, *item, registry, control))
-                                .collect::<Result<Vec<_>, _>>()
-                        })
-                })
-                .collect::<Result<Vec<_>, _>>()?;
-            Ok::<_, std::io::Error>(
-                workers
-                    .into_iter()
-                    .map(|worker| worker.join().expect("body type checker panicked"))
-                    .collect::<Result<Vec<_>, _>>(),
-            )
-        });
-        let batches = match results {
-            Ok(Ok(batches)) => batches,
-            Ok(Err(interruption)) => return PassResult::interrupted(interruption),
-            Err(error) => return PassResult::failed(error.to_string()),
+        let executor = etas_utils::CompilerExecutor::for_request(8).limited(work.len() / 8);
+        let bodies = match executor.try_map(work.as_slice(), control, |(_, item)| {
+            check_body(hir, base, *item, registry, control)
+        }) {
+            Ok(bodies) => bodies,
+            Err(interruption) => return PassResult::interrupted(interruption),
         };
         context.body_counts.type_checked += work.len();
-        for ((unit, _), body) in work.into_iter().zip(batches.into_iter().flatten()) {
+        for ((unit, _), body) in work.into_iter().zip(bodies) {
             context.diagnostics.extend(body.diagnostics.iter().cloned());
             context
                 .type_body_outputs

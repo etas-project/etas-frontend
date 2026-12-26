@@ -17,6 +17,26 @@ thread_local! {
 }
 
 impl HirTreeIndex {
+    /// The innermost body that directly owns an expression through its statements and blocks.
+    pub fn body_containing_expr(&self, expr: HirExprId) -> Option<HirBodyRef> {
+        let mut owner = self.expr_owner.get(&expr)?;
+        loop {
+            owner = match owner {
+                HirOwner::Body(body) => return Some(body),
+                HirOwner::Expr(expr) => self.expr_owner.get(&expr)?,
+                HirOwner::Block(block) => self.block_owner.get(&block)?,
+                HirOwner::Stmt(stmt) => {
+                    let block = *self.stmt_block.get(&stmt)?;
+                    self.block_owner.get(&block)?
+                }
+                HirOwner::HandlerArm(_)
+                | HirOwner::Item(_)
+                | HirOwner::Module(_)
+                | HirOwner::Pattern(_) => return None,
+            };
+        }
+    }
+
     /// Counts validation attempts on the calling compiler thread, including failed builds.
     pub fn thread_build_count() -> u64 {
         INDEX_BUILD_COUNT.get()

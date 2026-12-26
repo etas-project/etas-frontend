@@ -11,7 +11,6 @@ pub(super) fn validate(
     types: &TypeOutput,
     effects: &EffectFacts,
 ) -> Result<Vec<Diagnostic>, String> {
-    let mut layouts = None;
     let mut diagnostics = vec![];
     for (expr, node) in hir.exprs.iter() {
         let HirExpr::Record(record) = node else {
@@ -29,14 +28,9 @@ pub(super) fn validate(
         {
             continue;
         }
-        if layouts.is_none() {
-            layouts = Some(etas_hir_analysis::closures::analyze_runtime_captures(
-                &hir.view(),
-            )?);
-        }
         let captured = lexical_capture::retained_bindings(
             hir,
-            layouts.as_ref().unwrap(),
+            hir.runtime_captures()?,
             expr,
             |_| None,
             |symbol| {

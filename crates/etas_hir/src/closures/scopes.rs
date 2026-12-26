@@ -1,4 +1,4 @@
-use etas_hir::{HirExprId, ScopeId, ScopeOwner, ScopeTree};
+use crate::{HirExprId, ScopeId, ScopeOwner, ScopeTree};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClosureScope {

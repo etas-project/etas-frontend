@@ -11,7 +11,9 @@ use super::helpers::{
     body_scope, expr_children, for_each_expr_child, for_each_pat_child, for_each_stmt_child,
     item_scope, pat_children, stmt_children, stmt_span,
 };
-use super::model::{HirBodyRef, HirOwner, HirTreeChild, HirTreeIndex, HirTreeIndexError};
+use super::model::{
+    HirBodyKind, HirBodyRef, HirOwner, HirTreeChild, HirTreeIndex, HirTreeIndexError,
+};
 
 #[derive(Clone, Debug)]
 pub struct HirTreeView<'hir> {
@@ -134,6 +136,44 @@ impl<'hir> HirTreeView<'hir> {
             .scopes
             .get(id)
             .map(|_| ScopeView { view: self, id })
+    }
+
+    /// Walk transparent nested bodies up to the closest checked task callback.
+    /// Callers supply callback identities established by their own analysis.
+    pub fn task_owner_scope(
+        &self,
+        expr: HirExprId,
+        run_callbacks: &std::collections::HashSet<HirExprId>,
+    ) -> Option<ScopeId> {
+        let mut body = self.index.body_containing_expr(expr)?;
+        loop {
+            body = match body.kind {
+                HirBodyKind::Lambda(lambda) => {
+                    if run_callbacks.contains(&lambda) {
+                        let HirExpr::Lambda { scope, .. } = self.program.exprs[lambda] else {
+                            return None;
+                        };
+                        return Some(scope);
+                    }
+                    self.index.body_containing_expr(lambda)?
+                }
+                HirBodyKind::HandlerArm(arm) => {
+                    let HirOwner::Expr(handler) = *self.index.handler_arm_owner.get(&arm)? else {
+                        return None;
+                    };
+                    self.index.body_containing_expr(handler)?
+                }
+                HirBodyKind::MatchArm { expr, .. } => self.index.body_containing_expr(expr)?,
+                HirBodyKind::Flow
+                | HirBodyKind::Tool
+                | HirBodyKind::Agent
+                | HirBodyKind::TopLevelLet
+                | HirBodyKind::ImplFlow(_)
+                | HirBodyKind::ParameterDefault { .. }
+                | HirBodyKind::AnnotationArg { .. }
+                | HirBodyKind::FieldAnnotation { .. } => return None,
+            };
+        }
     }
 
     pub fn enclosing_scope(&self, node: HirNodeRef) -> Option<ScopeId> {

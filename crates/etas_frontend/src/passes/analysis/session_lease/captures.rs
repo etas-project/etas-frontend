@@ -208,8 +208,8 @@ pub(crate) fn returned_captures(
     let Some(lease) = lease_type(types) else {
         return Ok(Vec::new());
     };
-    let layouts = etas_hir_analysis::closures::analyze_runtime_captures(&hir.view())?;
-    let mut analysis = LeaseAnalysis::new(HirAnalysisContext::new(hir), types, lease, &layouts);
+    let layouts = hir.runtime_captures()?;
+    let mut analysis = LeaseAnalysis::new(HirAnalysisContext::new(hir), types, lease, layouts);
     let mut declarations = HashMap::new();
     for scope in hir.scopes.iter() {
         for symbol in &scope.symbols {

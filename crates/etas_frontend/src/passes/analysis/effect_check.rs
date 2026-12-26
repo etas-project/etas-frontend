@@ -748,7 +748,7 @@ flow main() -> i32 {
             let check = || {
                 Frontend.check_project(ProjectInput::single_source(SourceInput::anonymous(source)))
             };
-            let incremental = with_effect_workers(4, check);
+            let incremental = with_effect_workers(8, check);
             FRESH.set(true);
             let reference = with_effect_workers(1, check);
             FRESH.set(false);

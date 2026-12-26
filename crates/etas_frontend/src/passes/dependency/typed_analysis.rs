@@ -138,7 +138,7 @@ impl Pass<ProjectContext> for CompleteTypedAnalysisReachabilityPass {
             reachability.analysis_bodies.extend(bodies);
             changed = true;
             let mut body = Pipeline::new("frontend.type_body").pass(TypeCheckBodyPass);
-            for unit in added {
+            for unit in &added {
                 let unit = Some(UnitKey::new(BODY_UNIT_KIND, unit.0.into()));
                 let control = manager.run_nested_pipeline(&mut body, context, unit);
                 if control != PassControl::Continue {
@@ -148,8 +148,11 @@ impl Pass<ProjectContext> for CompleteTypedAnalysisReachabilityPass {
                     };
                 }
             }
-            let mut completion =
-                Pipeline::new("frontend.typed_reachable_bodies").pass(FinalizeTypeFactsPass);
+            if added.is_empty() {
+                continue;
+            }
+            let mut completion = Pipeline::new("frontend.typed_reachable_bodies")
+                .pass(FinalizeTypeFactsPass::additional(added));
             let control = manager.run_nested_pipeline(&mut completion, context, None);
             if control != PassControl::Continue {
                 return PassResult {

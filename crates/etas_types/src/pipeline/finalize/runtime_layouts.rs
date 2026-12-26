@@ -35,8 +35,7 @@ pub(super) fn materialize(
         roots.push(call.callable_type);
         callable_roots(&call.signature, &mut roots);
     }
-    roots.sort_unstable();
-    roots.dedup();
+    // The materializer sorts and deduplicates the complete root set.
     crate::ty::TypeRepresentationMaterializer::with_acyclic_enum_payloads(
         interner.store(),
         &facts.enum_layouts,

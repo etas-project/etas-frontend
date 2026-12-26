@@ -132,7 +132,9 @@ pub(crate) fn run_controlled_context_pipeline(
     if let Some(hook) = &memory {
         manager.add_instrumentation(hook.clone());
     }
-    let result = manager.run_pipeline(&mut pipeline, &mut context);
+    // Standalone checks own the same request scope as compiler-driven checks.
+    let result = etas_utils::CompilerExecutor::for_request(8)
+        .scope(|| manager.run_pipeline(&mut pipeline, &mut context));
     let control = result.control.clone();
     let records = result.records;
     let reused_artifacts = context.reused_cache_artifacts.clone();

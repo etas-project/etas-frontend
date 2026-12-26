@@ -14,7 +14,7 @@ pub(super) fn analyze(
     registry: &etas_std::StdRegistry,
 ) -> Result<HashMap<HirExprId, CpuParallelEligibilityFact>, String> {
     let view = hir.view();
-    let layouts = etas_hir_analysis::closures::analyze_closures(&view)?;
+    let layouts = hir.hir.runtime_captures()?;
     let mut closures = HashMap::new();
     for unit in effects.unit_effects.keys() {
         let EffectUnit::AnonymousFlow {

@@ -1,6 +1,7 @@
 mod arena;
 mod arena_values;
 pub use arena_values::ImageRows;
+pub mod closures;
 mod constructor_injection;
 pub mod db;
 pub mod diagnostic;
