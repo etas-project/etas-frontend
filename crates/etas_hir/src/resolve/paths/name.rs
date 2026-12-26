@@ -108,7 +108,8 @@ impl<'de> Deserialize<'de> for HirText {
                 Ok(value.into())
             }
         }
-        d.deserialize_str(NameVisitor)
+        // Portable CBOR can split text across chunks larger than its scratch buffer.
+        d.deserialize_string(NameVisitor)
     }
 }
 impl RetainedSize for HirText {
