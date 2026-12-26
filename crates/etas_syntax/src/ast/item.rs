@@ -1,9 +1,13 @@
+use etas_core::RetainedSize;
+use etas_syntax_derive::SpanNodes;
+use serde::{Deserialize, Serialize};
+
 use crate::Span;
 
 use super::ty::Visibility;
 use super::{Block, EffectRef, EffectRow, Expr, Name, Path, Pattern, TypeExpr};
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct Program {
     pub module: Option<ModuleDecl>,
     pub imports: Vec<ImportDecl>,
@@ -11,20 +15,20 @@ pub struct Program {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct ModuleDecl {
     pub path: Path,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct ImportDecl {
     pub visibility: Visibility,
     pub tree: ImportTree,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum ImportTree {
     Single {
         path: Path,
@@ -57,14 +61,14 @@ impl ImportTree {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct ImportItem {
     pub name: Name,
     pub alias: Option<Name>,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct AnnotatedItem {
     pub annotations: Vec<Annotation>,
     pub item: Item,
@@ -77,14 +81,14 @@ impl AnnotatedItem {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct Annotation {
     pub path: Path,
     pub args: Vec<AnnotationArg>,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum AnnotationArg {
     Positional(Expr),
     Named { name: Name, value: Expr, span: Span },
@@ -99,7 +103,7 @@ impl AnnotationArg {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum Item {
     Alias(TypeAliasDecl),
     Type(TypeDecl),
@@ -134,12 +138,12 @@ impl Item {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct ErrorItem {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct TypeAliasDecl {
     pub visibility: Visibility,
     pub name: Name,
@@ -148,7 +152,7 @@ pub struct TypeAliasDecl {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct TypeDecl {
     pub visibility: Visibility,
     pub name: Name,
@@ -157,7 +161,7 @@ pub struct TypeDecl {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum TypeDeclBody {
     Bodyless,
     Representation(TypeExpr),
@@ -169,7 +173,7 @@ pub enum TypeDeclBody {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct TypeParam {
     pub name: Name,
     pub kind: TypeParamKind,
@@ -177,22 +181,20 @@ pub struct TypeParam {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct TypeParamBound {
     pub path: Path,
     pub args: Vec<TypeExpr>,
     pub span: Span,
 }
 
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum TypeParamKind {
     Type,
     Effect,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct EnumDecl {
     pub visibility: Visibility,
     pub name: Name,
@@ -201,7 +203,7 @@ pub struct EnumDecl {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct EnumVariant {
     pub name: Name,
     pub fields: Vec<TypeExpr>,
@@ -209,16 +211,14 @@ pub struct EnumVariant {
     pub span: Span,
 }
 
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum SpecKind {
     TypeSpec,
     CallableSpec,
     TraceSpec,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct SpecDecl {
     pub visibility: Visibility,
     pub name: Name,
@@ -231,7 +231,7 @@ pub struct SpecDecl {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct SpecCallableSignature {
     pub input: TypeExpr,
     pub output: TypeExpr,
@@ -239,7 +239,7 @@ pub struct SpecCallableSignature {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum SpecExpr {
     Atom(EffectRef),
     Allow {
@@ -286,13 +286,13 @@ impl SpecExpr {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum SpecItem {
     FlowSignature(Box<FlowSignature>),
     Error(Span),
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct FlowSignature {
     pub name: Name,
     pub type_params: Vec<TypeParam>,
@@ -302,7 +302,7 @@ pub struct FlowSignature {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct ImplDecl {
     pub type_params: Vec<TypeParam>,
     pub target: ImplTarget,
@@ -310,7 +310,7 @@ pub struct ImplDecl {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct SpecRef {
     pub spec_path: Path,
     pub spec_args: Vec<TypeExpr>,
@@ -319,7 +319,7 @@ pub struct SpecRef {
 
 pub type ImplSpecRef = SpecRef;
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum ImplTarget {
     Agent {
         target: Path,
@@ -361,7 +361,7 @@ impl ImplTarget {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum ImplItem {
     Flow(Box<FlowDecl>),
     Tool(Box<ToolDecl>),
@@ -369,7 +369,7 @@ pub enum ImplItem {
     Error(Span),
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct EffectDecl {
     pub visibility: Visibility,
     pub name: Name,
@@ -379,7 +379,7 @@ pub struct EffectDecl {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum EffectBody {
     Empty {
         span: Span,
@@ -405,7 +405,7 @@ impl EffectBody {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct EffectActionDecl {
     pub name: Name,
     /// Static selector binders after the action name.
@@ -419,13 +419,13 @@ pub struct EffectActionDecl {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum ActionSelectorParam {
     Type(TypeParam),
     Value { name: Name, kind: Path },
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct FlowDecl {
     pub annotations: Vec<Annotation>,
     pub visibility: Visibility,
@@ -440,7 +440,7 @@ pub struct FlowDecl {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum FlowBody {
     Decl { semicolon_span: Span },
     Block(Block),
@@ -475,20 +475,20 @@ impl std::ops::Deref for FlowBody {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct DeclarationConformance {
     pub target: DeclarationConformanceTarget,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum DeclarationConformanceTarget {
     Path(SpecRef),
     InlineTraceSpec(SpecExpr),
     Error(Span),
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct ToolDecl {
     pub annotations: Vec<Annotation>,
     pub visibility: Visibility,
@@ -502,7 +502,7 @@ pub struct ToolDecl {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum ToolBody {
     Source(FlowBody),
     Decl { semicolon_span: Span },
@@ -518,7 +518,7 @@ impl ToolBody {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct AgentDecl {
     pub visibility: Visibility,
     pub name: Name,
@@ -532,7 +532,7 @@ pub struct AgentDecl {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum AgentBody {
     Source(Block),
     Decl { semicolon_span: Span },
@@ -548,7 +548,7 @@ impl AgentBody {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct TopLevelLetDecl {
     pub visibility: Visibility,
     pub name: Name,
@@ -557,30 +557,20 @@ pub struct TopLevelLetDecl {
     pub span: Span,
 }
 
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    etas_core::RetainedSize,
-    etas_syntax_derive::SpanNodes,
-    serde::Serialize,
-    serde::Deserialize,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum MemoryAccessKind {
     Read,
     Write,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct MemoryAccess {
     pub kind: MemoryAccessKind,
     pub path: Path,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct ProtocolDecl {
     pub visibility: Visibility,
     pub name: Name,
@@ -588,7 +578,7 @@ pub struct ProtocolDecl {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct ProtocolMsg {
     pub from: Path,
     pub to: Path,
@@ -596,7 +586,7 @@ pub struct ProtocolMsg {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct Param {
     pub annotations: Vec<Annotation>,
     pub name: Name,
@@ -605,19 +595,19 @@ pub struct Param {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum ParamType {
     Inferred,
     Explicit(Box<TypeExpr>),
     SelfReceiver { updating: bool, span: Span },
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct ProtocolMsgEndpoint {
     pub path: Path,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct PatternList {
     pub patterns: Vec<Pattern>,
 }

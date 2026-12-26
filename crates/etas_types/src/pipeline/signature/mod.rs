@@ -63,7 +63,14 @@ pub fn run_from_input<'a>(
     }
     imports::reflection::initialize(ctx, &input.reflection);
     imports::std::apply_hir_std_prelude(ctx);
-    imports::std::apply_std_signature_input(ctx, &input.std);
+    if input.std.role_bindings.is_empty() {
+        // The prelude has already lowered this registry's types, requirements
+        // and callable signatures. Only the caller's imports remain to bind.
+        imports::std::bind_symbols(ctx, &input.std.symbol_bindings);
+    } else {
+        // Bootstrap source roles replace contracts before import binding.
+        imports::std::apply_std_signature_input(ctx, &input.std);
+    }
     if let Some(prepared) = &input.prepared_external {
         let mut other = input.external.clone();
         other

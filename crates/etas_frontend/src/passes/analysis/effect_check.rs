@@ -218,6 +218,9 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
         // Typed reachability can repeat type finalization. Once it has
         // converged, only incremental clients need the per-body deltas.
         if !context.collect_body_artifacts {
+            if let Some(cache) = context.fir_cache.take() {
+                cache.capture(context);
+            }
             context.type_body_outputs.clear();
             context.type_environment = None;
         }
@@ -358,9 +361,22 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                         context.diagnostics.truncate(diagnostics_before);
                         continue;
                     }
-                    session.publish(Arc::make_mut(
-                        context.effect_pipeline_artifacts.as_mut().unwrap(),
-                    ));
+                    let artifacts =
+                        Arc::make_mut(context.effect_pipeline_artifacts.as_mut().unwrap());
+                    session.publish(artifacts);
+                    // The revision store may find matching projection metadata
+                    // even when the solver ran. Only analysis replay skips work.
+                    let owners = artifacts
+                        .units
+                        .iter()
+                        .filter_map(|unit| unit.owner())
+                        .collect::<std::collections::HashSet<_>>()
+                        .len();
+                    if replaying {
+                        context.body_counts.effect_reused = owners;
+                    } else {
+                        context.body_counts.effect_checked = owners;
+                    }
                     if context.collect_body_artifacts
                         && let Err(error) = body_artifacts::project(context)
                     {

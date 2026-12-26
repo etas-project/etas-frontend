@@ -9,10 +9,11 @@ use etas_utils::{
 use crate::{
     BODY_UNIT_KIND, CheckScope, ProjectContext,
     passes::artifacts::{
-        ANALYSIS_REACHABILITY_FACTS, DIAGNOSTICS, HIR_OUTPUT, RESOLVED_PATHS, SIGNATURE_FACTS,
-        TYPE_ENVIRONMENT, TYPE_OUTPUT,
+        ANALYSIS_REACHABILITY_FACTS, DIAGNOSTICS, DIRECT_APPLICATIONS, HIR_OUTPUT, RESOLVED_PATHS,
+        SIGNATURE_FACTS, TYPE_ENVIRONMENT, TYPE_OUTPUT,
     },
     passes::{FinalizeTypeFactsPass, TypeCheckBodyPass},
+    project::instantiation::DirectApplications,
 };
 
 pub struct CompleteTypedAnalysisReachabilityPass;
@@ -59,7 +60,7 @@ impl Pass<ProjectContext> for CompleteTypedAnalysisReachabilityPass {
             {
                 return PassResult::interrupted(interruption);
             }
-            let roots = match checked_targets(context, manager.execution_control()) {
+            let (roots, prepared) = match checked_targets(context, manager.execution_control()) {
                 Ok(roots) => roots,
                 Err(crate::project::instantiation::InstantiationError::Invalid(reason)) => {
                     return PassResult::failed(reason);
@@ -119,8 +120,14 @@ impl Pass<ProjectContext> for CompleteTypedAnalysisReachabilityPass {
             if items.is_subset(&reachability.analysis_items)
                 && bodies.is_subset(&reachability.analysis_bodies)
             {
+                // Publish only the converged revision. Earlier rounds add
+                // bodies and replace the type facts before the next query.
+                manager
+                    .analyses_mut()
+                    .insert(DIRECT_APPLICATIONS, Some(prepared));
                 break;
             }
+            drop(prepared);
             // This is a finite monotone closure over checked HIR bodies. Already
             // materialized body deltas are reused by the ordinary body passes.
             let added = bodies
@@ -165,7 +172,8 @@ impl Pass<ProjectContext> for CompleteTypedAnalysisReachabilityPass {
 fn checked_targets(
     context: &ProjectContext,
     control: Option<&dyn etas_utils::PipelineExecutionControl>,
-) -> Result<Vec<HirItemId>, crate::project::instantiation::InstantiationError> {
+) -> Result<(Vec<HirItemId>, DirectApplications), crate::project::instantiation::InstantiationError>
+{
     let (Some(hir), Some(types), Some(reachability)) =
         (&context.hir, &context.types, &context.reachability)
     else {
@@ -301,24 +309,16 @@ fn checked_targets(
     for item in &reachability.analysis_items {
         walk_item(&view, *item, &mut targets);
     }
-    let calls = crate::project::instantiation::direct_targets(&hir.hir, types)?;
-    let prepared = crate::project::instantiation::prepare_from_targets(
-        crate::project::instantiation::InvocationInput {
-            hir: &hir.hir,
-            types,
-            targets: &calls,
-            limits: context.candidate.as_ref().map_or_else(
-                etas_code::descriptor::DescriptorLimits::default,
-                |candidate| candidate.descriptor_limits,
-            ),
-            control,
-            phase: crate::project::instantiation::PreparationPhase::Types,
-            handlers: None,
-        },
-        &[],
-        None,
+    let prepared = DirectApplications::prepare(
+        &hir.hir,
+        types,
+        context.candidate.as_ref().map_or_else(
+            etas_code::descriptor::DescriptorLimits::default,
+            |candidate| candidate.descriptor_limits,
+        ),
+        control,
+        Some(&mut targets.items),
     )?;
-    targets.items.extend(prepared.method_bodies);
     if targets.missing
         || targets
             .items
@@ -327,5 +327,5 @@ fn checked_targets(
     {
         return Err("typed invocation has no checked source method body".into());
     }
-    Ok(targets.items.into_iter().collect())
+    Ok((targets.items.into_iter().collect(), prepared))
 }

@@ -1,31 +1,68 @@
 //! Solved environments consumed by execution lowering. These reuse the same
 //! native-instance and Handler-request closure that materialized the type
 //! universe; a backend does not invent combinations of unrelated arguments.
-use super::instantiation::{HandlerContexts, owner_parameters, signature};
-use crate::{CheckedProgram, CheckedProgramData};
+use super::instantiation::{HandlerContexts, normalized_row, owner_parameters, signature};
+use crate::{CheckedCallableApplication, CheckedProgram, CheckedProgramData};
 use etas_hir::{HirExprId, HirItemId};
 use etas_types::{EffectRowRef, TypeId, TypeSubstitutionEngine};
 use std::collections::{BTreeMap, HashMap};
+use std::sync::{
+    OnceLock,
+    atomic::{AtomicUsize, Ordering},
+};
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct CheckedExecutionBindings {
     pub types: Vec<(String, TypeId)>,
     pub parameters: Vec<(TypeId, TypeId)>,
     pub rows: Vec<(String, EffectRowRef)>,
 }
 
+// Keys use impl subjects only: the method's own parameters already appear
+// in `types`. Keep the original row spellings for readonly type substitution.
+impl CheckedExecutionBindings {
+    fn canonical(mut self) -> Self {
+        self.types.sort_unstable();
+        self.parameters.sort_unstable();
+        for (_, row) in &mut self.rows {
+            *row = normalized_row(row);
+        }
+        self.rows.sort_unstable();
+        self
+    }
+}
+
+#[derive(Default)]
+struct CheckedApplicationIndex {
+    bindings: Vec<CheckedExecutionBindings>,
+    by_key: HashMap<CheckedExecutionBindings, PreparedApplication>,
+}
+
+struct PreparedApplication {
+    position: usize,
+    checked: OnceLock<Result<Box<CheckedCallableApplication>, String>>,
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub struct CheckedApplicationStats {
+    pub lookups: usize,
+    pub validations: usize,
+}
+
 /// Compiler-session view. Returned dictionaries contain IDs and operands only.
 pub struct ExecutionLoweringInputs {
     program: CheckedProgram,
     handlers: HandlerContexts,
-    owners: BTreeMap<HirItemId, Vec<CheckedExecutionBindings>>,
+    owners: BTreeMap<HirItemId, CheckedApplicationIndex>,
+    lookups: AtomicUsize,
+    validations: AtomicUsize,
 }
 
 impl CheckedProgramData {
     pub fn execution_lowering_inputs(
         self: &std::sync::Arc<Self>,
     ) -> Result<ExecutionLoweringInputs, String> {
-        let mut owners = BTreeMap::<_, Vec<_>>::new();
+        let mut owners = BTreeMap::<_, CheckedApplicationIndex>::new();
         for instance in self.native_instantiations.instances() {
             let signature = signature(&self.types, instance.owner);
             let owner_params = owner_parameters(&self.hir, &self.types, instance.owner);
@@ -51,9 +88,20 @@ impl CheckedProgramData {
             let (types, rows) = instance.bindings(signature, owner_params)?;
             let bindings = ordered(types, instance.type_parameters(signature), rows);
             let instances = owners.entry(instance.owner).or_default();
-            if !instances.contains(&bindings) {
-                instances.push(bindings);
+            let key = CheckedExecutionBindings {
+                types: bindings.types.clone(),
+                parameters: instance.owner_bindings.clone(),
+                rows: bindings.rows.clone(),
             }
+            .canonical();
+            instances.by_key.entry(key).or_insert_with(|| {
+                let position = instances.bindings.len();
+                instances.bindings.push(bindings);
+                PreparedApplication {
+                    position,
+                    checked: OnceLock::new(),
+                }
+            });
         }
         Ok(ExecutionLoweringInputs {
             program: self.clone(),
@@ -63,6 +111,8 @@ impl CheckedProgramData {
                 self.compiler_effects()?,
             ),
             owners,
+            lookups: AtomicUsize::new(0),
+            validations: AtomicUsize::new(0),
         })
     }
 }
@@ -84,21 +134,83 @@ fn ordered(
 }
 
 impl ExecutionLoweringInputs {
+    pub fn application_stats(&self) -> CheckedApplicationStats {
+        CheckedApplicationStats {
+            lookups: self.lookups.load(Ordering::Relaxed),
+            validations: self.validations.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Query this checked revision only. Supply named invocation arguments,
+    /// including receiver Effect rows, and impl type bindings by subject ID.
+    /// The first lookup checks the complete application against the native
+    /// plan. All specializations of the same application share that proof.
+    pub fn checked_application(
+        &self,
+        owner: HirItemId,
+        key: CheckedExecutionBindings,
+    ) -> Result<Option<&CheckedCallableApplication>, String> {
+        self.lookups.fetch_add(1, Ordering::Relaxed);
+        let Some((key, prepared)) = self
+            .owners
+            .get(&owner)
+            .and_then(|index| index.by_key.get_key_value(&key.canonical()))
+        else {
+            return Ok(None);
+        };
+        prepared
+            .checked
+            .get_or_init(|| {
+                self.validations.fetch_add(1, Ordering::Relaxed);
+                self.program
+                    .checked_callable_application_with_owner_bindings(
+                        owner,
+                        &key.types,
+                        &key.rows,
+                        &key.parameters,
+                    )
+                    .map(Box::new)
+                    .map_err(|error| error.to_string())
+            })
+            .as_ref()
+            .map(|application| Some(application.as_ref()))
+            .map_err(Clone::clone)
+    }
+
     pub fn owner_bindings(&self, owner: HirItemId) -> Vec<CheckedExecutionBindings> {
-        if let Some(instances) = self.owners.get(&owner) {
-            return instances.clone();
+        self.owner_bindings_ref(owner).to_vec()
+    }
+
+    pub fn owner_bindings_ref(&self, owner: HirItemId) -> &[CheckedExecutionBindings] {
+        if let Some(index) = self.owners.get(&owner) {
+            return &index.bindings;
         }
         if signature(&self.program.types, owner)
             .is_none_or(|signature| signature.generic_params.is_empty())
             && owner_parameters(&self.program.hir, &self.program.types, owner).is_empty()
         {
-            vec![CheckedExecutionBindings::default()]
+            static EMPTY: CheckedExecutionBindings = CheckedExecutionBindings {
+                types: Vec::new(),
+                parameters: Vec::new(),
+                rows: Vec::new(),
+            };
+            std::slice::from_ref(&EMPTY)
         } else {
-            Vec::new()
+            &[]
         }
     }
 
     pub fn at(&self, site: HirExprId) -> Result<Vec<CheckedExecutionBindings>, String> {
+        self.at_for_application(site, None)
+    }
+
+    /// Apply Handler substitutions only to the selected application if the
+    /// caller knows its exact identity. Open templates still need projection.
+    pub fn at_for_application(
+        &self,
+        site: HirExprId,
+        key: Option<CheckedExecutionBindings>,
+    ) -> Result<Vec<CheckedExecutionBindings>, String> {
         let program = &self.program;
         let owner = *program
             .hir
@@ -106,18 +218,13 @@ impl ExecutionLoweringInputs {
             .expr_item
             .get(&site)
             .ok_or("execution site has no HIR owner")?;
-        let empty = [CheckedExecutionBindings::default()];
-        let instances: &[CheckedExecutionBindings] =
-            if let Some(instances) = self.owners.get(&owner) {
-                instances.as_slice()
-            } else if signature(&program.types, owner)
-                .is_none_or(|signature| signature.generic_params.is_empty())
-                && owner_parameters(&program.hir, &program.types, owner).is_empty()
-            {
-                &empty
-            } else {
-                &[]
-            };
+        let selected = key.and_then(|key| {
+            let index = self.owners.get(&owner)?;
+            let entry = index.by_key.get(&key.canonical())?;
+            Some(&index.bindings[entry.position])
+        });
+        let instances =
+            selected.map_or_else(|| self.owner_bindings_ref(owner), std::slice::from_ref);
         let contexts =
             self.handlers
                 .at(&program.hir, site, usize::MAX)
@@ -157,13 +264,11 @@ impl ExecutionLoweringInputs {
                             .map_err(|error| error.to_string())?,
                     );
                 }
-                let bindings = ordered(names.clone(), parameters, rows);
-                if !result.contains(&bindings) {
-                    result.push(bindings);
-                }
+                result.push(ordered(names.clone(), parameters, rows));
             }
         }
         result.sort_unstable();
+        result.dedup();
         Ok(result)
     }
 }

@@ -1,7 +1,7 @@
 //! Installed execution units are slices of one checked program. Source text and
 //! declaration/type interfaces remain shared; no source is rewritten or solved.
 use super::LibraryHirImage;
-use crate::project::SemanticDependency;
+use crate::project::CheckedSemanticDependencies;
 use etas_hir::*;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -50,16 +50,7 @@ impl LibraryHirImage {
                 )
             })
             .filter_map(|(root, _)| {
-                let closure = checked
-                    .semantic_dependencies
-                    .closure([SemanticDependency::Definition(root)]);
-                let definitions = closure
-                    .iter()
-                    .filter_map(|node| match node {
-                        SemanticDependency::Definition(item) => Some(*item),
-                        _ => None,
-                    })
-                    .collect::<BTreeSet<_>>();
+                let definitions = checked.semantic_dependencies.execution_definitions([root]);
                 if !unique.insert(definitions.clone()) {
                     return None;
                 }
@@ -114,17 +105,7 @@ impl LibraryHirImage {
             }
         }
         // Attributes and default expressions belong to the shared declarations.
-        for expression in self.program.parameter_defaults.values().copied().chain(
-            self.program
-                .item_annotations
-                .values()
-                .flatten()
-                .flat_map(|annotation| &annotation.args)
-                .map(|arg| match arg {
-                    HirAnnotationArg::Positional { value, .. }
-                    | HirAnnotationArg::Named { value, .. } => *value,
-                }),
-        ) {
+        for expression in CheckedSemanticDependencies::shared_expressions(&self.program) {
             walk_expr_tree(&view, expression, &mut nodes);
         }
         nodes
@@ -452,12 +433,9 @@ impl LibraryHirImage {
             matches!(program.symbols.get(*symbol).map(|symbol| &symbol.def),
                 Some(SymbolDef::Param { owner, .. }) if definitions.contains(owner))
         });
-        let closure = image.semantic_dependencies.closure(
-            definitions
-                .iter()
-                .copied()
-                .map(SemanticDependency::Definition),
-        );
+        let closure = image
+            .semantic_dependencies
+            .execution_closure(definitions.iter().copied());
         Arc::make_mut(&mut image.semantic_dependencies)
             .edges
             .retain(|node, _| closure.contains(node));

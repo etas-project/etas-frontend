@@ -69,14 +69,21 @@ flow main() -> string ![] {
         replace.owner_params[0].subject,
         replace.signature.generic_params[0].subject
     );
+    let inputs = checked.execution_lowering_inputs().unwrap();
     for fact in checked.types.checked_method_calls.values() {
-        if matches!(
-            &fact.target,
-            etas_types::method::MethodTarget::Source { .. }
-        ) {
+        if let etas_types::method::MethodTarget::Source { callable, .. } = &fact.target {
             assert_eq!(fact.owner_bindings.len(), 1);
+            let key = etas_frontend::CheckedExecutionBindings {
+                types: fact.instantiation.type_bindings.clone(),
+                parameters: fact.owner_bindings.clone(),
+                rows: fact.instantiation.effect_row_bindings.clone(),
+            };
+            let application = inputs.checked_application(*callable, key).unwrap().unwrap();
+            assert_eq!(application.owner_bindings(), fact.owner_bindings);
+            assert_eq!(application.signature().output, fact.signature.output);
         }
     }
+    assert_eq!(inputs.application_stats().validations, 2);
 }
 
 #[test]

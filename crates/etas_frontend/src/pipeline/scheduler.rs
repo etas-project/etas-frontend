@@ -9,6 +9,7 @@ use super::adapters::project_output_from_context;
 use super::passes::project_pipeline_for_source_build;
 
 pub(crate) struct FrontendPipelineRun {
+    pub(crate) body_counts: crate::BodyCheckCounts,
     pub(crate) output: ProjectOutput,
     pub(crate) reused_artifacts: Vec<etas_cache::ArtifactKey>,
     pub(crate) control: PassControl,
@@ -30,6 +31,7 @@ pub(crate) struct FrontendPipelineRequest {
     pub(crate) check_scope: CheckScope,
     pub(crate) collect_body_artifacts: bool,
     pub(crate) for_fir: bool,
+    pub(crate) fir_cache: Option<crate::session::fir_cache::EntryCache>,
     pub(crate) collect_timing: bool,
     pub(crate) std_registry: Arc<etas_std::StdRegistry>,
     pub(crate) standard_library: Option<crate::session::StandardLibraryInput>,
@@ -55,6 +57,7 @@ pub(crate) fn run_controlled_check_pipeline(
         check_scope,
         collect_body_artifacts,
         for_fir,
+        fir_cache,
         collect_timing,
         std_registry,
         standard_library,
@@ -76,6 +79,7 @@ pub(crate) fn run_controlled_check_pipeline(
     .with_check_scope(check_scope);
     context.collect_body_artifacts = collect_body_artifacts;
     context.for_fir = for_fir;
+    context.fir_cache = fir_cache;
     context.pipeline_plan_change = pipeline_plan_change;
     if context.input.options.standard_library_mode == crate::StandardLibraryMode::Artifact {
         match standard_library {
@@ -144,8 +148,10 @@ pub(crate) fn run_controlled_context_pipeline(
         .candidate
         .as_mut()
         .and_then(|candidate| candidate.descriptors.take());
+    let body_counts = context.body_counts;
     let output = project_output_from_context(context);
     FrontendPipelineRun {
+        body_counts,
         output,
         reused_artifacts,
         control,

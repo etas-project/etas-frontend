@@ -14,6 +14,14 @@ impl NativeInstantiationPlan {
                 NativeGenericArgument::EffectRow(row) => Argument::Row(row),
             }),
         );
+        // Also index impl subjects. Many methods have identical invocation
+        // arguments but thousands of distinct concrete receivers.
+        if !instance.owner_bindings.is_empty() {
+            self.by_hash
+                .entry(with_owner_bindings(hash, &instance.owner_bindings))
+                .or_default()
+                .push(self.instances.len());
+        }
         self.by_hash
             .entry(hash)
             .or_default()
@@ -38,6 +46,10 @@ impl NativeInstantiationPlan {
                 CallableGenericArg::EffectRow(row) => Argument::Row(row),
             }),
         );
+        let hash = match owner_bindings {
+            Some(bindings) if !bindings.is_empty() => with_owner_bindings(hash, bindings),
+            _ => hash,
+        };
         let mut selected: Option<&NativeInstantiation> = None;
         for position in self.by_hash.get(&hash).into_iter().flatten() {
             let instance = self
@@ -133,6 +145,15 @@ fn application_hash<'a>(
             }
         }
     }
+    hash.finish()
+}
+
+fn with_owner_bindings(base: u64, bindings: &[(TypeId, TypeId)]) -> u64 {
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    base.hash(&mut hash);
+    let mut ordered = bindings.to_vec();
+    ordered.sort_unstable();
+    ordered.hash(&mut hash);
     hash.finish()
 }
 

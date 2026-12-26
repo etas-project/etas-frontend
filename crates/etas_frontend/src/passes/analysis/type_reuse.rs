@@ -32,6 +32,14 @@ impl Pass<ProjectContext> for ReuseTypeBodyFactsPass {
         _pass_context: &PassContext<ProjectContext>,
         _manager: &mut PassManager<ProjectContext>,
     ) -> PassResult {
+        if context.fir_cache.is_some() {
+            let produced = crate::session::fir_cache::restore_type_bodies(context);
+            return if produced.is_empty() {
+                PassResult::unchanged()
+            } else {
+                PassResult::changed(PreservedArtifacts::All, produced)
+            };
+        }
         if !context.incremental || context.body_artifact_reuse.type_outputs.is_empty() {
             return PassResult::unchanged();
         }
@@ -73,6 +81,7 @@ impl Pass<ProjectContext> for ReuseTypeBodyFactsPass {
             if !base.accepts(&artifact.output) {
                 continue;
             }
+            context.body_counts.type_reused += 1;
             context
                 .type_body_outputs
                 .insert(artifact.unit, artifact.output);

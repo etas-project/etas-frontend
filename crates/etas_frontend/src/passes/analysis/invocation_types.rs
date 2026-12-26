@@ -6,8 +6,8 @@ use etas_utils::{
 };
 
 use crate::passes::artifacts::{
-    CALLABLE_INSTANTIATIONS, DIAGNOSTICS, EFFECT_OUTPUT, GENERIC_EFFECT_BINDINGS, HIR_OUTPUT,
-    TYPE_OUTPUT,
+    CALLABLE_INSTANTIATIONS, DIAGNOSTICS, DIRECT_APPLICATIONS, EFFECT_OUTPUT,
+    GENERIC_EFFECT_BINDINGS, HIR_OUTPUT, TYPE_OUTPUT,
 };
 use crate::{
     ProjectContext,
@@ -46,29 +46,28 @@ impl Pass<ProjectContext> for PrepareDirectInvocationTypesPass {
                 "direct invocation preparation requires checked HIR and types",
             );
         };
-        let targets = match instantiation::direct_targets(&hir.hir, types) {
-            Ok(targets) => targets,
-            Err(reason) => return PassResult::failed(reason),
-        };
-        if targets.is_empty() {
-            return PassResult::unchanged();
-        }
         let limits = context.candidate.as_ref().map_or_else(
             etas_code::descriptor::DescriptorLimits::default,
             |candidate| candidate.descriptor_limits,
         );
-        let prepared = match instantiation::prepare_from_targets(
-            instantiation::InvocationInput {
-                hir: &hir.hir,
-                types,
-                targets: &targets,
-                limits,
-                control: manager.execution_control(),
-                phase: instantiation::PreparationPhase::Types,
-                handlers: None,
+        // Consume the snapshot here so later phases need not retain old
+        // stores. A standalone pass, or a revision change, prepares afresh.
+        let shared = manager
+            .analyses_mut()
+            .get_mut::<Option<instantiation::DirectApplications>>(DIRECT_APPLICATIONS)
+            .and_then(Option::take)
+            .filter(|prepared| prepared.matches(&hir.hir, types, limits));
+        let prepared = match shared.map_or_else(
+            || {
+                instantiation::DirectApplications::prepare(
+                    &hir.hir,
+                    types,
+                    limits,
+                    manager.execution_control(),
+                    None,
+                )
             },
-            &[],
-            None,
+            Ok,
         ) {
             Ok(prepared) => prepared,
             Err(InstantiationError::Invalid(reason)) => return PassResult::failed(reason),
@@ -101,7 +100,10 @@ impl Pass<ProjectContext> for PrepareDirectInvocationTypesPass {
                 return PassResult::changed(PreservedArtifacts::All, self.descriptor().produces);
             }
         };
-        types.store = prepared.store;
+        let Some(store) = prepared.store else {
+            return PassResult::unchanged();
+        };
+        types.store = store;
         PassResult::changed(PreservedArtifacts::All, self.descriptor().produces)
     }
 }

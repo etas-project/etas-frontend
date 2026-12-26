@@ -1,8 +1,12 @@
+use etas_core::RetainedSize;
+use etas_syntax_derive::SpanNodes;
+use serde::{Deserialize, Serialize};
+
 use crate::{Span, ast::literal::Literal, ast::name::Path, ast::pattern::Pattern};
 
 use super::{Block, EffectRef, GenericArg, Name, TypeExpr};
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum Expr {
     Limited(LimitedExpr),
     Literal(Literal),
@@ -101,14 +105,14 @@ impl Expr {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct LimitedExpr {
     pub annotations: Vec<super::Annotation>,
     pub block: super::Block,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct RecordExpr {
     pub path: Option<Path>,
     pub generic_args: Vec<GenericArg>,
@@ -116,20 +120,20 @@ pub struct RecordExpr {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct MapExpr {
     pub entries: Vec<MapEntry>,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct MapEntry {
     pub key: Expr,
     pub value: Expr,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum FieldInit {
     Shorthand(Name),
     Named { name: Name, value: Expr },
@@ -144,7 +148,7 @@ impl FieldInit {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct CallExpr {
     pub callee: Box<Expr>,
     pub generic_args: Vec<GenericArg>,
@@ -152,7 +156,7 @@ pub struct CallExpr {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct MethodCallExpr {
     pub associated: bool,
     pub owner_args: Vec<TypeExpr>,
@@ -163,7 +167,7 @@ pub struct MethodCallExpr {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct SpecMethodCallExpr {
     pub receiver: Box<Expr>,
     pub spec_path: Path,
@@ -174,7 +178,7 @@ pub struct SpecMethodCallExpr {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum Arg {
     Positional(Expr),
     Named { name: Name, value: Expr },
@@ -189,7 +193,7 @@ impl Arg {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct PerformExpr {
     pub effect: EffectRef,
     pub action: Name,
@@ -198,21 +202,21 @@ pub struct PerformExpr {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct InferExpr {
     pub generic_args: Vec<GenericArg>,
     pub args: Vec<Arg>,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct HandleExpr {
     pub body: Box<Expr>,
     pub handler: HandlerArg,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum HandlerArg {
     Expr(Box<Expr>),
     Block(HandlerBlock),
@@ -227,19 +231,19 @@ impl HandlerArg {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct HandlerExpr {
     pub block: HandlerBlock,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct HandlerBlock {
     pub arms: Vec<HandlerArm>,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct HandlerArm {
     pub provider: Option<DependencyProviderHead>,
     pub effect: EffectRef,
@@ -251,13 +255,13 @@ pub struct HandlerArm {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum DependencyProviderHead {
     Named { name: Name, ty: Option<TypeExpr> },
     Type(TypeExpr),
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum HandlerArmBody {
     Stmt(Box<super::Stmt>),
     Block(Block),
@@ -274,40 +278,40 @@ impl HandlerArmBody {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct StageComposeExpr {
     pub stages: Vec<PipelineStage>,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct PipelineExpr {
     pub input: Box<Expr>,
     pub stages: Vec<PipelineStage>,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct PipelineStage {
     pub expr: Box<Expr>,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct FieldExpr {
     pub receiver: Box<Expr>,
     pub field: Name,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct IndexExpr {
     pub receiver: Box<Expr>,
     pub index: Box<Expr>,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct SliceExpr {
     pub receiver: Box<Expr>,
     pub start: Box<Expr>,
@@ -316,7 +320,7 @@ pub struct SliceExpr {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct RangeExpr {
     pub start: Box<Expr>,
     pub end: Box<Expr>,
@@ -324,44 +328,32 @@ pub struct RangeExpr {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct TryExpr {
     pub expr: Box<Expr>,
     pub span: Span,
 }
 
-#[derive(
-    Clone, Copy, Debug, PartialEq, Eq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum RangeBounds {
     ClosedOpen,
     OpenClosed,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct UnaryExpr {
     pub op: UnaryOp,
     pub expr: Box<Expr>,
     pub span: Span,
 }
 
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    etas_core::RetainedSize,
-    etas_syntax_derive::SpanNodes,
-    serde::Serialize,
-    serde::Deserialize,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum UnaryOp {
     Not,
     Neg,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct BinaryExpr {
     pub lhs: Box<Expr>,
     pub op: BinaryOp,
@@ -369,17 +361,7 @@ pub struct BinaryExpr {
     pub span: Span,
 }
 
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    etas_core::RetainedSize,
-    etas_syntax_derive::SpanNodes,
-    serde::Serialize,
-    serde::Deserialize,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum BinaryOp {
     EqEq,
     BangEq,
@@ -397,7 +379,7 @@ pub enum BinaryOp {
     BitXor,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct IfExpr {
     pub condition: Box<Expr>,
     pub then_branch: Block,
@@ -405,33 +387,33 @@ pub struct IfExpr {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct MatchExpr {
     pub scrutinee: Box<Expr>,
     pub arms: Vec<super::MatchArm>,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct LambdaExpr {
     pub params: LambdaParams,
     pub body: LambdaBody,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum LambdaParams {
     Ident(Name),
     ParamList(Vec<super::Param>),
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum LambdaBody {
     Expr(Box<Expr>),
     Block(Block),
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct BlockExpr {
     pub block: Block,
 }

@@ -1,5 +1,5 @@
 //! Dependency facts finalized with the checked program, before SDK packaging.
-use etas_hir::{HirItem, HirItemId};
+use etas_hir::{HirAnnotationArg, HirExprId, HirItem, HirItemId, HirProgram};
 use etas_types::TypeId;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -18,6 +18,8 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum SemanticDependency {
     Definition(HirItemId),
     Type(TypeId),
+    /// Expressions kept with the declaration table in every executable SDK slice.
+    SharedDeclarations,
 }
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, etas_core::RetainedSize)]
@@ -28,6 +30,13 @@ impl CheckedSemanticDependencies {
     pub(crate) fn build(checked: &crate::CheckedProgramData) -> Result<Self, String> {
         use SemanticDependency::{Definition, Type};
         let mut graph = Self::default();
+        let shared = checked
+            .direct_checked_dependencies(None)
+            .map_err(|error| error.to_string())?;
+        graph.edges.insert(
+            SemanticDependency::SharedDeclarations,
+            shared.into_iter().map(Definition).collect(),
+        );
         let mut storage_callbacks = BTreeMap::<_, BTreeSet<_>>::new();
         for (method, _) in checked.types.storage_methods() {
             if let etas_types::method::MethodTarget::Source { callable, .. } = method.target {
@@ -75,7 +84,7 @@ impl CheckedSemanticDependencies {
             ) {
                 dependencies.extend(
                     checked
-                        .direct_checked_dependencies(item)
+                        .direct_checked_dependencies(Some(item))
                         .map_err(|error| error.to_string())?
                         .into_iter()
                         .map(Definition),
@@ -258,6 +267,44 @@ impl CheckedSemanticDependencies {
                 .map(SemanticDependency::Definition),
         );
     }
+    pub(crate) fn shared_expressions(program: &HirProgram) -> impl Iterator<Item = HirExprId> + '_ {
+        program.parameter_defaults.values().copied().chain(
+            program
+                .item_annotations
+                .values()
+                .flatten()
+                .flat_map(|annotation| &annotation.args)
+                .map(|arg| match arg {
+                    HirAnnotationArg::Positional { value, .. }
+                    | HirAnnotationArg::Named { value, .. } => *value,
+                }),
+        )
+    }
+
+    // Declaration dependencies belong to the executable view, not the public
+    // behavior of each callable. An empty view does not need an SDK runtime.
+    pub(crate) fn execution_closure(
+        &self,
+        roots: impl IntoIterator<Item = HirItemId>,
+    ) -> BTreeSet<SemanticDependency> {
+        let mut roots = roots.into_iter().peekable();
+        let shared = roots.peek().map(|_| SemanticDependency::SharedDeclarations);
+        self.closure(roots.map(SemanticDependency::Definition).chain(shared))
+    }
+
+    pub(crate) fn execution_definitions(
+        &self,
+        roots: impl IntoIterator<Item = HirItemId>,
+    ) -> BTreeSet<HirItemId> {
+        self.execution_closure(roots)
+            .into_iter()
+            .filter_map(|node| match node {
+                SemanticDependency::Definition(item) => Some(item),
+                _ => None,
+            })
+            .collect()
+    }
+
     pub fn closure(
         &self,
         roots: impl IntoIterator<Item = SemanticDependency>,

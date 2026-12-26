@@ -347,12 +347,13 @@ impl crate::CheckedProgramData {
     }
 
     /// Direct checked references, including defaults, methods and implicit packs.
+    /// Without an item, visit the expressions kept with shared SDK declarations.
     pub(crate) fn direct_checked_dependencies(
         &self,
-        item: HirItemId,
+        item: Option<HirItemId>,
     ) -> Result<BTreeSet<HirItemId>, CheckedReachabilityError> {
         let mut pending = Vec::new();
-        if let Some(method) = self.types.agent_default_method(item) {
+        if let Some(method) = item.and_then(|item| self.types.agent_default_method(item)) {
             pending.push(method.body);
         }
         let mut defaults_seen = HashSet::new();
@@ -365,14 +366,21 @@ impl crate::CheckedProgramData {
             error: None,
             defaults_seen: &mut defaults_seen,
         };
-        walk_item(&self.hir.view(), item, &mut visitor);
-        for annotation in self.hir.execution_annotations(item) {
-            for argument in &annotation.args {
-                let value = match argument {
-                    etas_hir::HirAnnotationArg::Positional { value, .. }
-                    | etas_hir::HirAnnotationArg::Named { value, .. } => *value,
-                };
-                walk_expr_tree(&self.hir.view(), value, &mut visitor);
+        let view = self.hir.view();
+        if let Some(item) = item {
+            walk_item(&view, item, &mut visitor);
+            for annotation in self.hir.execution_annotations(item) {
+                for argument in &annotation.args {
+                    let value = match argument {
+                        etas_hir::HirAnnotationArg::Positional { value, .. }
+                        | etas_hir::HirAnnotationArg::Named { value, .. } => *value,
+                    };
+                    walk_expr_tree(&view, value, &mut visitor);
+                }
+            }
+        } else {
+            for expression in super::CheckedSemanticDependencies::shared_expressions(&self.hir) {
+                walk_expr_tree(&view, expression, &mut visitor);
             }
         }
         if let Some(error) = visitor.error {

@@ -1,14 +1,18 @@
+use etas_core::RetainedSize;
+use etas_syntax_derive::SpanNodes;
+use serde::{Deserialize, Serialize};
+
 use crate::Span;
 
 use super::{Name, Path, TypeExpr};
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct ReflectExpr {
     pub target: ReflectTarget,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum ReflectTarget {
     Path(Path),
     SpecMethod {

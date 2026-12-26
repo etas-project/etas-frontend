@@ -1,6 +1,10 @@
+use etas_core::RetainedSize;
+use etas_syntax_derive::SpanNodes;
+use serde::{Deserialize, Serialize};
+
 use crate::{Span, ast::expr::Expr, ast::name::Path};
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum TypeExpr {
     Existential {
         bounds: Vec<super::TypeParamBound>,
@@ -56,7 +60,7 @@ impl TypeExpr {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum GenericArg {
     Type(TypeExpr),
     EffectRow(EffectRow),
@@ -73,7 +77,7 @@ impl GenericArg {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct HandlerType {
     pub handled: EffectRow,
     pub produced: HandlerProducedEffects,
@@ -81,23 +85,13 @@ pub struct HandlerType {
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum HandlerProducedEffects {
     Infer,
     Explicit(EffectRow),
 }
 
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    etas_core::RetainedSize,
-    etas_syntax_derive::SpanNodes,
-    serde::Serialize,
-    serde::Deserialize,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum PrimitiveType {
     Bool,
     I8,
@@ -174,13 +168,13 @@ impl PrimitiveType {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct RecordType {
     pub fields: Vec<FieldDecl>,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct FieldDecl {
     pub annotations: Vec<super::Annotation>,
     pub visibility: Option<Visibility>,
@@ -189,29 +183,19 @@ pub struct FieldDecl {
     pub span: Span,
 }
 
-#[derive(
-    Clone,
-    Copy,
-    Debug,
-    PartialEq,
-    Eq,
-    etas_core::RetainedSize,
-    etas_syntax_derive::SpanNodes,
-    serde::Serialize,
-    serde::Deserialize,
-)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum Visibility {
     Private,
     Public,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct EffectRow {
     pub effects: Vec<EffectRef>,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct EffectRef {
     /// An empty path marks an omitted action owner in a perform or handler arm.
     /// Its span points at the action name until name resolution supplies the owner.
@@ -240,7 +224,7 @@ impl EffectRef {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, etas_core::RetainedSize, etas_syntax_derive::SpanNodes)]
+#[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub enum EffectArg {
     Type(TypeExpr),
     Path(Path),

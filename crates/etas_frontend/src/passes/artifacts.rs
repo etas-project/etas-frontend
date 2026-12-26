@@ -37,6 +37,8 @@ pub(crate) const TOP_LEVEL_LET_FACTS: ArtifactKey =
 pub(crate) const VALIDATED_ITEM_ANNOTATIONS: ArtifactKey =
     ArtifactKey::new("frontend", "validated_item_annotations");
 pub(crate) const TYPE_OUTPUT: ArtifactKey = ArtifactKey::new("frontend", "type_facts");
+pub(crate) const DIRECT_APPLICATIONS: ArtifactKey =
+    ArtifactKey::new("frontend", "direct_applications");
 pub(crate) const CHECKED_REFLECTION_TARGETS: ArtifactKey =
     ArtifactKey::new("frontend", "checked_reflection_targets");
 pub(crate) const GENERIC_EFFECT_BINDINGS: ArtifactKey =

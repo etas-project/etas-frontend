@@ -1049,6 +1049,24 @@ fn equivalent_effect_argument_sets_have_the_same_instance_identity() {
     let mut reordered = row.clone();
     reordered.effects.reverse();
     reordered.effects.push(reordered.effects[0].clone());
+    let inputs = checked.execution_lowering_inputs().unwrap();
+    let lookup = |row| {
+        inputs
+            .checked_application(
+                owner,
+                etas_frontend::CheckedExecutionBindings {
+                    rows: vec![("E".into(), row)],
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .unwrap()
+    };
+    let application = lookup(row.clone());
+    assert!(std::ptr::eq(application, lookup(reordered.clone())));
+    assert!(Arc::ptr_eq(&checked, application.program()));
+    assert_eq!(inputs.application_stats().lookups, 2);
+    assert_eq!(inputs.application_stats().validations, 1);
     let first = checked
         .checked_callable_application(owner, &[], &[("E".into(), row)])
         .unwrap();

@@ -4,7 +4,7 @@
 use super::{
     LibraryHirImage, LibraryHirImageError, decode_prepared_value, encode_prepared_value, error,
 };
-use crate::{ModuleId, SemanticDependency};
+use crate::ModuleId;
 use etas_hir::*;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -38,14 +38,7 @@ impl LibraryObjectIndex {
         Ok(index)
     }
     pub fn closure(&self, roots: impl IntoIterator<Item = HirItemId>) -> BTreeSet<HirItemId> {
-        self.dependencies
-            .closure(roots.into_iter().map(SemanticDependency::Definition))
-            .into_iter()
-            .filter_map(|node| match node {
-                SemanticDependency::Definition(item) => Some(item),
-                _ => None,
-            })
-            .collect()
+        self.dependencies.execution_definitions(roots)
     }
     pub fn callable(&self, callable: &etas_code::CallableId) -> Option<HirItemId> {
         callable

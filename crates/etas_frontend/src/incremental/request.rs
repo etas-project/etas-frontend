@@ -144,8 +144,20 @@ impl CheckRequest {
     }
 }
 
+/// Successful body work in this check, independent of retention policy.
+/// Effect counts refer to distinct item owners in the converged solution.
+/// Intra-check retries and nested handlers do not add extra owners.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct BodyCheckCounts {
+    pub type_checked: usize,
+    pub type_reused: usize,
+    pub effect_checked: usize,
+    pub effect_reused: usize,
+}
+
 #[derive(Clone, Debug)]
 pub struct CheckResponse {
+    pub body_counts: BodyCheckCounts,
     pub revision: ProjectRevision,
     pub diagnostics: DiagnosticSet,
     pub snapshot: Option<ProjectSemanticSnapshot>,

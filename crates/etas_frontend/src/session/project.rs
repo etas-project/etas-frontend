@@ -81,7 +81,7 @@ impl<S: FrontendArtifactStore> super::FrontendSession<S> {
         input: ProjectInput,
         collect_timing: bool,
     ) -> Result<CheckResponse, FrontendSessionError> {
-        self.check_entry(input, collect_timing, false)
+        self.check_entry(input, collect_timing, false, None)
     }
 
     /// One-shot input for the FIR backend. Only the checked entry owns HIR and
@@ -92,7 +92,37 @@ impl<S: FrontendArtifactStore> super::FrontendSession<S> {
         input: ProjectInput,
         collect_timing: bool,
     ) -> Result<CheckResponse, FrontendSessionError> {
-        self.check_entry(input, collect_timing, true)
+        self.check_entry(input, collect_timing, true, None)
+    }
+
+    /// The FIR entry path with a bounded cache for a previous source revision.
+    /// Supply only a verified blob from a trusted build cache for this SDK.
+    /// Source changes are expected. Incompatible snapshots are cache misses.
+    pub fn check_entry_for_fir_incremental(
+        &self,
+        input: ProjectInput,
+        collect_timing: bool,
+        previous: Option<&[u8]>,
+        persist: bool,
+    ) -> Result<(CheckResponse, Option<Vec<u8>>), FrontendSessionError> {
+        let cache =
+            super::fir_cache::EntryCache::prepare(&input, &self.std_registry, previous, persist);
+        let writer = cache.as_ref().and_then(|cache| cache.writer.clone());
+        let response = self.check_entry(input, collect_timing, true, cache)?;
+        let snapshot = if response.output.checked.is_some()
+            && !response
+                .diagnostics
+                .diagnostics
+                .iter()
+                .any(|d| d.severity == etas_core::Severity::Error)
+        {
+            writer
+                .and_then(Arc::into_inner)
+                .and_then(|writer| writer.into_inner())
+        } else {
+            None
+        };
+        Ok((response, snapshot))
     }
 
     fn check_entry(
@@ -100,20 +130,41 @@ impl<S: FrontendArtifactStore> super::FrontendSession<S> {
         input: ProjectInput,
         collect_timing: bool,
         for_fir: bool,
+        mut fir_cache: Option<super::fir_cache::EntryCache>,
     ) -> Result<CheckResponse, FrontendSessionError> {
         let before = self.memory_probe.map(|probe| probe.sample());
         let index_builds_before = etas_hir::HirTreeIndex::thread_build_count();
+        let parsed_source_reuse = fir_cache
+            .as_mut()
+            .map(|cache| std::mem::take(&mut cache.parsed))
+            .unwrap_or_default();
+        let incremental = !parsed_source_reuse.is_empty()
+            || fir_cache
+                .as_ref()
+                .is_some_and(|cache| !cache.previous.is_empty());
+        let changed_sources = if incremental {
+            input
+                .sources
+                .iter()
+                .filter_map(|source| {
+                    (!parsed_source_reuse.contains_key(&source.id)).then_some(source.id)
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
         let run = run_check_pipeline(FrontendPipelineRequest {
             input,
-            incremental: false,
-            changed_sources: Vec::new(),
+            incremental,
+            changed_sources,
             project_wide_change: false,
             pipeline_plan_change: false,
             body_artifact_reuse: BodyArtifactReuseInput::default(),
-            parsed_source_reuse: HashMap::new(),
+            parsed_source_reuse,
             check_scope: crate::CheckScope::EntryReachable,
             collect_body_artifacts: false,
             for_fir,
+            fir_cache,
             collect_timing,
             std_registry: self.std_registry.clone(),
             standard_library: self.standard_library.clone(),
@@ -121,13 +172,17 @@ impl<S: FrontendArtifactStore> super::FrontendSession<S> {
         });
         check_pipeline_failure(&run)?;
         Ok(CheckResponse {
+            body_counts: run.body_counts,
             revision: ProjectRevision(0),
             diagnostics: DiagnosticSet {
                 diagnostics: run.output.diagnostics.clone(),
             },
             snapshot: None,
             delta: None,
-            cache: CacheReuseReport::default(),
+            cache: CacheReuseReport {
+                reused_artifacts: run.reused_artifacts,
+                ..Default::default()
+            },
             output: run.output,
             pipeline_records: run.records,
             memory: super::CheckMemoryReport {
@@ -290,6 +345,7 @@ where
             check_scope: request.scope,
             collect_body_artifacts: true,
             for_fir: false,
+            fir_cache: None,
             collect_timing: request.collect_pipeline_timing,
             std_registry: self.std_registry.clone(),
             standard_library: self.standard_library.clone(),
@@ -341,6 +397,7 @@ where
 
         let usage = self.memory_usage();
         Ok(CheckResponse {
+            body_counts: pipeline_run.body_counts,
             revision: self.revision,
             diagnostics,
             snapshot: response_snapshot,
@@ -1350,6 +1407,7 @@ mod tests {
                      check_scope: _scope,
                      collect_body_artifacts: _,
                      for_fir: _,
+                     fir_cache: _,
                      collect_timing,
                      std_registry: _,
                      standard_library: _,
@@ -1365,6 +1423,7 @@ mod tests {
                     assert!(parsed_reuse.is_empty());
                     assert!(!collect_timing);
                     FrontendPipelineRun {
+                        body_counts: Default::default(),
                         output: crate::ProjectContext::new(input).into_project_output(),
                         reused_artifacts: Vec::new(),
                         control: PassControl::Failed(PassFailure::new(
@@ -1406,6 +1465,7 @@ mod tests {
                 let mut output = crate::ProjectContext::new(request.input).into_project_output();
                 output.diagnostics.push(diagnostic.clone());
                 FrontendPipelineRun {
+                    body_counts: Default::default(),
                     output,
                     reused_artifacts: Vec::new(),
                     control: PassControl::Failed(PassFailure::new("definition projection failed")),

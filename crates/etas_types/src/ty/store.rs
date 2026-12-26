@@ -814,7 +814,13 @@ impl TypeStore {
         parameter_identities: BTreeMap<TypeId, CanonicalTypeParameterIdentity>,
     ) -> Result<Self, &'static str> {
         let base_len = base.len();
-        let mut keys: std::collections::BTreeSet<_> = base.0.nominal_identities.values().collect();
+        // Most body deltas only add structural types. Building sets of the
+        // entire SDK's declaration and generic identities for every body
+        // would turn a constant-size merge into work proportional to the SDK.
+        let mut keys = std::collections::BTreeSet::new();
+        if !nominal_identities.is_empty() {
+            keys.extend(base.0.nominal_identities.values());
+        }
         for (id, key) in &nominal_identities {
             let local = (id.0 as usize).checked_sub(base_len);
             if !local
@@ -825,13 +831,13 @@ impl TypeStore {
                 return Err("invalid or duplicate body nominal identity");
             }
         }
-        let mut parameter_keys: std::collections::BTreeSet<_> =
-            base.0.parameter_identities.values().collect();
+        let mut parameter_ids = HashMap::with_capacity(parameter_identities.len());
         for (id, key) in &parameter_identities {
             let local = (id.0 as usize).checked_sub(base_len);
             if !key.valid_owner()
                 || !matches!(local.and_then(|index| types.get(index)), Some(Type::Named(name)) if name.source_parameter.is_none())
-                || !parameter_keys.insert(key)
+                || base.0.parameter_ids.contains_key(key)
+                || parameter_ids.insert(key.clone(), *id).is_some()
                 || nominal_identities.contains_key(id)
             {
                 return Err("invalid or duplicate body parameter identity");
@@ -844,10 +850,7 @@ impl TypeStore {
             types: types.into_iter().map(canonical_type).collect(),
             archived_prefix: None,
             nominal_identities,
-            parameter_ids: parameter_identities
-                .iter()
-                .map(|(id, key)| (key.clone(), *id))
-                .collect(),
+            parameter_ids,
             parameter_identities,
         })
     }

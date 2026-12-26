@@ -1,6 +1,6 @@
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
-    sync::Arc,
+    sync::{Arc, Weak},
 };
 
 use etas_hir::{HirExprId, HirItemId, HirRevision};
@@ -69,6 +69,70 @@ pub(crate) struct PreparedInstantiations {
     pub method_bodies: BTreeSet<HirItemId>,
     pub foreign_methods: Vec<super::witness::ForeignMethodInstantiation>,
     pub foreign_flows: Vec<super::witness::ForeignFlowInstantiation>,
+}
+
+/// Transient Types-phase result shared between reachability and direct
+/// invocation preparation. The later Effects phase has different targets and
+/// Handler inputs, and must always build its own native plan.
+pub(crate) struct DirectApplications {
+    hir: Weak<etas_hir::HirProgram>,
+    facts: Weak<etas_types::TypeFacts>,
+    input: Weak<TypeStore>,
+    limits: etas_code::descriptor::DescriptorLimits,
+    pub store: Option<Arc<TypeStore>>,
+}
+
+impl DirectApplications {
+    pub fn matches(
+        &self,
+        hir: &HirRevision,
+        types: &TypeOutput,
+        limits: etas_code::descriptor::DescriptorLimits,
+    ) -> bool {
+        self.limits == limits
+            && self.hir.ptr_eq(&Arc::downgrade(hir.shared_program()))
+            && self.facts.ptr_eq(&Arc::downgrade(&types.facts))
+            && self.input.ptr_eq(&Arc::downgrade(&types.store))
+    }
+
+    pub fn prepare(
+        hir: &HirRevision,
+        types: &TypeOutput,
+        limits: etas_code::descriptor::DescriptorLimits,
+        control: Option<&dyn PipelineExecutionControl>,
+        roots: Option<&mut BTreeSet<HirItemId>>,
+    ) -> Result<Self, InstantiationError> {
+        let targets = super::direct_targets(hir, types)?;
+        let mut result = Self {
+            hir: Arc::downgrade(hir.shared_program()),
+            facts: Arc::downgrade(&types.facts),
+            input: Arc::downgrade(&types.store),
+            limits,
+            store: None,
+        };
+        // Reachability also consumes witnesses without a direct call site.
+        // The following transform only installs stores for direct targets.
+        if roots.is_some() || !targets.is_empty() {
+            let prepared = prepare_from_targets(
+                InvocationInput {
+                    hir,
+                    types,
+                    targets: &targets,
+                    limits,
+                    control,
+                    phase: PreparationPhase::Types,
+                    handlers: None,
+                },
+                &[],
+                None,
+            )?;
+            if let Some(roots) = roots {
+                roots.extend(prepared.method_bodies);
+            }
+            result.store = (!targets.is_empty()).then_some(prepared.store);
+        }
+        Ok(result)
+    }
 }
 
 pub(crate) struct PreparationInput<'a> {

@@ -146,6 +146,8 @@ fn build_hir_body_bindings(
             for block in &blocks {
                 bindings.block_to_ast.insert(*block, body.clone());
             }
+        }
+        if context.collect_body_artifacts || context.fir_cache.is_some() {
             for expr in &exprs {
                 bindings.expr_to_ast.insert(*expr, body.clone());
             }

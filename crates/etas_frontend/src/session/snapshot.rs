@@ -790,6 +790,71 @@ impl FrontendArtifactManifest {
     }
 }
 
+/// The same dependencies as revision body artifacts, indexed directly by HIR
+/// item and body. The entry compiler has no need for a full project manifest.
+pub(super) fn fir_body_fingerprints(
+    context: &crate::ProjectContext,
+) -> Result<HashMap<UnitId, [u8; 32]>, String> {
+    let output = ArtifactManifestInput::from(context);
+    let signatures = output
+        .signature_types
+        .as_ref()
+        .ok_or("no signature types")?;
+    let bindings = output
+        .hir_body_bindings
+        .as_ref()
+        .ok_or("no body bindings")?;
+    let units = output.units.as_ref().ok_or("no body units")?;
+    let hir = &output.hir.as_ref().ok_or("no body HIR")?.hir;
+    let environment = type_environment::fingerprint(&signatures.facts)?.bytes();
+    let mut signatures_by_item = HashMap::new();
+    for (item, declaration) in hir.items.iter() {
+        // Body deltas must match the exact type base. Its IDs are valid in
+        // this key, including parameter names, defaults and generic bounds.
+        let mut hash = blake3::Hasher::new();
+        let declaration = hir_item_signature_fingerprint_parts(item, declaration, hir)?;
+        bincode::serde::encode_into_std_write(
+            (declaration, signatures.facts.item_signatures.get(&item)),
+            &mut hash,
+            bincode::config::standard(),
+        )
+        .map_err(|error| error.to_string())?;
+        let key = FrontendArtifactKey::item(FrontendArtifactKind::SignatureFacts, item);
+        signatures_by_item.insert(key, hash.finalize());
+    }
+    let signature_keys = signatures_by_item.keys().collect();
+    let references = expression_signature_dependencies(&output);
+    let mut keys = HashMap::new();
+    for (unit, node) in units.nodes.iter() {
+        let UnitTarget::AstBody(body) = &node.target else {
+            continue;
+        };
+        if context
+            .reachability
+            .as_ref()
+            .is_some_and(|facts| !facts.analysis_bodies.contains(&unit))
+        {
+            continue;
+        }
+        let Some(item) = bindings.body_items.get(body) else {
+            continue;
+        };
+        let mut hash = blake3::Hasher::new();
+        hash.update(&environment);
+        let owner = FrontendArtifactKey::item(FrontendArtifactKind::SignatureFacts, *item);
+        hash.update(signatures_by_item[&owner].as_bytes());
+        for key in body_signature_dependencies(&output, unit, &references, &signature_keys) {
+            hash.update(signatures_by_item[&key].as_bytes());
+        }
+        let parts = body_fingerprint_parts(&output, unit);
+        hash.update(
+            &fingerprint_text(&parts.iter().map(String::as_str).collect::<Vec<_>>()).bytes(),
+        );
+        keys.insert(unit, *hash.finalize().as_bytes());
+    }
+    Ok(keys)
+}
+
 fn body_fingerprint_parts(output: &ArtifactManifestInput<'_>, unit: UnitId) -> Vec<String> {
     let units = output.units.as_ref().expect("unit tree should exist");
     let sources = output.sources.as_ref().expect("source set should exist");

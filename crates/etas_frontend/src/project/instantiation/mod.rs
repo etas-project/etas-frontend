@@ -17,8 +17,7 @@ use etas_types::{CallableGenericParamKind, CallableSignature, EffectRowRef, Type
 
 pub(crate) use index::normalized_row;
 pub(crate) use prepare::{
-    InstantiationError, InvocationInput, PreparationInput, PreparationPhase,
-    PreparedInstantiations, prepare, prepare_from_targets,
+    DirectApplications, InstantiationError, PreparationInput, PreparedInstantiations, prepare,
 };
 pub(crate) use rows::checked_row;
 pub(crate) use targets::{direct_targets, external_signature};

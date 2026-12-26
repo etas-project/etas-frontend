@@ -1,12 +1,15 @@
+use etas_core::RetainedSize;
+use serde::{Deserialize, Serialize};
+
 use crate::{SourceId, Span, Trivia, TriviaKind};
 
-#[derive(Clone, Debug, PartialEq, Eq, etas_core::RetainedSize)]
+#[derive(Clone, Debug, PartialEq, Eq, RetainedSize, Serialize, Deserialize)]
 pub struct Token {
     pub kind: TokenKind,
     pub span: Span,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, etas_core::RetainedSize)]
+#[derive(Clone, Debug, PartialEq, Eq, RetainedSize, Serialize, Deserialize)]
 pub struct TokenStream {
     pub source: SourceId,
     pub tokens: Vec<Token>,
@@ -27,7 +30,7 @@ impl TokenStream {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, etas_core::RetainedSize)]
+#[derive(Clone, Debug, PartialEq, Eq, RetainedSize, Serialize, Deserialize)]
 pub enum TokenKind {
     Ident,
     IntLit,
@@ -61,13 +64,13 @@ impl TokenKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, etas_core::RetainedSize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, RetainedSize, Serialize, Deserialize)]
 pub enum CommentKind {
     Line,
     Block,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, etas_core::RetainedSize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, RetainedSize, Serialize, Deserialize)]
 pub enum Keyword {
     Module,
     Import,
@@ -169,7 +172,7 @@ impl Keyword {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, etas_core::RetainedSize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, RetainedSize, Serialize, Deserialize)]
 pub enum Punct {
     LParen,
     RParen,

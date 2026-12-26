@@ -97,6 +97,7 @@ impl Pass<ProjectContext> for TypeCheckBodyPass {
             if candidate.bound_body.replace(output).is_some() {
                 return PassResult::failed("bound candidate body was checked more than once");
             }
+            context.body_counts.type_checked += 1;
             return PassResult::changed(
                 PreservedArtifacts::All,
                 ArtifactSet::from_iter([ArtifactRef::unit_kind(TYPE_OUTPUT, BODY_UNIT_KIND)]),
@@ -115,6 +116,7 @@ impl Pass<ProjectContext> for TypeCheckBodyPass {
         context
             .diagnostics
             .extend(output.diagnostics.iter().cloned());
+        context.body_counts.type_checked += 1;
         context
             .type_body_outputs
             .insert(unit, std::sync::Arc::new(output));
@@ -227,6 +229,7 @@ impl Pass<ProjectContext> for CheckLibraryBodiesPass {
             Ok(Err(interruption)) => return PassResult::interrupted(interruption),
             Err(error) => return PassResult::failed(error.to_string()),
         };
+        context.body_counts.type_checked += work.len();
         for ((unit, _), body) in work.into_iter().zip(batches.into_iter().flatten()) {
             context.diagnostics.extend(body.diagnostics.iter().cloned());
             context

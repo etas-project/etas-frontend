@@ -131,8 +131,21 @@ impl Pass<ProjectContext> for ParseSourceFilePass {
                 }
             }
         };
+        let parsed = ParsedSource::from_parse(source, std::sync::Arc::new(parsed));
+        context
+            .diagnostics
+            .extend(parsed.diagnostics.iter().cloned());
+        context.parsed_sources.push(parsed);
+        PassResult::changed(PreservedArtifacts::All, ArtifactSet::one(PARSED_SOURCE_SET))
+    }
+}
+
+impl ParsedSource {
+    pub(crate) fn from_parse(
+        source: etas_core::SourceFile,
+        parsed: std::sync::Arc<etas_syntax::Parse<etas_syntax::ast::Program>>,
+    ) -> Self {
         let diagnostics = parsed.diagnostics.clone();
-        context.diagnostics.extend(diagnostics.iter().cloned());
 
         let declared_module = parsed
             .value
@@ -165,16 +178,15 @@ impl Pass<ProjectContext> for ParseSourceFilePass {
             })
             .collect();
 
-        context.parsed_sources.push(ParsedSource {
+        Self {
             source: source.id,
             source_file: std::sync::Arc::new(source),
-            parse: std::sync::Arc::new(parsed),
+            parse: parsed,
             declared_module,
             imports,
             items,
             diagnostics,
-        });
-        PassResult::changed(PreservedArtifacts::All, ArtifactSet::one(PARSED_SOURCE_SET))
+        }
     }
 }
 

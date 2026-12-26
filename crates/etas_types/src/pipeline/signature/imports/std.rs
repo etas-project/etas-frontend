@@ -201,7 +201,12 @@ pub fn apply_std_signature_input(ctx: &mut TypePipelineContext<'_>, input: &StdS
             .std_callable_signatures
             .insert(symbol.id, signature);
     }
-    for binding in &input.symbol_bindings {
+    bind_symbols(ctx, &input.symbol_bindings);
+}
+
+pub(crate) fn bind_symbols(ctx: &mut TypePipelineContext<'_>, bindings: &[StdSymbolBindingInput]) {
+    let registry = ctx.std_registry.clone();
+    for binding in bindings {
         let Some(symbol) = registry.lookup_qualified(&binding.qualified_path) else {
             continue;
         };

@@ -26,8 +26,8 @@ pub use artifact::{
 };
 pub use etas_cache::ProjectRevision;
 pub use incremental::{
-    ChangeSummary, CheckMode, CheckRequest, CheckResponse, CheckRetention, CheckScope,
-    CompilerOptionChange, DependencyOverlayChange, DiagnosticSet, EnvironmentChange,
+    BodyCheckCounts, ChangeSummary, CheckMode, CheckRequest, CheckResponse, CheckRetention,
+    CheckScope, CompilerOptionChange, DependencyOverlayChange, DiagnosticSet, EnvironmentChange,
     MemoryArtifactReuse, ProjectChangeSet, SnapshotDetailLevel, SourceChange, SourceVersion,
     TextEdit,
 };
@@ -82,12 +82,12 @@ pub(crate) use project::ProjectContext;
 pub use project::{
     AffectedModuleSet, AppliedCallableBehavior, AstBodyRef, AstImportRef, AstItemKind, AstItemRef,
     CallableApplicationError, CallableBehaviorError, CatalogModuleOrigin, CatalogModuleOriginKind,
-    CheckedCallableApplication, CheckedCallableInstance, CheckedCallableRoot,
-    CheckedExecutionBindings, CheckedExecutionReachability, CheckedReachabilityError,
-    ExecutionLoweringInputs, ExportTable, ExportedItem, FsSourceLoader, HirBodyBindings,
-    HirExprPathResolution, HirItemBindings, HirOutput, HirPathResolution, ImportEdge, ImportGraph,
-    ImportTarget, LoadedProjectInput, ModuleCatalog, ModuleExport, ModuleExportTable,
-    ModuleExportTarget, ModuleIndex, ModuleInfo, ModuleKey, ModuleNamespaceNode,
+    CheckedApplicationStats, CheckedCallableApplication, CheckedCallableInstance,
+    CheckedCallableRoot, CheckedExecutionBindings, CheckedExecutionReachability,
+    CheckedReachabilityError, ExecutionLoweringInputs, ExportTable, ExportedItem, FsSourceLoader,
+    HirBodyBindings, HirExprPathResolution, HirItemBindings, HirOutput, HirPathResolution,
+    ImportEdge, ImportGraph, ImportTarget, LoadedProjectInput, ModuleCatalog, ModuleExport,
+    ModuleExportTable, ModuleExportTarget, ModuleIndex, ModuleInfo, ModuleKey, ModuleNamespaceNode,
     ModuleNamespaceTree, ModuleOrigin, ModulePart, ModuleRecord, ModuleTopoOrder, ParseOutput,
     ParsedSource, ProjectSourceLoadOptions, ProjectSourceLoadScope, ProjectSourceLoader, ReExport,
     ReachabilityFacts, ResolvedImport, ResolvedImports, ResolvedModulePath, ResolvedModuleTarget,

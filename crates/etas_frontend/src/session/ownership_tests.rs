@@ -470,3 +470,59 @@ fn fir_handoff_retires_syntax_and_solver_indexes_without_changing_reachability()
     assert_eq!(reachable.items.len(), 2);
     assert_eq!(fir.checked_execution_reachability(root).unwrap(), reachable);
 }
+
+#[test]
+fn fir_entry_cache_rechecks_only_the_edited_body_across_sessions() {
+    let source = |id, name: &str, text: &str| SourceInput {
+        id: SourceId(id),
+        path: Some(format!("app/{name}.es").into()),
+        text: text.to_owned(),
+        kind: crate::SourceKind::SourceProjectFile,
+    };
+    let mut input = ProjectInput::single_source(source(
+        0,
+        "main",
+        "module app.main; import app.ops.{pick}; public flow main() -> i32 { return pick(); }",
+    ));
+    input.project_root = ".".into();
+    input.entry.module = Some(crate::ModulePath {
+        segments: vec!["app".into(), "main".into()],
+    });
+    input.options.execution_target = crate::ExecutionTarget::Abc;
+    input.sources.push(source(1, "ops",
+        "module app.ops; flow value() -> i32 { return 1; } public flow pick() -> i32 { return value(); }"));
+    let (first, snapshot) = FrontendSession::new()
+        .check_entry_for_fir_incremental(input.clone(), false, None, true)
+        .unwrap();
+    assert!(
+        first.output.checked.is_some(),
+        "{:?}",
+        first.output.diagnostics
+    );
+    let snapshot = snapshot.unwrap();
+    input.sources[1].text = input.sources[1].text.replace("return 1", "return 2");
+    let (next, _) = FrontendSession::new()
+        .check_entry_for_fir_incremental(input, false, Some(&snapshot), false)
+        .unwrap();
+    assert!(
+        next.output.checked.is_some(),
+        "{:?}",
+        next.output.diagnostics
+    );
+    assert_eq!(next.output.reused_parsed_sources, 1);
+    assert_eq!(next.cache.reused_artifacts.len(), 2);
+    assert_eq!(first.body_counts.type_checked, 3);
+    assert_eq!(next.body_counts.type_checked, 1);
+    assert_eq!(next.body_counts.type_reused, 2);
+    assert_eq!(next.body_counts.effect_checked, 3);
+    assert_eq!(next.body_counts.effect_reused, 0);
+    assert_eq!(
+        next.pipeline_records
+            .iter()
+            .filter(|record| record.pass == "TypeCheckBodyPass")
+            .count(),
+        1
+    );
+    assert!(next.output.type_body_outputs.is_empty());
+    assert!(next.output.parsed_sources.is_empty());
+}

@@ -38,6 +38,8 @@ pub struct ProjectContext {
     pub check_scope: CheckScope,
     pub(crate) collect_body_artifacts: bool,
     pub(crate) for_fir: bool,
+    pub(crate) body_counts: crate::BodyCheckCounts,
+    pub(crate) fir_cache: Option<crate::session::fir_cache::EntryCache>,
     pub project_wide_change: bool,
     pub(crate) pipeline_plan_change: bool,
     pub changed_sources: Vec<SourceId>,
@@ -182,6 +184,8 @@ impl ProjectContext {
             check_scope: CheckScope::FullProject,
             collect_body_artifacts: true,
             for_fir: false,
+            body_counts: Default::default(),
+            fir_cache: None,
             project_wide_change: false,
             pipeline_plan_change: false,
             changed_sources: Vec::new(),
@@ -363,6 +367,10 @@ impl ProjectContext {
             _ => units.sort_by_key(|unit| unit.id),
         }
         if kind == BODY_UNIT_KIND && self.incremental {
+            // An edited module can still contain many unchanged, checked bodies.
+            if artifact == Some(TYPE_OUTPUT) {
+                units.retain(|unit| !self.type_body_outputs.contains_key(&UnitId(unit.id as u32)));
+            }
             let mut seen = units
                 .iter()
                 .copied()
