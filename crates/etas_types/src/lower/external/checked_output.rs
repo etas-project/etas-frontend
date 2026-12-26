@@ -188,8 +188,18 @@ impl<'a> CheckedExternalTypeResolver<'a> {
                 let bindings = parameters.iter().cloned().zip(args.iter().map(|arg| self.type_id(arg)).collect::<Result<Vec<_>, _>>()?).collect();
                 return crate::substitute_named_params_in_store(&self.types.store, *target, &bindings).map_err(|error| ExternalMetadataLoweringError { message: format!("external alias `{}` has no checked instantiation: {error}", path.join(".")) });
             }
-            let Some(id) = self.types.facts.external_type_declarations.get(path).copied()
-                .or_else(|| external_type_by_path(&self.types.store, path)) else {
+            let constructor = self.types.facts.external_type_declarations.get(path).copied()
+                .or_else(|| external_type_by_path(&self.types.store, path));
+            // Source std has a nominal Schema constructor. The legacy ABI
+            // stores only the instantiated builtin in the checked type store.
+            if let crate::ExternalTypeInput::Applied { args, .. } = ty
+                && let [output] = args.as_slice()
+                && matches!(constructor.and_then(|id| self.types.store.get(id)), None | Some(Type::Schema(_)))
+                && etas_std::StdSourceRole::NativeSchema.path().split('.').eq(path.iter().map(String::as_str))
+            {
+                return find_type(&self.types.store, &Type::Schema(self.type_id(output)?));
+            }
+            let Some(id) = constructor else {
                 return Err(ExternalMetadataLoweringError {
                     message: format!(
                         "external effect metadata references missing checked type `{}`",

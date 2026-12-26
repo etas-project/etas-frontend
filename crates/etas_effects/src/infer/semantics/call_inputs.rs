@@ -86,21 +86,34 @@ impl EffectSemantics<'_> {
                 )?));
                 continue;
             }
-            if let LatentSource::StdReference { value, .. } = source {
-                // A checked intrinsic has no HIR parameter symbols to bind.
-                // Keep the reference (including its generic environment) so
-                // reference_summary applies the actual intrinsic effects.
-                let fact = self
-                    .inputs
-                    .std_callable_values
-                    .get(value)
-                    .ok_or_else(|| invalid("standard invocation has no checked descriptor"))?;
-                if !matches!(self.types.store.get(fact.flow_type), Some(etas_types::Type::Function(flow))
-                    if flow.input.len() == recipe.arguments.len())
-                {
-                    return Err(invalid(
-                        "standard invocation differs from its checked signature",
-                    ));
+            // Both native and installed library references carry their
+            // checked contract at the reference site. They have no local
+            // HIR parameter symbols to bind. Keep the reference so summary
+            // specialization still sees its generic and effect arguments.
+            let reference = match *source {
+                LatentSource::StdReference { value, .. } => {
+                    let fact =
+                        self.inputs.std_callable_values.get(&value).ok_or_else(|| {
+                            invalid("standard invocation has no checked descriptor")
+                        })?;
+                    let Some(etas_types::Type::Function(flow)) =
+                        self.types.store.get(fact.flow_type)
+                    else {
+                        return Err(invalid("standard reference has no checked signature"));
+                    };
+                    Some(flow.input.len())
+                }
+                LatentSource::ExternalReference { value, .. } => Some(
+                    self.checked_callable_type_for_expr(value)
+                        .ok_or_else(|| invalid("external reference has no checked signature"))?
+                        .input
+                        .len(),
+                ),
+                _ => None,
+            };
+            if let Some(arity) = reference {
+                if arity != recipe.arguments.len() {
+                    return Err(invalid("invocation differs from its checked signature"));
                 }
                 result.insert(*source);
                 continue;

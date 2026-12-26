@@ -242,6 +242,16 @@ impl<'a> TypeProjection<'a> {
                 self.unary_type(MetadataTypeKind::Task, task.output, &mut metadata)?;
                 metadata.effects = Some(self.row(&task.effects)?);
             }
+            Type::Schema(output) => {
+                // The legacy inference ABI uses a builtin while checked std
+                // source names the same generic declaration explicitly.
+                metadata.path = etas_std::StdSourceRole::NativeSchema
+                    .path()
+                    .split('.')
+                    .map(str::to_owned)
+                    .collect();
+                self.unary_type(MetadataTypeKind::Applied, *output, &mut metadata)?;
+            }
             Type::SchedulerHandle => {
                 metadata.kind = MetadataTypeKind::Named;
                 metadata.path = vec!["std".into(), "task".into(), "Scheduler".into()];
@@ -272,10 +282,7 @@ impl<'a> TypeProjection<'a> {
                     etas_types::AgentContextRef::Portable(method) => (**method).clone(),
                 });
             }
-            Type::Refined { .. }
-            | Type::Schema(_)
-            | Type::MemoryPlace(_)
-            | Type::Continuation(_) => {
+            Type::Refined { .. } | Type::MemoryPlace(_) | Type::Continuation(_) => {
                 return Err(PackageMetadataError::UnsupportedType {
                     ty,
                     reason: format!("{ty_value:?} has no published metadata schema yet"),

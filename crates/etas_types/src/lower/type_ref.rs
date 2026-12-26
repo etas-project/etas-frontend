@@ -860,6 +860,9 @@ pub(super) fn applied_or_constructor(
                 }));
             }
         }
+        (Some(Type::Schema(_)), [output]) => {
+            return ctx.interner.intern(Type::Schema(*output));
+        }
         (Some(Type::Continuation(mut continuation)), [output]) => {
             continuation.action_output = *output;
             return ctx.interner.intern(Type::Continuation(continuation));

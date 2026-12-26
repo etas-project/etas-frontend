@@ -27,7 +27,7 @@ etas_syntax = { version = ">=0.9.1", path = "crates/etas_syntax" }
 etas_hir = { version = ">=0.9.2", path = "crates/etas_hir" }
 etas_hir_analysis = { version = ">=0.4.2", path = "crates/etas_hir_analysis" }
 etas_package_metadata = { git = "https://github.com/etas-project/etas-core.git", version = ">=0.6.2", package = "etas_package_metadata" }
-etas_types = { version = ">=0.12.1", path = "crates/etas_types" }
+etas_types = { version = ">=0.12.2", path = "crates/etas_types" }
 etas_effects = { version = ">=0.12.2", path = "crates/etas_effects" }
 etas_frontend = { version = ">=0.27.2", path = "crates/etas_frontend" }
 
