@@ -5031,6 +5031,7 @@ fn check_program_accepts_command_tool_with_sandbox_action_parameter() {
         etas_core::SourceId(0),
         None,
         r#"
+import std.host.sandbox.DefaultCommandSandbox;
 		public tool shell(cmd: string) -> string ![Command::run<DefaultCommandSandbox>] {
 		    return cmd;
 		}

@@ -35,15 +35,15 @@ flow main() -> unit {{ twice({selected} {{ id = 0 }}); }}
             "{selected}: {summary:?}"
         );
         if requests {
-            let etas_effects::ActionTraceDomain::Seq(events) = &summary.action_trace else {
+            let etas_effects::ActionTraceDomain::Seq(events) = summary.action_trace.structure()
+            else {
                 panic!("generic invocation multiplicity disappeared: {summary:?}");
             };
             assert_eq!(events.len(), 2);
-            assert!(
-                events
-                    .iter()
-                    .all(|event| matches!(event, etas_effects::ActionTraceDomain::Event(_)))
-            );
+            assert!(events.iter().all(|event| matches!(
+                event.structure(),
+                etas_effects::ActionTraceDomain::Event(_)
+            )));
         } else {
             assert_eq!(summary.action_trace, etas_effects::ActionTraceDomain::Empty);
         }

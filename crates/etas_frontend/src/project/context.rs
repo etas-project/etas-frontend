@@ -112,15 +112,16 @@ impl ProjectContext {
             .as_ref()
             .ok_or("method behavior loading requires checked types")?;
         let behaviors = load(Some((&self.hir.as_ref().expect("checked HIR").hir, types)))?;
+        // The type checker is finished with the unfiltered environment.
+        // Reuse it when uniquely owned, leaving session snapshots untouched.
+        let current = self
+            .validated_external_environment
+            .take()
+            .expect("validated external environment");
+        let mut environment = Arc::unwrap_or_clone(current).into_environment();
         let library = self
             .standard_library_interface()
             .expect("installed standard interface");
-        let mut environment = self
-            .validated_external_environment
-            .as_ref()
-            .expect("validated external environment")
-            .environment()
-            .clone();
         let package = environment
             .external_packages
             .iter()
@@ -144,8 +145,9 @@ impl ProjectContext {
                     || (flow.definition.is_some() && summary.definition == flow.definition)
             })
         });
-        self.validated_external_environment =
-            Some(Arc::new(ValidatedExternalEnvironment::new(environment)));
+        self.validated_external_environment = Some(Arc::new(
+            ValidatedExternalEnvironment::with_library(environment, Some(library)),
+        ));
         Ok(())
     }
 

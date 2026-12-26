@@ -86,6 +86,25 @@ impl EffectSemantics<'_> {
                 )?));
                 continue;
             }
+            if let LatentSource::StdReference { value, .. } = source {
+                // A checked intrinsic has no HIR parameter symbols to bind.
+                // Keep the reference (including its generic environment) so
+                // reference_summary applies the actual intrinsic effects.
+                let fact = self
+                    .inputs
+                    .std_callable_values
+                    .get(value)
+                    .ok_or_else(|| invalid("standard invocation has no checked descriptor"))?;
+                if !matches!(self.types.store.get(fact.flow_type), Some(etas_types::Type::Function(flow))
+                    if flow.input.len() == recipe.arguments.len())
+                {
+                    return Err(invalid(
+                        "standard invocation differs from its checked signature",
+                    ));
+                }
+                result.insert(*source);
+                continue;
+            }
             let (unit, captured) = match *source {
                 LatentSource::Unit(unit) => (unit, None),
                 LatentSource::Captured { unit, environment } => (unit, Some(environment)),

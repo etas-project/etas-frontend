@@ -63,7 +63,7 @@ type Config = { @inject title: string, @inject author: string };
 flow main() -> string ![] {
     let author = "Ada";
     let config = handle Config {} with {
-        string => "fallback";
+        _: string => "fallback";
         title: string => { "Named" };
         author,
     };

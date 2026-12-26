@@ -310,7 +310,20 @@ impl EffectSemantics<'_> {
             LatentSource::Projection(id) => {
                 let projection = self.parameter_projection(id)?;
                 let flow = self.checked_payload_callable_contract(projection.ty)?;
-                let row = flow.declared_effects()?;
+                let Some(row) = flow.declared_effects() else {
+                    // Invocation records the call arguments, not a different
+                    // callable. Only the direct parameter shares its inferred
+                    // summary; a field or returned payload needs its own fact.
+                    if !matches!(
+                        projection.path.as_slice(),
+                        [etas_code::descriptor::ValueProjectionStep::Invocation { .. }]
+                    ) {
+                        return None;
+                    }
+                    self.dependencies
+                        .read(InputFact::Parameter(projection.parameter));
+                    return self.parameter_effects.get(&projection.parameter).cloned();
+                };
                 let name = self.hir.symbols.get(projection.parameter)?.name.clone();
                 let mut summary =
                     self.summary_for_invoked_flow_row(self.row_from_type_ref(row), span);

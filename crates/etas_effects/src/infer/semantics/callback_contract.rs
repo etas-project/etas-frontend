@@ -52,7 +52,7 @@ impl EffectSemantics<'_> {
             let Some(Type::Function(expected)) = self.types.store.get(parameter) else {
                 continue;
             };
-            let Some(bound) = expected.effects.as_ref().filter(|row| row.tail.is_none()) else {
+            let Some(bound) = expected.declared_effects().filter(|row| row.tail.is_none()) else {
                 continue;
             };
             if let Some(argument) = argument {
@@ -65,7 +65,7 @@ impl EffectSemantics<'_> {
                 else {
                     continue;
                 };
-                if actual.effects.is_some() {
+                if actual.declared_effects().is_some() {
                     continue;
                 }
             }

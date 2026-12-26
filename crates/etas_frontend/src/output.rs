@@ -387,8 +387,19 @@ pub(crate) struct ValidatedExternalEnvironment {
 
 impl ValidatedExternalEnvironment {
     pub(crate) fn new(environment: ProjectEnvironmentInput) -> Self {
-        let fingerprint = environment.canonical_environment_fingerprint();
+        Self::with_library(environment, None)
+    }
+
+    pub(crate) fn with_library(
+        environment: ProjectEnvironmentInput,
+        library: Option<&StandardLibraryInterface>,
+    ) -> Self {
+        let fingerprint = environment.environment_fingerprint_for(None, library);
         Self::from_checked(environment, fingerprint)
+    }
+
+    pub(crate) fn into_environment(self) -> ProjectEnvironmentInput {
+        self.environment
     }
     pub(crate) fn from_checked(environment: ProjectEnvironmentInput, fingerprint: String) -> Self {
         Self {
@@ -492,10 +503,14 @@ impl ProjectEnvironmentInput {
     }
 
     pub fn canonical_environment_fingerprint(&self) -> String {
-        self.environment_fingerprint_for(None)
+        self.environment_fingerprint_for(None, None)
     }
 
-    fn environment_fingerprint_for(&self, selected: Option<ExternalPackageId>) -> String {
+    fn environment_fingerprint_for(
+        &self,
+        selected: Option<ExternalPackageId>,
+        library: Option<&StandardLibraryInterface>,
+    ) -> String {
         let mut parts = vec!["frontend_project_environment:v11".to_owned()];
         let mut stable_sources = self
             .stable_source_keys
@@ -557,7 +572,11 @@ impl ProjectEnvironmentInput {
                 parts.push(format!(
                     "definition-descriptors:{}:{}",
                     input.package.0,
-                    etas_package_metadata::definition_descriptors_fingerprint(descriptors)
+                    library
+                        .and_then(|lib| lib.installed_fingerprint(descriptors))
+                        .unwrap_or_else(|| {
+                            etas_package_metadata::definition_descriptors_fingerprint(descriptors)
+                        })
                 ));
             }
         }
@@ -755,12 +774,19 @@ impl ProjectEnvironmentInput {
     }
 
     pub fn canonical_dependency_metadata_fingerprints(&self) -> Vec<(String, String)> {
+        self.dependency_fingerprints_with_library(None)
+    }
+
+    pub(crate) fn dependency_fingerprints_with_library(
+        &self,
+        library: Option<&StandardLibraryInterface>,
+    ) -> Vec<(String, String)> {
         let mut packages: Vec<_> = self.external_packages.iter().collect();
         packages.sort_by(|left, right| left.import_root.cmp(&right.import_root));
         packages
             .into_iter()
             .map(|package| {
-                let fingerprint = self.environment_fingerprint_for(Some(package.id));
+                let fingerprint = self.environment_fingerprint_for(Some(package.id), library);
                 (package.import_root.clone(), fingerprint)
             })
             .collect()
@@ -2090,6 +2116,7 @@ pub struct StandardLibraryValidation(std::sync::OnceLock<Arc<StandardLibraryVali
 
 #[derive(Debug)]
 struct StandardLibraryValidationOwner {
+    descriptor_fingerprint: Option<etas_code::CodeFingerprint>,
     interface: std::sync::Weak<StandardLibraryInterface>,
     registry: std::sync::Weak<etas_std::StdRegistry>,
 }
@@ -2109,12 +2136,38 @@ impl StandardLibraryInterface {
     /// Restore the validation performed by the installing compiler. The caller
     /// must authenticate the installed payload and its toolchain build first.
     pub fn restore_installed_validation(self: &Arc<Self>, registry: &Arc<etas_std::StdRegistry>) {
+        self.restore_installed_queries(registry, None);
+    }
+
+    /// Only the authenticated SDK query archive supplies the install-time digest.
+    pub fn restore_installed_queries(
+        self: &Arc<Self>,
+        registry: &Arc<etas_std::StdRegistry>,
+        descriptor_fingerprint: Option<etas_code::CodeFingerprint>,
+    ) {
         self.validation.0.get_or_init(|| {
             Arc::new(StandardLibraryValidationOwner {
+                descriptor_fingerprint,
                 interface: Arc::downgrade(self),
                 registry: Arc::downgrade(registry),
             })
         });
+    }
+
+    // Cloning or mutating an interface must not transfer the validation of
+    // the original allocation to a different set of declaration descriptors.
+    pub fn installed_fingerprint(
+        &self,
+        descriptors: &etas_code::descriptor::DefinitionDescriptorSet,
+    ) -> Option<etas_code::CodeFingerprint> {
+        let owner = self.validation.0.get()?;
+        if std::ptr::eq(owner.interface.as_ptr(), self)
+            && std::ptr::eq(self.descriptors.as_ref(), descriptors)
+        {
+            owner.descriptor_fingerprint
+        } else {
+            None
+        }
     }
 
     pub(crate) fn has_installed_validation(&self, registry: &Arc<etas_std::StdRegistry>) -> bool {

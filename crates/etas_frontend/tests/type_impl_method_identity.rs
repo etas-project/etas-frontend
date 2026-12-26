@@ -301,15 +301,9 @@ impl First {
             node.default_handler_effects
                 .behavior
                 .as_ref()
-                .is_some_and(|behavior| {
-                    behavior.direct.requirements.limits.iter().any(|limit| {
-                        limit.kind == etas_package_metadata::MethodLimitKind::Iterations
-                            && limit.value
-                                == Some(etas_package_metadata::MethodLimitValue::Count(1))
-                    })
-                })
+                .is_some_and(|behavior| behavior.direct.requirements.limits.is_empty())
         }),
-        "returned cursor must retain its nested iteration budget"
+        "ordinary cursor iteration must retain its behavior without an implicit limit"
     );
     let headers = metadata
         .public_metadata

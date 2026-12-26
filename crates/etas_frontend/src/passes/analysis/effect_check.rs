@@ -466,12 +466,14 @@ impl RunEffectPipelinePass {
             return PassResult::failed("effect checking requires the prepared effect registry");
         };
         let external_effect_metadata = prepared.dependencies().clone();
-        let mut external_contracts =
-            match external_metadata::ExternalContractIndex::new(environment, &context.std_registry)
-            {
-                Ok(contracts) => contracts,
-                Err(error) => return PassResult::failed(error),
-            };
+        let mut external_contracts = match external_metadata::ExternalContractIndex::new(
+            environment,
+            &context.std_registry,
+            context.standard_library_interface(),
+        ) {
+            Ok(contracts) => contracts,
+            Err(error) => return PassResult::failed(error),
+        };
         let external_summaries = match external_effect_summaries(
             environment,
             types,

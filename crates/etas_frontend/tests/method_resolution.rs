@@ -59,8 +59,8 @@ fn explicit_method_rows_wait_for_callback_behavior_and_publish_one_instantiated_
         assert_eq!(summary.escaping_effects.effects.iter().count(), 1);
         assert_eq!(summary.requested_actions.effects.iter().count(), 1);
         assert!(
-            matches!(&summary.action_trace, etas_effects::ActionTraceDomain::Seq(events)
-            if events.len() == 2 && events.iter().all(|event| matches!(event, etas_effects::ActionTraceDomain::Event(_)))),
+            matches!(summary.action_trace.structure(), etas_effects::ActionTraceDomain::Seq(events)
+            if events.len() == 2 && events.iter().all(|event| matches!(event.structure(), etas_effects::ActionTraceDomain::Event(_)))),
             "{:?}",
             summary.action_trace
         );

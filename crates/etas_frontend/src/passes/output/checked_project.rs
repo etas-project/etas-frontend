@@ -191,7 +191,7 @@ impl Pass<ProjectContext> for BuildCheckedProjectPass {
                 checked_std_library_implementations: checked_std_library_implementations.clone(),
                 project_environment_fingerprint: definition_environment.fingerprint().to_owned(),
                 dependency_metadata_fingerprints: environment
-                    .canonical_dependency_metadata_fingerprints(),
+                    .dependency_fingerprints_with_library(context.standard_library_interface()),
                 sources: SourceBundle {
                     stable_source_keys: context
                         .sources

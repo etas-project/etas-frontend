@@ -122,7 +122,7 @@ flow main() -> unit ![Console::stdout_write] {
     assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
     let checked = output.checked.expect("checked reporter");
     let summary = &checked.effects.item_effects[&checked.entry.unwrap()];
-    let etas_effects::ActionTraceDomain::Seq(events) = &summary.action_trace else {
+    let etas_effects::ActionTraceDomain::Seq(events) = summary.action_trace.structure() else {
         panic!(
             "two calls must remain two trace positions: {:?}",
             summary.action_trace
@@ -132,7 +132,7 @@ flow main() -> unit ![Console::stdout_write] {
     assert!(
         events
             .iter()
-            .all(|event| matches!(event, etas_effects::ActionTraceDomain::Event(_)))
+            .all(|event| matches!(event.structure(), etas_effects::ActionTraceDomain::Event(_)))
     );
 }
 

@@ -411,7 +411,9 @@ impl<'a> ExternalContractIndex<'a> {
     pub(super) fn new(
         environment: &'a ProjectEnvironmentInput,
         std_registry: &etas_std::StdRegistry,
+        library: Option<&crate::StandardLibraryInterface>,
     ) -> Result<Self, String> {
+        let mut fingerprints = HashMap::new();
         let mut paths = HashMap::new();
         let mut candidates = BTreeMap::<_, Vec<_>>::new();
         let mut definition_paths = BTreeMap::<etas_code::DefinitionKey, Vec<Vec<String>>>::new();
@@ -447,12 +449,15 @@ impl<'a> ExternalContractIndex<'a> {
             if let Some(set) = origin.descriptors.as_deref()
                 && let Some(headers) = &set.headers
             {
+                let index = std::ptr::from_ref(set) as usize;
+                if let Some(digest) = library.and_then(|lib| lib.installed_fingerprint(set)) {
+                    fingerprints.insert(index, digest);
+                }
                 for header in &headers.callables {
-                    candidates.entry(header.id.clone()).or_default().push((
-                        std::ptr::from_ref(set) as usize,
-                        set,
-                        header,
-                    ));
+                    candidates
+                        .entry(header.id.clone())
+                        .or_default()
+                        .push((index, set, header));
                 }
             }
         }
@@ -460,7 +465,7 @@ impl<'a> ExternalContractIndex<'a> {
             paths,
             candidates,
             graphs: HashMap::new(),
-            fingerprints: HashMap::new(),
+            fingerprints,
             definition_paths: Arc::new(definition_paths),
         })
     }

@@ -71,22 +71,29 @@ flow main() -> unit ![Error<DomainError>] {
 
 #[test]
 fn checked_project_finalizes_row_equations_across_concrete_and_latent_callbacks() {
-    for (effect, expected) in [
-        ("Console::stdout_write(\"second\")", true),
-        ("Error<i32>::raise(1)", false),
+    // Inference joins the callbacks' residual rows. An explicit row
+    // still bounds both callbacks.
+    for (binding, effect, expected) in [
+        (
+            "",
+            "Console::stdout_write(\"second\")",
+            Some("Console.stdout_write"),
+        ),
+        ("", "Error<i32>::raise(1)", Some("Error")),
+        ("<![Console::stdout_write]>", "Error<i32>::raise(1)", None),
     ] {
         let source = format!(
             r#"
 flow both<effect E>(f: () -> unit ![Console::stdout_write, E], g: () -> unit ![E]) -> unit ![Console::stdout_write, E] {{ f(); g(); }}
 flow write() -> unit ![Console::stdout_write] {{ perform Console::stdout_write("first"); }}
-flow main() -> unit ![Console::stdout_write, Error<i32>] {{ both(write, () => {{ perform {effect}; }}); }}
+flow main() -> unit ![Console::stdout_write, Error<i32>] {{ both{binding}(write, () => {{ perform {effect}; }}); }}
 "#
         );
         let output =
             Frontend.check_project(ProjectInput::single_source(SourceInput::anonymous(source)));
         assert_eq!(
             output.checked.is_some(),
-            expected,
+            expected.is_some(),
             "{:?}",
             output.diagnostics
         );
@@ -110,7 +117,7 @@ flow main() -> unit ![Console::stdout_write, Error<i32>] {{ both(write, () => {{
                     .iter()
                     .map(|effect| effect.name.as_str())
                     .collect::<Vec<_>>(),
-                ["Console.stdout_write"]
+                [expected.unwrap()]
             );
         }
     }
@@ -213,4 +220,57 @@ flow main() -> unit ![] { recur<i32>(0); }
         "{:?}",
         output.diagnostics
     );
+}
+
+fn stdout_write() -> etas_effects::Effect {
+    etas_effects::Effect::Action(etas_effects::ActionRef {
+        tag: etas_effects::CONSOLE_TAG,
+        action: etas_effects::CONSOLE_STDOUT_WRITE_ACTION,
+    })
+}
+
+#[test]
+fn returned_closure_uses_inferred_effects_of_captured_parameters() {
+    let output = Frontend.check_project(ProjectInput::single_source(SourceInput::anonymous(
+        r#"
+module app.main;
+flow compose(f: i32 -> i32, g: i32 -> i32) -> i32 -> i32 {
+    return (value: i32) => f(g(value));
+}
+flow main() -> i32 {
+    let double = (value: i32) => value * 2;
+    let inc = (value: i32) => {
+        perform Console::stdout_write("increment");
+        return value + 1;
+    };
+    let pipeline = compose(double, inc);
+    return pipeline(10);
+}
+"#,
+    )));
+    assert!(output.diagnostics.is_empty(), "{:#?}", output.diagnostics);
+    let checked = output.checked.unwrap();
+    let summary = &checked.effects.item_effects[&checked.entry.unwrap()];
+    assert!(summary.requested_actions.effects.contains(&stdout_write()));
+}
+
+#[test]
+fn agent_method_can_invoke_an_imported_standard_callback() {
+    let output = Frontend.check_project(ProjectInput::single_source(SourceInput::anonymous(
+        r#"
+module app;
+import std.io.println;
+agent Worker() -> i32 { return 1; }
+impl agent Worker {
+    flow apply(action: (string) -> unit ![Error<IOError>]) -> unit
+        ![Error<IOError>] { action("callback"); }
+}
+flow main(worker: Worker) -> i32 { worker.apply(println)?; return 42; }
+"#,
+    )));
+    assert!(output.diagnostics.is_empty(), "{:#?}", output.diagnostics);
+    let checked = output.checked.unwrap();
+    let summary = &checked.effects.item_effects[&checked.entry.unwrap()];
+    assert!(summary.requested_actions.effects.contains(&stdout_write()));
+    assert!(summary.escaping_effects.is_empty());
 }

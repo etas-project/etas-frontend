@@ -549,7 +549,7 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
                         };
                     if let Some(unit) = unit
                         && self.analysis_units.contains(&unit)
-                        && !matches!(unit, EffectUnit::Item(item) if self.frozen_calls.get(&item).is_some_and(crate::FrozenCallableSummary::uses_snapshot))
+                        && !matches!(unit, EffectUnit::Item(item) if self.frozen_calls.get(&item).is_some_and(crate::FrozenCallableSummary::uses_snapshot_for_call))
                     {
                         return vec![unit];
                     }
@@ -599,7 +599,7 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
                                 _ => None,
                             };
                             if let Some(unit) = target
-                                && !matches!(unit, EffectUnit::Item(item) if self.frozen_calls.get(&item).is_some_and(crate::FrozenCallableSummary::uses_snapshot))
+                                && !matches!(unit, EffectUnit::Item(item) if self.frozen_calls.get(&item).is_some_and(crate::FrozenCallableSummary::uses_snapshot_for_call))
                             {
                                 return vec![unit];
                             }
@@ -623,7 +623,7 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
                 };
                 for source in sources {
                     if let Some(unit) = source.captured_call_target()
-                        && !matches!(unit, EffectUnit::Item(item) if self.frozen_calls.get(&item).is_some_and(crate::FrozenCallableSummary::uses_snapshot))
+                        && !matches!(unit, EffectUnit::Item(item) if self.frozen_calls.get(&item).is_some_and(crate::FrozenCallableSummary::uses_snapshot_for_call))
                     {
                         dependencies.insert(unit);
                     }

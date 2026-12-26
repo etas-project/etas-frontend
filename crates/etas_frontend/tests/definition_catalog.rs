@@ -653,7 +653,8 @@ flow inspect() -> unit { let d = ^invoke; return; }
     *target = etas_effects::ParameterCallTarget::Native(foreign_parameter);
     let result = DefinitionCatalog::build(checked, &origin, DescriptorLimits::default());
     assert!(
-        matches!(result, Err(ProjectionError::Invalid(reason)) if reason.contains("signature parameter"))
+        matches!(result, Err(ProjectionError::CallableContext { source, .. })
+            if matches!(source.as_ref(), ProjectionError::Invalid(reason) if reason.contains("signature parameter")))
     );
 }
 
@@ -733,6 +734,7 @@ fn unknown_summary_row_variable_is_not_projected_as_a_closed_empty_row() {
             &origins(&checked),
             DescriptorLimits::default()
         ),
-        Err(ProjectionError::Invalid(_))
+        Err(ProjectionError::CallableContext { source, .. })
+            if matches!(source.as_ref(), ProjectionError::Invalid(reason) if reason.contains("open summary row"))
     ));
 }

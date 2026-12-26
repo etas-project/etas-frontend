@@ -9,6 +9,7 @@ use etas_code::CodeFingerprint;
 use crate::{ActionTraceDomain as Trace, EffectSet};
 
 pub(super) type NodeId = usize;
+type SharedKey = (usize, Vec<Option<NodeId>>);
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 pub(super) enum Node {
@@ -41,7 +42,7 @@ pub(super) struct TraceGraph {
     interned: HashMap<Node, NodeId>,
     equations: BTreeMap<(CodeFingerprint, Arc<BTreeMap<CodeFingerprint, NodeId>>), NodeId>,
     // Retain the Arc alongside its process-local address until this cache dies.
-    shared: BTreeMap<usize, (Trace, NodeId)>,
+    shared: BTreeMap<SharedKey, (Trace, NodeId)>,
 }
 
 impl TraceGraph {
@@ -52,20 +53,34 @@ impl TraceGraph {
             Visit(&'a Trace, Bindings),
             Build(&'a Trace, usize),
             Equation(NodeId),
-            Shared(&'a Trace, usize),
+            Shared(&'a Trace, SharedKey),
         }
-        let mut work = vec![Work::Visit(trace, Arc::default())];
+        let empty = Bindings::default();
+        let mut work = vec![Work::Visit(trace, empty.clone())];
         let mut values = Vec::new();
         while let Some(next) = work.pop() {
             match next {
                 Work::Visit(trace, bindings) => match trace {
                     Trace::Shared(body) => {
-                        let address = Arc::as_ptr(body) as usize;
-                        if let Some((_, node)) = self.shared.get(&address) {
+                        // A shared subexpression may refer to an enclosing
+                        // equation. Only those free variables affect its meaning.
+                        let key = (
+                            Arc::as_ptr(body) as usize,
+                            body.free_references
+                                .iter()
+                                .map(|id| bindings.get(id).copied())
+                                .collect(),
+                        );
+                        if let Some((_, node)) = self.shared.get(&key) {
                             values.push(*node);
                         } else {
-                            work.push(Work::Shared(trace, address));
-                            work.push(Work::Visit(&body.body, Arc::default()));
+                            let scope = if key.1.is_empty() {
+                                empty.clone()
+                            } else {
+                                bindings
+                            };
+                            work.push(Work::Shared(trace, key));
+                            work.push(Work::Visit(&body.body, scope));
                         }
                     }
                     Trace::Recursive { id, body: None } => {
@@ -146,9 +161,9 @@ impl TraceGraph {
                     self.nodes[node].node = Node::Equation(Some(body));
                     values.push(node);
                 }
-                Work::Shared(trace, address) => {
+                Work::Shared(trace, key) => {
                     let node = *values.last().expect("shared trace root");
-                    self.shared.insert(address, (trace.clone(), node));
+                    self.shared.insert(key, (trace.clone(), node));
                 }
             }
         }

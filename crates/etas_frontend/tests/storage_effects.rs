@@ -140,13 +140,13 @@ flow main() -> unit {
         2,
         "{summary:?}"
     );
-    let etas_effects::ActionTraceDomain::Choice(branches) = &summary.action_trace else {
+    let etas_effects::ActionTraceDomain::Choice(branches) = summary.action_trace.structure() else {
         panic!("alternative stores must not produce a sequential/wildcard trace: {summary:?}")
     };
     assert_eq!(branches.len(), 2);
     let mut stores = Vec::new();
     for branch in branches {
-        let etas_effects::ActionTraceDomain::Event(event) = branch else {
+        let etas_effects::ActionTraceDomain::Event(event) = branch.structure() else {
             panic!("{branch:?}")
         };
         let Effect::AppliedAction(action) = &event.action else {

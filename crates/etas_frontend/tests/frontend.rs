@@ -6539,7 +6539,7 @@ flow main(args: Array<string>) -> i32 {
 }
 
 #[test]
-fn frontend_check_rejects_limit_budget_dimension_type_mismatch() {
+fn frontend_check_rejects_removed_loop_limit_syntax() {
     let frontend = Frontend;
     let output = frontend.check_project(ProjectInput {
         project_root: std::path::PathBuf::from("/workspace/demo"),
@@ -6553,7 +6553,7 @@ fn frontend_check_rejects_limit_budget_dimension_type_mismatch() {
 module app.main;
 
 flow main(flag: bool) -> unit {
-  while flag {
+  while flag limit Iterations(1) {
     break;
   }
   return;
@@ -6570,14 +6570,15 @@ flow main(flag: bool) -> unit {
         },
     });
 
-    let mismatches = output
-        .diagnostics
-        .iter()
-        .filter(|diagnostic| {
-            diagnostic.code == DiagnosticCode::Type(TypeDiagnosticCode::TypeMismatch)
-        })
-        .count();
-    assert_eq!(mismatches, 4, "{:?}", output.diagnostics);
+    assert!(output.checked.is_none());
+    assert!(
+        output.diagnostics.iter().any(|diagnostic| {
+            matches!(diagnostic.code, DiagnosticCode::Syntax(_))
+                && diagnostic.severity == etas_core::Severity::Error
+        }),
+        "{:?}",
+        output.diagnostics
+    );
 }
 
 #[test]
@@ -11955,7 +11956,12 @@ flow main() -> unit {
         .and_then(|signature| signature.ty.as_ref())
         .expect("bodyless nominal type should be published");
     assert_eq!(opaque.kind, etas_package_metadata::TypeKind::Nominal);
-    assert!(opaque.children.is_empty());
+    assert_eq!(opaque.children.len(), 1);
+    assert_eq!(
+        opaque.children[0].kind,
+        etas_package_metadata::TypeKind::Record
+    );
+    assert!(opaque.children[0].fields.is_empty());
 
     let report_path = metadata
         .public_metadata

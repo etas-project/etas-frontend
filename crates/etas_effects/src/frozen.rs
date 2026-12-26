@@ -16,15 +16,13 @@ pub enum FrozenCallableSummary {
 }
 
 impl FrozenCallableSummary {
-    pub(crate) fn uses_snapshot(&self) -> bool {
-        matches!(self, Self::Solved(_) | Self::Unavailable)
-    }
-
-    pub(crate) fn pinned_summary(&self) -> Option<&std::sync::Arc<EffectSummary>> {
-        match self {
-            Self::Solved(summary) | Self::Replaced { pinned: summary } => Some(summary),
-            Self::AnalyzePinnedSource | Self::Unavailable => None,
-        }
+    /// A replacement body is analyzed locally, but references to its
+    /// declaration still call the pinned revision.
+    pub(crate) fn uses_snapshot_for_call(&self) -> bool {
+        matches!(
+            self,
+            Self::Solved(_) | Self::Replaced { .. } | Self::Unavailable
+        )
     }
 }
 

@@ -143,7 +143,10 @@ impl Pass<ProjectContext> for ValidateExternalEnvironmentPass {
             return PassResult::stop();
         }
         context.validated_external_environment = Some(std::sync::Arc::new(
-            ValidatedExternalEnvironment::new(environment),
+            ValidatedExternalEnvironment::with_library(
+                environment,
+                context.standard_library_interface(),
+            ),
         ));
         PassResult::changed(
             PreservedArtifacts::All,
