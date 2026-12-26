@@ -29,7 +29,7 @@ etas_hir_analysis = { version = ">=0.4.3", path = "crates/etas_hir_analysis" }
 etas_package_metadata = { git = "https://github.com/etas-project/etas-core.git", version = ">=0.6.2", package = "etas_package_metadata" }
 etas_types = { version = ">=0.13.1", path = "crates/etas_types" }
 etas_effects = { version = ">=0.13.0", path = "crates/etas_effects" }
-etas_frontend = { version = ">=0.29.2", path = "crates/etas_frontend" }
+etas_frontend = { version = ">=0.29.3", path = "crates/etas_frontend" }
 
 ariadne = ">=0.5"
 bincode = { version = ">=2", features = ["serde"] }

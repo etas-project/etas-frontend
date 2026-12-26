@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet, VecDeque},
+    collections::{HashSet, VecDeque},
     io,
     path::{Path, PathBuf},
 };
@@ -91,7 +91,11 @@ impl<L: SourceLoader> ProjectSourceLoader<L> {
     }
 
     pub fn load(&self, options: ProjectSourceLoadOptions) -> io::Result<LoadedProjectInput> {
-        let plan = self.load_plan(&options)?;
+        // The file used to infer a single root also participates in discovery.
+        // Only source text, line tables and path summaries survive the provisional
+        // parse. Source IDs are assigned once the final path order is known.
+        let mut seed = None;
+        let plan = self.load_plan(&options, &mut seed)?;
         let test_root = plan.project_root.join("tests");
         let test_target = options.scope == ProjectSourceLoadScope::TestTarget;
         let production_package = !test_target
@@ -116,13 +120,17 @@ impl<L: SourceLoader> ProjectSourceLoader<L> {
             } else if production_package {
                 paths.retain(|path| !path.starts_with(&test_root));
             }
-            return self.load_project_paths(
+            let files = paths
+                .into_iter()
+                .map(|path| self.read_source(path))
+                .collect::<io::Result<_>>()?;
+            return Ok(self.loaded_project(
                 plan.project_root,
                 Some(plan.source_root),
-                paths,
+                files,
                 plan.entry,
                 SourceKind::SourceProjectFile,
-            );
+            ));
         }
 
         let source_root = plan.source_root.clone();
@@ -133,9 +141,9 @@ impl<L: SourceLoader> ProjectSourceLoader<L> {
             &options.import_search_roots,
         )?;
         let mut loaded_paths = HashSet::new();
-        let mut modules = HashMap::new();
+        let mut modules = HashSet::new();
         let mut queue = VecDeque::new();
-        let mut discovered_paths = Vec::new();
+        let mut files = Vec::new();
 
         for root in seed_roots_for_plan(&options, &plan, self)? {
             queue.push_back(root);
@@ -150,77 +158,80 @@ impl<L: SourceLoader> ProjectSourceLoader<L> {
                 continue;
             }
 
-            let text = self.source_loader.read_to_string(&path)?;
-            let source = CoreSourceFile::new(SourceId(0), Some(path.clone()), text.clone());
-            let parsed = etas_syntax::parse_program(source.clone());
-            if let Some(module) = parsed
-                .value
-                .module
-                .as_ref()
-                .map(|module| ModulePath::from_ast(&module.path))
-            {
-                for part in self.module_part_files(&source_root, &module, &allowed_roots)? {
-                    queue.push_back(part);
-                }
-                modules.insert(module, path.clone());
+            let file = match seed.take_if(|s| s.path == path) {
+                Some(seed) => seed,
+                None => self.discover(path)?,
+            };
+            if let Some(module) = file.module {
+                queue.extend(self.module_part_files(&source_root, &module, &allowed_roots)?);
+                modules.insert(module);
             }
-
-            for import in &parsed.value.imports {
-                for candidate in import_module_candidates(&import.tree) {
-                    if is_external_module(&candidate, &options.external_module_roots)
-                        || modules.contains_key(&candidate)
-                    {
-                        continue;
-                    }
-                    for path in self.resolve_module_files(
-                        &source_root,
-                        &options.import_search_roots,
-                        &allowed_roots,
-                        &candidate,
-                    )? {
-                        queue.push_back(path);
-                    }
+            for candidate in file.imports {
+                if is_external_module(&candidate, &options.external_module_roots)
+                    || modules.contains(&candidate)
+                {
+                    continue;
                 }
+                queue.extend(self.resolve_module_files(
+                    &source_root,
+                    &options.import_search_roots,
+                    &allowed_roots,
+                    &candidate,
+                )?);
             }
-
-            discovered_paths.push(path);
+            files.push((file.path, file.source));
         }
 
-        discovered_paths.sort();
-        discovered_paths.dedup();
-        let source_kind = options.source_kind.unwrap_or({
-            if discovered_paths.len() == 1 {
-                SourceKind::SingleFileInput
-            } else {
-                SourceKind::SourceProjectFile
-            }
+        files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
+        let source_kind = options.source_kind.unwrap_or(if files.len() == 1 {
+            SourceKind::SingleFileInput
+        } else {
+            SourceKind::SourceProjectFile
         });
-        self.load_project_paths(
+        Ok(self.loaded_project(
             plan.project_root,
             Some(plan.source_root),
-            discovered_paths,
+            files,
             plan.entry,
             source_kind,
-        )
+        ))
     }
 
-    fn load_project_paths(
+    fn read_source(&self, path: PathBuf) -> io::Result<(PathBuf, CoreSourceFile)> {
+        let text = self.source_loader.read_to_string(&path)?;
+        let source = CoreSourceFile::new(SourceId(0), Some(path.clone()), text);
+        Ok((path, source))
+    }
+
+    fn discover(&self, path: PathBuf) -> io::Result<DiscoveredFile> {
+        let (path, source) = self.read_source(path)?;
+        let parsed = etas_syntax::parse_program(source.clone()).value;
+        Ok(DiscoveredFile {
+            path,
+            source,
+            module: parsed
+                .module
+                .as_ref()
+                .map(|m| ModulePath::from_ast(&m.path)),
+            imports: parsed
+                .imports
+                .iter()
+                .flat_map(|i| import_module_candidates(&i.tree))
+                .collect(),
+        })
+    }
+
+    fn loaded_project(
         &self,
         project_root: PathBuf,
         source_root: Option<PathBuf>,
-        paths: Vec<PathBuf>,
+        mut sources: Vec<(PathBuf, CoreSourceFile)>,
         entry: ProjectEntry,
         source_kind: SourceKind,
-    ) -> io::Result<LoadedProjectInput> {
-        let mut sources = Vec::new();
-        for (index, path) in paths.into_iter().enumerate() {
-            let path = self.source_loader.canonicalize(&path)?;
-            let text = self.source_loader.read_to_string(&path)?;
-            let id = SourceId(index.min(u32::MAX as usize) as u32 + 1);
-            let source = CoreSourceFile::new(id, Some(path.clone()), text);
-            sources.push((path, source));
+    ) -> LoadedProjectInput {
+        for (index, (_, source)) in sources.iter_mut().enumerate() {
+            source.id = SourceId(index.min(u32::MAX as usize) as u32 + 1);
         }
-
         let input_sources = sources
             .iter()
             .map(|(_, source)| SourceInput {
@@ -231,7 +242,7 @@ impl<L: SourceLoader> ProjectSourceLoader<L> {
             })
             .collect();
 
-        Ok(LoadedProjectInput {
+        LoadedProjectInput {
             input: ProjectInput {
                 project_root,
                 source_root,
@@ -241,12 +252,16 @@ impl<L: SourceLoader> ProjectSourceLoader<L> {
                 entry,
             },
             sources,
-        })
+        }
     }
 
-    fn load_plan(&self, options: &ProjectSourceLoadOptions) -> io::Result<ProjectLoadPlan> {
+    fn load_plan(
+        &self,
+        options: &ProjectSourceLoadOptions,
+        seed: &mut Option<DiscoveredFile>,
+    ) -> io::Result<ProjectLoadPlan> {
         let input_root = self.input_package_root(options)?;
-        let source_root = self.source_root(options, &input_root)?;
+        let source_root = self.source_root(options, &input_root, seed)?;
         let collect_source_files = options.roots.is_empty()
             || options
                 .roots
@@ -269,6 +284,7 @@ impl<L: SourceLoader> ProjectSourceLoader<L> {
         &self,
         options: &ProjectSourceLoadOptions,
         project_root: &Path,
+        seed: &mut Option<DiscoveredFile>,
     ) -> io::Result<PathBuf> {
         if options.roots.is_empty() {
             return Ok(project_root.to_path_buf());
@@ -280,25 +296,20 @@ impl<L: SourceLoader> ProjectSourceLoader<L> {
                 return self.source_loader.canonicalize(root);
             }
             if self.source_loader.is_file(root) {
-                return self.infer_source_root_from_file(root);
+                let file = self.discover(self.source_loader.canonicalize(root)?)?;
+                let root = self.infer_source_root_from_file(&file)?;
+                *seed = Some(file);
+                return Ok(root);
             }
         }
 
         Ok(project_root.to_path_buf())
     }
 
-    fn infer_source_root_from_file(&self, path: &Path) -> io::Result<PathBuf> {
-        let path = self.source_loader.canonicalize(path)?;
+    fn infer_source_root_from_file(&self, file: &DiscoveredFile) -> io::Result<PathBuf> {
+        let path = &file.path;
         let parent = path.parent().unwrap_or_else(|| Path::new("."));
-        let text = self.source_loader.read_to_string(&path)?;
-        let source = CoreSourceFile::new(SourceId(0), Some(path.clone()), text);
-        let parsed = etas_syntax::parse_program(source);
-        let Some(module) = parsed
-            .value
-            .module
-            .as_ref()
-            .map(|module| ModulePath::from_ast(&module.path))
-        else {
+        let Some(module) = &file.module else {
             return self.source_loader.canonicalize(parent);
         };
 
@@ -482,6 +493,13 @@ impl<L: SourceLoader> ProjectSourceLoader<L> {
         let path = self.source_loader.canonicalize(path)?;
         Ok(allowed_roots.iter().any(|root| path.starts_with(root)))
     }
+}
+
+struct DiscoveredFile {
+    path: PathBuf,
+    source: CoreSourceFile,
+    module: Option<ModulePath>,
+    imports: Vec<ModulePath>,
 }
 
 #[derive(Clone, Debug)]

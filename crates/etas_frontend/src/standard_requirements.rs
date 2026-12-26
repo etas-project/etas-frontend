@@ -1,0 +1,263 @@
+//! Projection of a checked revision onto the installed SDK. Imports make
+//! interfaces visible. Only value uses and checked operations select bodies.
+use crate::{CheckedProgramData, code::definition::DefinitionCatalog};
+use etas_code::{CallableId, MethodId};
+use etas_hir::{HirExpr, ResolveResult, SymbolDef, SymbolId};
+use etas_std::{StdDecl, StdSymbolId};
+use etas_types::{DefaultArgument, ParameterDefaultRef, method::MethodTarget};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::OnceLock,
+};
+
+/// These operations can select additional definitions at run time. They need
+/// more than an ordinary closure of statically known SDK call targets.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, etas_core::RetainedSize)]
+pub enum StandardLibraryCatalogReason {
+    Reflection,
+    AgentOrTool,
+    DefinitionOperation,
+    Action,
+    SourceValue,
+    ImplicitTarget,
+}
+
+#[derive(Debug, etas_core::RetainedSize)]
+pub struct StandardLibraryRequirements {
+    /// Resolved imports, including unused declarations and signature-only types.
+    pub interface_symbols: BTreeMap<SymbolId, StdSymbolId>,
+    pub referenced_symbols: BTreeSet<StdSymbolId>,
+    /// Non-overloaded imports used as functions, including first-class values.
+    pub aliases: BTreeMap<StdSymbolId, CallableId>,
+    pub required_methods: BTreeSet<MethodId>,
+    /// Consumer-visible calls. Generic witnesses invoked inside SDK bodies
+    /// select additional objects but have no direct caller ABI.
+    pub executable_roots: BTreeSet<CallableId>,
+    pub generic_witnesses: Result<BTreeSet<MethodId>, String>,
+    pub catalog_reason: Option<StandardLibraryCatalogReason>,
+}
+
+#[derive(Debug, Default)]
+pub(crate) struct RequirementsCache(OnceLock<StandardLibraryRequirements>);
+
+impl etas_core::memory::RetainedSize for RequirementsCache {
+    fn visit_retained<'a>(&'a self, visitor: &mut etas_core::memory::MemoryVisitor<'a>) {
+        if let Some(facts) = self.0.get() {
+            facts.visit_retained(visitor);
+        }
+    }
+}
+
+impl CheckedProgramData {
+    /// This projection belongs to the checked call sites. ABI materialization
+    /// appends type identities without changing those sites.
+    pub fn standard_library_requirements(&self) -> &StandardLibraryRequirements {
+        self.standard_requirements
+            .0
+            .get_or_init(|| StandardLibraryRequirements::collect(self))
+    }
+
+    pub fn referenced_standard_methods(&self) -> BTreeSet<MethodId> {
+        self.standard_library_requirements()
+            .required_methods
+            .clone()
+    }
+
+    pub fn referenced_standard_symbols(&self) -> BTreeSet<StdSymbolId> {
+        self.standard_library_requirements()
+            .referenced_symbols
+            .clone()
+    }
+
+    pub fn requires_definition_catalog(&self) -> bool {
+        // An archived executable can answer this without restoring call sites.
+        StandardLibraryRequirements::definition_catalog(self).is_some()
+    }
+
+    pub fn requires_executable_standard_library(&self) -> bool {
+        self.lowered_methods_sdk_required
+            .unwrap_or_else(|| self.standard_library_requirements().requires_execution())
+    }
+}
+
+impl StandardLibraryRequirements {
+    pub fn requires_execution(&self) -> bool {
+        self.catalog_reason.is_some()
+            || !self.executable_roots.is_empty()
+            || !matches!(&self.generic_witnesses, Ok(methods) if methods.is_empty())
+    }
+
+    pub fn imported_body(&self, symbol: SymbolId) -> Option<&CallableId> {
+        self.aliases.get(self.interface_symbols.get(&symbol)?)
+    }
+
+    /// Bound spec targets can be implemented by the caller. Only SDK-owned
+    /// methods receive an ABI in the SDK's type arena.
+    pub fn abi_callables<'a>(
+        &'a self,
+        source: &'a DefinitionCatalog,
+    ) -> impl Iterator<Item = &'a CallableId> {
+        self.executable_roots
+            .iter()
+            .filter(|id| id.as_method().is_none() || source.item_owner(id).is_some())
+    }
+
+    fn definition_catalog(program: &CheckedProgramData) -> Option<StandardLibraryCatalogReason> {
+        use etas_std::intrinsic::runtime::{AGENT_STEP, TOOL_INVOKE, TOOL_REFERENCE};
+        let types = &program.types;
+        if !types.reflections.is_empty() {
+            Some(StandardLibraryCatalogReason::Reflection)
+        } else if !types.agent_inferences.is_empty()
+            || types
+                .std_intrinsic_calls
+                .values()
+                .any(|fact| matches!(fact.intrinsic, TOOL_REFERENCE | AGENT_STEP | TOOL_INVOKE))
+        {
+            Some(StandardLibraryCatalogReason::AgentOrTool)
+        } else {
+            None
+        }
+    }
+
+    fn collect(program: &CheckedProgramData) -> Self {
+        use StandardLibraryCatalogReason::*;
+        let types = &program.types;
+        let registry = &program.std_registry;
+        let interface_symbols = program
+            .symbols
+            .iter()
+            .filter_map(|symbol| {
+                let SymbolDef::ImportAlias { path, .. } = &symbol.def else {
+                    return None;
+                };
+                registry
+                    .lookup_qualified(path)
+                    .map(|import| (symbol.id, import.id))
+            })
+            .collect::<BTreeMap<_, _>>();
+        let mut referenced_symbols = BTreeSet::new();
+        for (site, expr) in program.hir.exprs.iter() {
+            if let HirExpr::Path(path) = expr
+                && let ResolveResult::Resolved(symbol) = path.resolution
+                && let Some(&import) = interface_symbols.get(&symbol)
+                && (program.reachability.analysis_items.is_empty()
+                    || program
+                        .hir
+                        .index()
+                        .expr_item
+                        .get(&site)
+                        .is_none_or(|owner| program.reachability.analysis_items.contains(owner)))
+            {
+                referenced_symbols.insert(import);
+            }
+        }
+        // Overload resolution and explicit source dispatch may name a different
+        // symbol from the written callee.
+        referenced_symbols.extend(
+            types
+                .source_flow_calls
+                .values()
+                .filter_map(|id| interface_symbols.get(id).copied()),
+        );
+        let mut executable_roots = BTreeSet::new();
+        for call in types.library_flow_calls.values() {
+            referenced_symbols.insert(call.symbol);
+            executable_roots.insert(call.callable.clone());
+        }
+        let mut catalog_reason = Self::definition_catalog(program)
+            .or_else(|| (!types.definition_operations.is_empty()).then_some(DefinitionOperation))
+            .or_else(|| (!types.action_calls.is_empty()).then_some(Action));
+        let mut aliases = BTreeMap::new();
+        for &symbol in &referenced_symbols {
+            if let Some(binding) = registry.body_binding(symbol) {
+                aliases.insert(symbol, binding.callable.clone());
+                executable_roots.insert(binding.callable.clone());
+            }
+            if registry
+                .symbol(symbol)
+                .is_some_and(|symbol| matches!(symbol.decl, StdDecl::Value(_)))
+                && registry.declaration_key(symbol).is_some()
+            {
+                catalog_reason.get_or_insert(SourceValue);
+            }
+        }
+        let mut required_methods = types.referenced_external_methods();
+        required_methods.extend(types.value_equality_dependencies(&program.type_store));
+        // Model steps reconstruct provider data through the source Map adapter.
+        if types.model_step_provider_map(&program.type_store).is_some() {
+            required_methods.extend(types.storage_methods().filter_map(|(method, identity)| {
+                let owner = identity.implementation().subject();
+                (method.name == etas_std::SOURCE_STORAGE_BUILD
+                    && owner.declaration().last().is_some_and(|name| name == "Map"))
+                .then(|| identity.clone())
+            }));
+        }
+        executable_roots.extend(required_methods.iter().cloned().map(CallableId::method));
+        let generic_witnesses = if catalog_reason.is_none()
+            && (!types.generic_instantiations.is_empty()
+                || types
+                    .checked_method_calls
+                    .values()
+                    .any(|call| !call.owner_bindings.is_empty()))
+        {
+            types.generic_method_dependencies(&program.type_store)
+        } else {
+            Ok(BTreeSet::new())
+        };
+        if catalog_reason.is_none()
+            && executable_roots.is_empty()
+            && matches!(&generic_witnesses, Ok(methods) if methods.is_empty())
+            && Self::has_implicit_target(program)
+        {
+            catalog_reason = Some(ImplicitTarget);
+        }
+        Self {
+            interface_symbols,
+            referenced_symbols,
+            aliases,
+            required_methods,
+            executable_roots,
+            generic_witnesses,
+            catalog_reason,
+        }
+    }
+
+    fn has_implicit_target(program: &CheckedProgramData) -> bool {
+        let types = &program.types;
+        let external = |default: &DefaultArgument| {
+            matches!(default.source, ParameterDefaultRef::External { .. })
+        };
+        program.has_external_callable_implementations()
+            || types
+                .declared_call_arguments
+                .values()
+                .any(|binding| binding.defaults.iter().any(external))
+            || types
+                .checked_method_calls
+                .values()
+                .chain(
+                    types
+                        .bound_method_values
+                        .values()
+                        .map(|value| &value.method),
+                )
+                .any(|method| {
+                    matches!(
+                        method.target,
+                        MethodTarget::External { .. } | MethodTarget::BoundSpec { .. }
+                    ) || method.defaults.iter().any(external)
+                })
+            || types
+                .existential_packs
+                .values()
+                .flat_map(|pack| &pack.witnesses)
+                .any(|witness| {
+                    matches!(
+                        witness.target,
+                        MethodTarget::External { .. }
+                            | MethodTarget::BoundSpec { .. }
+                            | MethodTarget::Standard { .. }
+                    )
+                })
+    }
+}

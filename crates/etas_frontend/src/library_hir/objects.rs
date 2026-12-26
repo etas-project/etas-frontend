@@ -530,7 +530,7 @@ impl LibraryHirImage {
     pub fn from_checked_objects(
         shared: &[u8],
         index: &LibraryObjectIndex,
-        modules: impl IntoIterator<Item = Vec<u8>>,
+        modules: impl IntoIterator<Item = impl AsRef<[u8]>>,
         definitions: &BTreeSet<HirItemId>,
         profile: &etas_utils::ProfileHandle,
     ) -> Result<Self, LibraryHirImageError> {
@@ -547,7 +547,7 @@ impl LibraryHirImage {
         let mut nodes = ModuleBodies::default();
         let _body = profile.span("std.decode_definition_objects", "std");
         for payload in modules {
-            let object: ModuleObject<&[u8]> = decode_prepared_value(&payload)?;
+            let object: ModuleObject<&[u8]> = decode_prepared_value(payload.as_ref())?;
             program
                 .source_map
                 .syntax_nodes

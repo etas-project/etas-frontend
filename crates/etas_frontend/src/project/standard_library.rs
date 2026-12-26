@@ -7,7 +7,6 @@ mod methods;
 mod owner;
 mod requests;
 
-use etas_hir::SymbolDef;
 use etas_types::{
     TypeInterner, TypeOutput, TypeSubstitutionEngine,
     ty::{TypeLookupIndex, TypeRelocationMaterializationInput},
@@ -81,29 +80,13 @@ impl StandardLibrary {
             let _phase = self.profile.span("std.consumer.type_correspondence", "std");
             NativeTypeCorrespondence::build(&source, &target).map_err(|e| e.to_string())?
         };
-        let mut callables = std::collections::BTreeSet::new();
-        for symbol in consumer.referenced_standard_symbols() {
-            if let Some(binding) = consumer.std_registry.body_binding(symbol) {
-                callables.insert(binding.callable.clone());
-            }
-        }
-        for identity in consumer.referenced_standard_methods() {
-            let callable = etas_code::CallableId::method(identity);
-            if source.item_owner(&callable).is_some() {
-                callables.insert(callable);
-            }
-        }
-        callables.extend(
-            consumer
-                .types
-                .library_flow_calls
-                .values()
-                .map(|call| call.callable.clone()),
-        );
         let mut interner = TypeInterner::from_checked_store(&consumer.type_store);
         let source_types = &self.program.type_store;
         let source_lookup = TypeLookupIndex::new(source_types);
-        for callable in callables {
+        for callable in consumer
+            .standard_library_requirements()
+            .abi_callables(&source)
+        {
             let scope = callable
                 .as_method()
                 .map(|method| etas_code::descriptor::GenericOwner::Method(method.clone()))
@@ -169,7 +152,7 @@ impl StandardLibrary {
                 }
             }
             let item = source
-                .item_owner(&callable)
+                .item_owner(callable)
                 .ok_or("std callable has no checked body")?;
             let signature = instantiation::signature(&self.program.types, item)
                 .ok_or("std body has no checked signature")?;
@@ -202,9 +185,7 @@ impl StandardLibrary {
                     }
                 }
             }
-            let row = self
-                .program
-                .checked_standard_callable_row(&callable, item)?;
+            let row = self.program.checked_standard_callable_row(callable, item)?;
             let flow = etas_types::FlowType {
                 input: signature.params.clone(),
                 output: signature.output,
@@ -306,25 +287,12 @@ impl StandardLibrary {
                 ));
                 continue;
             }
-            let Some(SymbolDef::ImportAlias { path, .. }) = consumer
-                .symbols
-                .get(application.symbol)
-                .map(|symbol| &symbol.def)
-            else {
-                continue;
-            };
-            let Some(binding) = consumer
-                .std_registry
-                .lookup_qualified(path)
-                .and_then(|symbol| consumer.std_registry.body_binding(symbol.id))
-            else {
-                continue;
-            };
-            calls.push((
-                application.site,
-                binding.callable.clone(),
-                application.arguments,
-            ));
+            if let Some(callable) = consumer
+                .standard_library_requirements()
+                .imported_body(application.symbol)
+            {
+                calls.push((application.site, callable.clone(), application.arguments));
+            }
         }
         let method_calls = prepared_owner
             .foreign_methods

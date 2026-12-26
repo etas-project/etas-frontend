@@ -371,20 +371,9 @@ fn build_selected(
     // Source std callables have a native body in another checked program.
     // Keep their local signature types under the callable's canonical scope so
     // cross-program generic bindings use declaration identity.
-    let required_methods = checked.referenced_standard_methods();
-    let mut required_callables = checked
-        .types
-        .library_flow_calls
-        .values()
-        .map(|call| call.callable.clone())
-        .collect::<BTreeSet<_>>();
-    for symbol in checked.referenced_standard_symbols() {
-        if let Some(binding) = checked.std_registry.body_binding(symbol) {
-            required_callables.insert(binding.callable.clone());
-        }
-    }
+    let requirements = checked.standard_library_requirements();
     for (callable, signature) in &checked.types.library_callable_signatures {
-        if execution && !required_callables.contains(callable) {
+        if execution && !requirements.executable_roots.contains(callable) {
             continue;
         }
         let owner = match callable.as_method() {
@@ -405,7 +394,7 @@ fn build_selected(
     let mut methods = checked.types.external_methods.iter().collect::<Vec<_>>();
     methods.sort_by(|left, right| left.identity.cmp(&right.identity));
     for method in methods {
-        if execution && !required_methods.contains(&method.identity) {
+        if execution && !requirements.required_methods.contains(&method.identity) {
             continue;
         }
         projector.project_signature(

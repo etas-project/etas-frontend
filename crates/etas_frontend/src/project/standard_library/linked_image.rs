@@ -304,6 +304,7 @@ impl StandardLibrary {
         self: &Arc<Self>,
         consumer: &mut CheckedProgramData,
     ) -> Result<Arc<Self>, String> {
+        let _link = self.profile.span("std.consumer.link_for_execution", "std");
         let Some(cache) = &self.run_cache else {
             self.materialize_public_abis(consumer)?;
             return self.for_consumer(consumer);

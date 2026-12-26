@@ -27,9 +27,15 @@ use crate::{
     UnitTree,
 };
 
+struct ManifestBody {
+    key: FrontendArtifactKey,
+    digest: blake3::Hash,
+    references: Vec<HirItemId>,
+}
+
 struct BodyFactDependencyInputs<'a> {
     common: &'a [FrontendArtifactKey],
-    body_hir: &'a [FrontendArtifactKey],
+    body_hir: &'a mut HashMap<UnitId, ManifestBody>,
     item_signatures: &'a [FrontendArtifactKey],
     overloads: &'a Overloads,
 }
@@ -366,14 +372,14 @@ impl FrontendArtifactManifest {
                 hir_program.clone(),
             ],
         );
-        let body_hir = manifest.record_body_hir_artifacts(revision, output);
+        let mut body_hir = manifest.record_body_hir_artifacts(revision, output);
         let body_type_facts = manifest.record_body_facts(
             revision,
             FrontendArtifactKind::TypeFacts,
             output.type_body_outputs.keys().copied().collect(),
             BodyFactDependencyInputs {
                 common: &[type_environment],
-                body_hir: &body_hir,
+                body_hir: &mut body_hir,
                 item_signatures: &item_signature_facts,
                 overloads: &overloads,
             },
@@ -406,8 +412,7 @@ impl FrontendArtifactManifest {
         let body_effect_facts = manifest.record_body_effect_facts(
             revision,
             output.effect_body_outputs.keys().copied().collect(),
-            body_hir,
-            output,
+            &body_hir,
         );
         manifest.record_project_if_present(
             revision,
@@ -573,7 +578,9 @@ impl FrontendArtifactManifest {
                     kind,
                     etas_utils::UnitKey::new(BODY_UNIT_KIND, unit.0 as u64),
                 );
-                let (digest, references) = body_inputs(output, unit)?;
+                let body = dependency_inputs.body_hir.get_mut(&unit)?;
+                let digest = body.digest;
+                let references = std::mem::take(&mut body.references);
                 let body_signature_dependencies = body_signature_dependencies(
                     output,
                     unit,
@@ -585,13 +592,7 @@ impl FrontendArtifactManifest {
                 let dependencies = dependency_inputs
                     .common
                     .iter()
-                    .chain(dependency_inputs.body_hir.iter().filter(|body_key| {
-                        matches!(
-                            body_key.unit,
-                            crate::artifact::FrontendUnitKey::Unit(unit_key)
-                                if unit_key.id == unit.0 as u64
-                        )
-                    }))
+                    .chain(std::iter::once(&body.key))
                     .chain(body_signature_dependencies.iter())
                     .filter_map(|dependency| self.dependency_record(dependency.clone()))
                     .collect::<Vec<_>>();
@@ -664,8 +665,7 @@ impl FrontendArtifactManifest {
         &mut self,
         revision: ProjectRevision,
         mut units: Vec<UnitId>,
-        body_hir: Vec<FrontendArtifactKey>,
-        output: &ArtifactManifestInput<'_>,
+        body_hir: &HashMap<UnitId, ManifestBody>,
     ) -> Vec<FrontendArtifactKey> {
         units.sort_by_key(|unit| unit.0);
         units
@@ -673,21 +673,14 @@ impl FrontendArtifactManifest {
             .filter_map(|unit| {
                 let body_unit = etas_utils::UnitKey::new(BODY_UNIT_KIND, unit.0 as u64);
                 let key = FrontendArtifactKey::unit(FrontendArtifactKind::EffectFacts, body_unit);
-                let mut dependencies = body_hir
-                    .iter()
-                    .filter(|body_key| {
-                        matches!(
-                            body_key.unit,
-                            crate::artifact::FrontendUnitKey::Unit(unit_key)
-                                if unit_key.id == unit.0 as u64
-                        )
-                    })
-                    .filter_map(|dependency| self.dependency_record(dependency.clone()))
-                    .collect::<Vec<_>>();
+                let body = body_hir.get(&unit)?;
                 let body_type_facts =
                     FrontendArtifactKey::unit(FrontendArtifactKind::TypeFacts, body_unit);
-                dependencies.push(self.dependency_record(body_type_facts)?);
-                let body_parts = vec![body_inputs(output, unit)?.0.to_string()];
+                let dependencies = vec![
+                    self.dependency_record(body.key.clone())?,
+                    self.dependency_record(body_type_facts)?,
+                ];
+                let body_parts = vec![body.digest.to_string()];
                 self.record(FrontendArtifactRecord {
                     fingerprint: self.fingerprint_for_with_parts(
                         FrontendArtifactKind::EffectFacts,
@@ -708,9 +701,9 @@ impl FrontendArtifactManifest {
         &mut self,
         revision: ProjectRevision,
         output: &ArtifactManifestInput<'_>,
-    ) -> Vec<FrontendArtifactKey> {
+    ) -> HashMap<UnitId, ManifestBody> {
         let Some(units) = output.units.as_ref() else {
-            return Vec::new();
+            return HashMap::new();
         };
         let mut body_units = units
             .nodes
@@ -724,16 +717,10 @@ impl FrontendArtifactManifest {
             .filter_map(|unit| {
                 let unit_key = etas_utils::UnitKey::new(BODY_UNIT_KIND, unit.0 as u64);
                 let key = FrontendArtifactKey::unit(FrontendArtifactKind::HirBody, unit_key);
-                let body_parts = vec![body_inputs(output, unit)?.0.to_string()];
-                let identity = BodyArtifactIdentity::for_unit(
-                    unit,
-                    output.units.as_ref().expect("unit tree should exist"),
-                    output.sources.as_ref().expect("source set should exist"),
-                )?;
-                let parsed_source = FrontendArtifactKey::source(
-                    FrontendArtifactKind::ParsedSource,
-                    identity.source,
-                );
+                let (digest, references, source) = body_inputs(output, unit)?;
+                let body_parts = vec![digest.to_string()];
+                let parsed_source =
+                    FrontendArtifactKey::source(FrontendArtifactKind::ParsedSource, source);
                 let dependencies = self
                     .dependency_edge(parsed_source)
                     .into_iter()
@@ -749,7 +736,14 @@ impl FrontendArtifactManifest {
                     dependencies,
                     diagnostics: Vec::new(),
                 });
-                Some(key)
+                Some((
+                    unit,
+                    ManifestBody {
+                        key,
+                        digest,
+                        references,
+                    },
+                ))
             })
             .collect()
     }
@@ -862,7 +856,7 @@ pub(super) fn fir_body_fingerprints(
             continue;
         };
         hash.update(owner_hash.as_bytes());
-        let Some((digest, type_items)) = body_inputs(&output, unit) else {
+        let Some((digest, type_items, _)) = body_inputs(&output, unit) else {
             continue;
         };
         let Some(dependencies) = body_signature_dependencies(
@@ -990,12 +984,12 @@ fn body_signature_dependencies(
 fn body_inputs(
     output: &ArtifactManifestInput<'_>,
     unit: UnitId,
-) -> Option<(blake3::Hash, Vec<HirItemId>)> {
+) -> Option<(blake3::Hash, Vec<HirItemId>, SourceId)> {
     let units = output.units.as_ref()?;
     let identity = BodyArtifactIdentity::for_unit(unit, units, output.sources.as_ref()?)?;
     let mut bytes = Vec::with_capacity(1024);
     bincode::serde::encode_into_std_write(
-        (unit, identity),
+        (unit, &identity),
         &mut bytes,
         bincode::config::standard(),
     )
@@ -1024,7 +1018,11 @@ fn body_inputs(
     for &expr in bindings.body_exprs.get(body)? {
         collector.visit_expr_type_references(expr);
     }
-    Some((blake3::hash(&collector.bytes), collector.items))
+    Some((
+        blake3::hash(&collector.bytes),
+        collector.items,
+        identity.source,
+    ))
 }
 
 struct BodySignatureReferenceCollector<'a> {

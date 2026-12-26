@@ -122,6 +122,7 @@ pub(super) fn load(
         archived_item_summaries: None,
         archived_callable_symbols: None,
         archived_callable_proofs: None,
+        standard_requirements: Default::default(),
         lowered_methods_sdk_required: None,
         entry_run_cache: None,
         definition_catalog_cache: Arc::default(),

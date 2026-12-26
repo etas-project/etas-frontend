@@ -82,18 +82,18 @@ impl DefinitionCatalog {
             }
         }
         let mut pending = bindings.values().cloned().collect::<BTreeSet<_>>();
+        let requirements = self.checked.standard_library_requirements();
         pending.extend(
-            self.checked
-                .types
-                .library_flow_calls
-                .values()
-                .map(|call| call.callable.clone()),
+            requirements
+                .executable_roots
+                .iter()
+                .filter(|id| id.as_method().is_none())
+                .cloned(),
         );
-        let required_methods = self.checked.referenced_standard_methods();
         pending.extend(self.checked.types.methods.entries().filter_map(
             |method| match &method.target {
                 etas_types::method::MethodTarget::External { identity }
-                    if !execution || required_methods.contains(identity) =>
+                    if !execution || requirements.required_methods.contains(identity) =>
                 {
                     Some(CallableId::method(identity.clone()))
                 }

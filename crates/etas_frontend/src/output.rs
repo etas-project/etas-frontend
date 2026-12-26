@@ -4,14 +4,9 @@ use etas_core::{Diagnostic, SourceId, id_type};
 use etas_effects::{
     DependencyEffectMetadata, EffectFacts, EffectPipelineArtifacts, EffectRegistry,
 };
-use etas_hir::{
-    HirItemId, HirModuleId, HirProgram, SymbolDef, SymbolId, TopLevelLetClassification,
-};
+use etas_hir::{HirItemId, HirModuleId, HirProgram, SymbolId, TopLevelLetClassification};
 use etas_syntax::ast;
-use etas_types::{
-    DefaultArgument, ParameterDefaultRef, TypeFacts, TypeId, TypeOutput, TypeStore,
-    method::MethodTarget,
-};
+use etas_types::{TypeFacts, TypeId, TypeOutput, TypeStore};
 use etas_utils::UnitKindKey;
 
 use crate::project::{
@@ -1786,6 +1781,7 @@ impl ProjectOutput {
 
 #[derive(Clone, Debug, etas_core::RetainedSize)]
 pub struct CheckedProgramData {
+    pub(crate) standard_requirements: Arc<crate::standard_requirements::RequirementsCache>,
     /// SDK reachability established before moving method evidence into executable layouts.
     pub(crate) lowered_methods_sdk_required: Option<bool>,
     pub(crate) archived_effects: Option<Arc<crate::run_cache::ArchivedEffects>>,
@@ -1917,150 +1913,9 @@ impl CheckedProgramData {
         self.release_inference_for_fir(false);
     }
 
-    /// Methods that can cross the SDK boundary from checked expressions or
-    /// existential witnesses. An open spec invocation retains its candidate
-    /// implementations until generic invocation preparation selects a witness.
-    pub fn referenced_standard_methods(&self) -> std::collections::BTreeSet<etas_code::MethodId> {
-        let mut methods = self.types.referenced_external_methods();
-        methods.extend(self.types.value_equality_dependencies(&self.type_store));
-        // The model-step ABI reconstructs provider data through the checked
-        // source Map adapter, including when infer supplies the step implicitly.
-        if self
-            .types
-            .model_step_provider_map(&self.type_store)
-            .is_some()
-        {
-            methods.extend(
-                self.types
-                    .storage_methods()
-                    .filter_map(|(method, identity)| {
-                        let owner = identity.implementation().subject();
-                        (method.name == etas_std::SOURCE_STORAGE_BUILD
-                            && owner.declaration().last().is_some_and(|name| name == "Map"))
-                        .then(|| identity.clone())
-                    }),
-            );
-        }
-        methods
-    }
-
-    /// Source references, including function values, without unused prelude
-    /// declarations. Selected overload calls retain their checked symbol.
-    pub fn referenced_standard_symbols(&self) -> std::collections::BTreeSet<etas_std::StdSymbolId> {
-        self.hir
-            .exprs
-            .iter()
-            .filter_map(|(_, expression)| {
-                let etas_hir::HirExpr::Path(path) = expression else {
-                    return None;
-                };
-                let etas_hir::ResolveResult::Resolved(symbol) = path.resolution else {
-                    return None;
-                };
-                let etas_hir::SymbolDef::ImportAlias { path, .. } = &self.symbols.get(symbol)?.def
-                else {
-                    return None;
-                };
-                self.std_registry
-                    .lookup_qualified(path)
-                    .map(|symbol| symbol.id)
-            })
-            .chain(
-                self.types
-                    .library_flow_calls
-                    .values()
-                    .map(|call| call.symbol),
-            )
-            .collect()
-    }
-
     /// The executable image supplies method targets, dictionaries and packing instructions.
     pub fn methods_in_prepared_layouts(&self) -> bool {
         self.lowered_methods_sdk_required.is_some()
-    }
-
-    pub fn requires_definition_catalog(&self) -> bool {
-        if !self.types.agent_inferences.is_empty() {
-            return true;
-        }
-        !self.types.reflections.is_empty()
-            || self.types.std_intrinsic_calls.values().any(|fact| {
-                matches!(
-                    fact.intrinsic,
-                    etas_std::intrinsic::runtime::TOOL_REFERENCE
-                        | etas_std::intrinsic::runtime::AGENT_STEP
-                        | etas_std::intrinsic::runtime::TOOL_INVOKE
-                )
-            })
-    }
-
-    /// Whether this application can enter SDK-owned code or need its runtime proofs.
-    pub fn requires_executable_standard_library(&self) -> bool {
-        if let Some(required) = self.lowered_methods_sdk_required {
-            return required;
-        }
-        let types = &self.types;
-        if self.requires_definition_catalog()
-            || !types.definition_operations.is_empty()
-            || !types.library_flow_calls.is_empty()
-            || !types.action_calls.is_empty()
-            || self.has_external_callable_implementations()
-        {
-            return true;
-        }
-
-        let external_default = |default: &DefaultArgument| {
-            matches!(default.source, ParameterDefaultRef::External { .. })
-        };
-        if types
-            .declared_call_arguments
-            .values()
-            .any(|binding| binding.defaults.iter().any(external_default))
-            || types
-                .checked_method_calls
-                .values()
-                .chain(
-                    types
-                        .bound_method_values
-                        .values()
-                        .map(|value| &value.method),
-                )
-                .any(|method| {
-                    matches!(
-                        method.target,
-                        MethodTarget::External { .. } | MethodTarget::BoundSpec { .. }
-                    ) || method.defaults.iter().any(external_default)
-                })
-            || types
-                .existential_packs
-                .values()
-                .flat_map(|pack| &pack.witnesses)
-                .any(|witness| {
-                    matches!(
-                        witness.target,
-                        MethodTarget::External { .. }
-                            | MethodTarget::BoundSpec { .. }
-                            | MethodTarget::Standard { .. }
-                    )
-                })
-        {
-            return true;
-        }
-
-        // A path to a source std flow or value can cross into the SDK without
-        // an explicit call site, for example when passed as a function value.
-        self.symbols.iter().any(|symbol| {
-            let SymbolDef::ImportAlias { path, .. } = &symbol.def else {
-                return false;
-            };
-            self.std_registry
-                .lookup_qualified(path)
-                .is_some_and(|declaration| {
-                    self.std_registry.body_binding(declaration.id).is_some()
-                        || (matches!(declaration.decl, etas_std::StdDecl::Value(_))
-                            && self.std_registry.declaration_key(declaration.id).is_some())
-                })
-        })
     }
 
     /// Residual plans every execution of this program must install. Plans are

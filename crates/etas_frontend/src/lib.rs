@@ -5,6 +5,8 @@ pub mod kernels;
 pub mod library_hir;
 mod optimization;
 mod output;
+mod standard_requirements;
+pub use standard_requirements::{StandardLibraryCatalogReason, StandardLibraryRequirements};
 mod run_cache;
 pub use run_cache::{CachedRunEntry, CompilerContextImage, RunEntryCache, RunPreparationCache};
 mod package_metadata;
