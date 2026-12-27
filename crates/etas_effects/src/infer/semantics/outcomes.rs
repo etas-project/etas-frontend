@@ -230,7 +230,7 @@ impl EffectSemantics<'_> {
                 } => {
                     let mut reference = self.callable_reference_key(
                         crate::CallableReferenceTarget::StdIntrinsic(
-                            self.inputs.std_callable_values.get(expr)?.intrinsic,
+                            self.std_callable_value(expr)?.intrinsic,
                         ),
                         *expr,
                     )?;
@@ -439,10 +439,8 @@ impl EffectSemantics<'_> {
         }
         if let Some(state) = control.normal_state() {
             self.capture_agent_state_outputs(unit, state, &mut result);
-            result.gaps.extend(state.exits.gaps.iter().cloned());
-            result
-                .handler_gaps
-                .extend(state.exits.handler_gaps.iter().cloned());
+            result.gaps.union_assign(&state.exits.gaps);
+            result.handler_gaps.union_assign(&state.exits.handler_gaps);
             for exit in &state.exits.parameter_exits {
                 result.record_parameter_exit(exit.clone());
             }
@@ -506,10 +504,8 @@ impl EffectSemantics<'_> {
             .into_iter()
             .flatten()
         {
-            result.gaps.extend(state.exits.gaps.iter().cloned());
-            result
-                .handler_gaps
-                .extend(state.exits.handler_gaps.iter().cloned());
+            result.gaps.union_assign(&state.exits.gaps);
+            result.handler_gaps.union_assign(&state.exits.handler_gaps);
             for exit in &state.exits.parameter_exits {
                 result.record_parameter_exit(exit.clone());
             }
@@ -608,8 +604,8 @@ impl EffectSemantics<'_> {
                     return;
                 }
             };
-            state.exits.gaps.extend(exits.gaps.iter().cloned());
-            state.exits.handler_gaps.extend(exits.handler_gaps.iter().cloned());
+            state.exits.gaps.union_assign(&exits.gaps);
+            state.exits.handler_gaps.union_assign(&exits.handler_gaps);
             for exit in &exits.parameter_exits {
                 if let Some(control) = self.query_control
                     && let Err(interruption) = control.checkpoint()
@@ -683,7 +679,7 @@ impl EffectSemantics<'_> {
         {
             // Method evidence carries its generic environment across wrappers.
             // A raw callback binder may still belong to the callee's scope.
-            state.exits.gaps.extend(exits.gaps.iter().cloned());
+            state.exits.gaps.union_assign(&exits.gaps);
             return;
         }
         if self.expr_is_never(call)
@@ -700,16 +696,13 @@ impl EffectSemantics<'_> {
     }
 
     pub(crate) fn note_operation_outcomes(&self, expr: HirExprId, state: &mut EffectState) {
-        if self.checked_total_operation(expr) {
-            return;
-        }
         match self.hir.exprs.get(expr) {
             Some(
                 HirExpr::Binary { .. }
                 | HirExpr::Unary { .. }
                 | HirExpr::Index { .. }
                 | HirExpr::Slice { .. },
-            ) => {
+            ) if !self.checked_total_operation(expr) => {
                 state.exits.gaps.insert(Gap::Operation(expr));
             }
             Some(HirExpr::Infer { .. } | HirExpr::Perform { .. }) => {

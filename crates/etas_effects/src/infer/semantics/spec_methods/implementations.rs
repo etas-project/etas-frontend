@@ -19,6 +19,7 @@ impl EffectSemantics<'_> {
         identity: &etas_code::MethodId,
     ) -> Result<(&crate::ExternalSpecImplementationMetadata, u32), EffectSpecializationError> {
         let implementation = self
+            .external
             .implementation_identities
             .get(identity)
             .and_then(|index| *index)
@@ -170,8 +171,12 @@ impl EffectSemantics<'_> {
                 );
             }
         }
-        for parameter in graph.graph.parameter_references() {
-            if parameter.scope != scope || parameter.projection.is_none() {
+        for &parameter in self
+            .external
+            .projected_parameters(graph.graph_key, &graph.graph)
+            .iter()
+        {
+            if parameter.scope != scope {
                 continue;
             }
             let path = graph
@@ -230,6 +235,7 @@ impl EffectSemantics<'_> {
             ),
             application: invocation.application,
         };
+        let generic_count = generics.len();
         self.record_callable_environment(
             environment,
             CallableEnvironment {
@@ -240,30 +246,31 @@ impl EffectSemantics<'_> {
                 generics,
             },
         )?;
-        let call = self
-            .capture_site_expression(invocation.application)
+        self.capture_site_expression(invocation.application)
             .ok_or_else(|| {
                 invalid("external method application has no checked expression identity")
             })?;
-        let state = super::super::state::EffectState {
-            owner: Some(snapshot.owner),
-            ..Default::default()
-        };
-        let environment = self
-            .bind_metadata_environment(
-                super::super::metadata_callable::MetadataCallBindings {
-                    key: Some(graph.graph_key),
-                    scope,
-                    environment: Some(environment),
-                    arguments: &[],
-                    generics: &[],
-                    type_bindings: &[],
-                    effect_row_bindings: &[],
+        // All method arguments and projections have already been bound above.
+        // Scope the joined frame directly. A join can add generic bindings but
+        // cannot replace one, so only an enlarged frame needs a new fingerprint.
+        let frame = self.shared_callable_environment(environment)?;
+        self.callable_graph(graph.graph_key)
+            .ok_or(EffectSpecializationError::InvalidCallableReturnSources)?;
+        let environment = if frame.parameters.is_empty() && frame.generics.is_empty() {
+            None
+        } else {
+            let scoped = CallableEnvironmentId {
+                scope: Some(self.callable_environment_scope(frame.owner)?),
+                generic_context: if frame.generics.len() == generic_count {
+                    environment.generic_context
+                } else {
+                    CallableEnvironment::generic_identity(&frame.generics)
                 },
-                &state,
-                call,
-            )?
-            .2;
+                ..environment
+            };
+            self.record_callable_environment(scoped, std::sync::Arc::unwrap_or_clone(frame))?;
+            Some(scoped)
+        };
         let source = crate::MetadataCallableSource {
             analysis: crate::CallableAnalysisKind::CheckedRevision,
             graph: graph.graph_key,

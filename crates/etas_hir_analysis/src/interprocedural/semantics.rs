@@ -44,6 +44,12 @@ pub trait InterproceduralSemantics {
 
     fn missing_summary(&mut self, context: UnitContext<Self::Unit>) -> Self::Summary;
 
+    /// May be false only if the body cannot add edges or publish facts
+    /// during discovery. Summary transfer still runs for every dirty unit.
+    fn needs_body_discovery(&self, _unit: Self::Unit) -> bool {
+        true
+    }
+
     fn unit_dependencies(&self, _unit: Self::Unit) -> Vec<Self::Unit> {
         Vec::new()
     }

@@ -854,14 +854,20 @@ fn external_type_structural_from_output(
 }
 
 fn find_type(store: &TypeStore, needle: &Type) -> Result<TypeId, ExternalMetadataLoweringError> {
-    store
-        .iter()
-        .find_map(|(id, ty)| (ty == needle).then_some(id))
-        .ok_or_else(|| ExternalMetadataLoweringError {
-            message:
-                "external effect metadata references a type that is missing from checked type facts"
-                    .to_owned(),
-        })
+    // Structural IDs have a checked, collision-resolving index shared by every
+    // resolver over this store. Canonical binders and declarations are omitted
+    // from that index, so legacy requests by spelling retain their first match.
+    let id = match needle {
+        Type::Named(_) | Type::Nominal(_) | Type::Enum(_) => store
+            .iter()
+            .find_map(|(id, ty)| (ty == needle).then_some(id)),
+        _ => crate::ty::TypeLookupIndex::for_checked(store).get(store, needle),
+    };
+    id.ok_or_else(|| ExternalMetadataLoweringError {
+        message:
+            "external effect metadata references a type that is missing from checked type facts"
+                .to_owned(),
+    })
 }
 
 fn external_type_by_path(store: &TypeStore, path: &[String]) -> Option<TypeId> {

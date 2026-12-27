@@ -23,6 +23,7 @@ pub(super) struct EffectPipelineContext<'a> {
     pub(super) registry_source: RegistrySource,
     pub(super) session: Option<&'a mut super::EffectRoundSession>,
     pub(super) analysis_context: HirAnalysisContext,
+    pub(super) type_indexes: std::sync::Arc<crate::infer::semantics::latent_shape::TypeIndexes>,
     pub(super) registry: Option<EffectRegistry>,
     pub(super) frozen_calls: Option<std::sync::Arc<crate::FrozenCallableEnvironment>>,
     pub(super) units: Option<Vec<EffectUnit>>,
@@ -34,6 +35,8 @@ pub(super) struct EffectPipelineContext<'a> {
     pub(super) analysis_mode: EffectAnalysisMode<'a>,
     pub(super) captured_analysis: Option<std::sync::Arc<EffectAnalysisOutput>>,
     pub(super) effects: Option<EffectOutput>,
+    pub(super) trace_partition: Option<crate::trace_spec::TracePartition>,
+    pub(super) trace_spec_demand: super::TraceSpecDemand,
     pub(super) trace_spec_models: Option<crate::trace_spec::TraceSpecModelStore>,
     pub(super) trace_spec_analysis: Option<crate::trace_spec::TraceSpecAnalysisOutput>,
     pub(super) trace_static_dispositions: Option<crate::trace_spec::TraceStaticDispositions>,
@@ -46,6 +49,7 @@ impl<'a> EffectPipelineContext<'a> {
     pub(super) fn new(input: EffectPipelineInput<'a>) -> Self {
         Self {
             analysis_context: HirAnalysisContext::new(input.hir),
+            type_indexes: Default::default(),
             input,
             session: None,
             registry_source: RegistrySource::CheckedTypes,
@@ -59,6 +63,8 @@ impl<'a> EffectPipelineContext<'a> {
             analysis_mode: EffectAnalysisMode::Compute,
             captured_analysis: None,
             effects: None,
+            trace_partition: None,
+            trace_spec_demand: super::TraceSpecDemand::Full,
             trace_spec_models: None,
             trace_spec_analysis: None,
             trace_static_dispositions: None,

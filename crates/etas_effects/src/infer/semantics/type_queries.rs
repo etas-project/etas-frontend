@@ -14,8 +14,7 @@ use super::engine::EffectSemantics;
 pub(crate) struct EffectTypeQueries {
     pub(super) index: OnceCell<TypeLookupIndex>,
     pub(super) read_only: bool,
-    pub(super) active_agent_methods: OnceCell<BTreeSet<HirItemId>>,
-    pub(super) capture_sites: OnceCell<super::capture_environment::CaptureSites>,
+    pub(super) capture_scopes: RefCell<HashMap<HirItemId, CodeFingerprint>>,
     representations: RefCell<HashMap<TypeId, Option<TypeId>>>,
     projections: RefCell<HashMap<TypeId, ValueProjections>>,
     pub(super) payload_paths: RefCell<HashMap<TypeId, BTreeSet<Vec<ValueProjectionStep>>>>,

@@ -1,4 +1,4 @@
-use etas_hir_analysis::interprocedural::SummarySolverResult;
+use etas_hir_analysis::interprocedural::{CallGraph, SummarySolverResult};
 use etas_utils::ConvergenceStatus;
 
 use crate::EffectPipelineError;
@@ -11,12 +11,12 @@ use crate::infer::unit::EffectUnit;
 pub fn output_from_result(
     mut semantics: EffectSemantics<'_>,
     result: SummarySolverResult<EffectUnit, EffectSummary>,
-) -> Result<EffectAnalysisOutput, EffectPipelineError> {
+) -> Result<(EffectAnalysisOutput, CallGraph<EffectUnit>), EffectPipelineError> {
     let SummarySolverResult {
         summaries: summary_store,
         convergence: solver_convergence,
         diagnostics: solver_diagnostics,
-        ..
+        call_graph,
     } = result;
     for (unit, summary) in summary_store.iter() {
         semantics.inputs.unit_effects.insert(*unit, summary.clone());
@@ -95,10 +95,13 @@ pub fn output_from_result(
             changes: component.stats.changes,
         })
         .collect();
-    Ok(EffectAnalysisOutput {
-        summaries,
-        inputs,
-        diagnostics,
-        convergence,
-    })
+    Ok((
+        EffectAnalysisOutput {
+            summaries,
+            inputs,
+            diagnostics,
+            convergence,
+        },
+        call_graph,
+    ))
 }

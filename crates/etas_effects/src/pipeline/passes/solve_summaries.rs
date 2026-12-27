@@ -45,6 +45,7 @@ impl<'a> Pass<EffectPipelineContext<'a>> for SolveSummariesPass {
         };
         let analysis = run_effect_analysis(
             EffectAnalysisInput {
+                type_indexes: context.type_indexes.clone(),
                 external_defaults: context.input.external_defaults,
                 external_parameter_projections: std::sync::Arc::new(
                     frozen_calls.external_parameter_projections.clone(),
@@ -72,7 +73,7 @@ impl<'a> Pass<EffectPipelineContext<'a>> for SolveSummariesPass {
                 frozen_parameter_effects: parameter_effects,
                 hir: context.input.hir,
                 residual_identity: context.input.residual_identity,
-                source_snapshots,
+                source_snapshots: source_snapshots.clone(),
                 types: context.input.types,
                 std_registry: context.input.std_registry,
                 memory_provenance: memory_provenance.clone(),
@@ -84,8 +85,31 @@ impl<'a> Pass<EffectPipelineContext<'a>> for SolveSummariesPass {
             manager.execution_control(),
             context.session.as_deref_mut(),
         );
+        if let Some(session) = context.session.as_deref_mut() {
+            session.metrics().read_source_identity = source_snapshots.read_source_identity();
+        }
         match analysis {
-            Ok(analysis) => context.analysis = Some(analysis),
+            Ok((mut analysis, graph)) => {
+                if matches!(
+                    context.trace_spec_demand,
+                    crate::trace_spec::TraceSpecDemand::ResidualPlans
+                ) && !context.input.types.facts.trace_spec_conformances.is_empty()
+                    && analysis.diagnostics.is_empty()
+                    && !matches!(
+                        context.analysis_mode,
+                        crate::pipeline::EffectAnalysisMode::Capture
+                    )
+                {
+                    // Materialization consumes the summaries, not the convergence
+                    // report. Move the partition into this round's trace check.
+                    let components = std::mem::take(&mut analysis.convergence)
+                        .into_iter()
+                        .map(|component| component.units)
+                        .collect();
+                    context.trace_partition = Some((graph, components));
+                }
+                context.analysis = Some(analysis);
+            }
             Err(error) => return context.fail(error),
         }
         produced(EFFECT_SUMMARIES)

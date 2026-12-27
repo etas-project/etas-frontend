@@ -42,16 +42,22 @@ impl<'a> Pass<EffectPipelineContext<'a>> for AnalyzeTraceSpecMonitorsPass {
             units,
             external_summaries: context.input.external_summaries,
         };
-        let analysis = match manager.execution_control() {
-            Some(control) => crate::trace_spec::analyze_trace_spec_monitors_controlled(
-                input,
-                &mut effects,
-                control,
-            ),
-            None => crate::trace_spec::analyze_trace_spec_monitors(input, &mut effects),
-        };
+        let previous = context.trace_partition.take();
+        let analysis = crate::trace_spec::analyze_with_control(
+            input,
+            &mut effects,
+            manager.execution_control(),
+            context.trace_spec_demand,
+            previous.as_ref(),
+        );
         match analysis {
-            Ok(analysis) => context.trace_spec_analysis = Some(analysis),
+            Ok(analysis) => {
+                if let Some(session) = context.session.as_deref_mut() {
+                    session.current.trace_spec_units += analysis.summaries.iter().count();
+                    session.current.trace_spec_total_units += units.len();
+                }
+                context.trace_spec_analysis = Some(analysis);
+            }
             Err(error) => return context.fail(error),
         }
         context.effects = Some(effects);

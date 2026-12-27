@@ -406,7 +406,7 @@ impl EffectSemantics<'_> {
             )?;
         }
         if let Some(environment) = environment {
-            let snapshot = self.callable_environment(environment)?;
+            let snapshot = self.shared_callable_environment(environment)?;
             let owner = callee
                 .owner()
                 .ok_or(EffectSpecializationError::InvalidCallableReturnSources)?;
@@ -419,7 +419,7 @@ impl EffectSemantics<'_> {
         self.bind_spec_method_arguments(
             summary,
             &mut trace_bindings,
-            self.callable_environment_site(site.call)?,
+            || self.callable_environment_site(site.call),
             state,
             super::callable_generics::ScopedGenericArguments {
                 types: &type_bindings,
@@ -697,7 +697,7 @@ impl EffectSemantics<'_> {
             return Ok(None);
         };
         if let Some(id) = environment {
-            let captured = self.callable_environment(id)?;
+            let captured = self.shared_callable_environment(id)?;
             params.retain(|symbol| {
                 !captured
                     .parameters

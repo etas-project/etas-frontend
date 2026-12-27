@@ -1,4 +1,7 @@
-use std::collections::{BTreeSet, VecDeque};
+use std::{
+    collections::{BTreeSet, VecDeque},
+    sync::{Arc, OnceLock},
+};
 
 use etas_types::{CheckedSpecRef, SpecKind, Type, TypeId, TypeOutput};
 
@@ -17,6 +20,26 @@ impl Shape {
     }
 }
 
+/// Both inference and the subsequent suspension proof consume the same
+/// checked types. Substitutions interned meanwhile are handled by with_shape.
+#[derive(Default)]
+pub(crate) struct TypeIndexes {
+    specs: OnceLock<Arc<etas_types::SpecFacts>>,
+    shapes: OnceLock<LatentTypeShapes>,
+}
+
+impl TypeIndexes {
+    pub(crate) fn specs(&self, types: &TypeOutput) -> &Arc<etas_types::SpecFacts> {
+        self.specs
+            .get_or_init(|| Arc::new(etas_types::SpecFacts::from(types.facts.as_ref())))
+    }
+
+    pub(crate) fn shapes(&self, types: &TypeOutput) -> &LatentTypeShapes {
+        self.shapes
+            .get_or_init(|| LatentTypeShapes::build(types, self.specs(types)))
+    }
+}
+
 pub(crate) struct LatentTypeShapes {
     shapes: Vec<Shape>,
     derived: std::sync::Mutex<Vec<Shape>>,
@@ -24,8 +47,7 @@ pub(crate) struct LatentTypeShapes {
 }
 
 impl LatentTypeShapes {
-    pub(crate) fn build(types: &TypeOutput) -> Self {
-        let specs = etas_types::SpecFacts::from(types.facts.as_ref());
+    fn build(types: &TypeOutput, specs: &etas_types::SpecFacts) -> Self {
         let mut result = Self {
             derived: Default::default(),
             shapes: vec![Shape::default(); types.store.len()],
@@ -40,15 +62,12 @@ impl LatentTypeShapes {
                                 .type_param_bounds
                                 .get(&symbol)
                                 .is_some_and(|bounds| !bounds.is_empty())
-                        }) && !etas_types::numeric_family::supports(
-                            &types.store,
-                            &specs,
-                            ty,
-                        ) && !etas_types::data_equality::parameter_has_equality(
-                            &types.store,
-                            &specs,
-                            ty,
-                        ) =>
+                        }) && !etas_types::numeric_family::supports(&types.store, specs, ty)
+                            && !etas_types::data_equality::parameter_has_equality(
+                                &types.store,
+                                specs,
+                                ty,
+                            ) =>
                     {
                         Some(ty)
                     }
@@ -57,16 +76,17 @@ impl LatentTypeShapes {
                 .collect(),
         };
         let mut parents = vec![Vec::new(); types.store.len()];
+        let mut pending = VecDeque::with_capacity(types.store.len());
         for (ty, value) in types.store.iter() {
-            for child in children(types, ty, value) {
-                parents[child.0 as usize].push(ty);
+            pending.push_back(ty);
+            if !etas_types::source_execution::is_scoped_handle(
+                &types.store,
+                &types.facts.known_std_types,
+                ty,
+            ) {
+                visit_children(types, ty, value, |child| parents[child.0 as usize].push(ty));
             }
         }
-        let mut pending = types
-            .store
-            .iter()
-            .map(|(ty, _)| ty)
-            .collect::<VecDeque<_>>();
         let mut queued = vec![true; types.store.len()];
         // Summarize payload parameter demand instead of expanding recursive
         // applications, whose concrete arguments may grow without a fixed depth.
@@ -101,6 +121,12 @@ impl LatentTypeShapes {
             derived.push(shape);
         }
         read(&derived[offset])
+    }
+
+    pub(super) fn known_data_payload(&self, types: &TypeOutput, ty: TypeId) -> bool {
+        self.with_shape(types, ty, |shape| {
+            !shape.callable && !shape.unresolved && shape.parameters.is_empty()
+        })
     }
 
     pub(crate) fn data_payload_parameters(
@@ -184,9 +210,7 @@ impl LatentTypeShapes {
         } else if matches!(value, Type::Enum(_)) && !types.facts.enum_layouts.contains_key(&ty) {
             shape.callable = true;
         } else {
-            for child in children(types, ty, value) {
-                shape.union(child_shape(child));
-            }
+            visit_children(types, ty, value, |child| shape.union(child_shape(child)));
         }
         shape
     }
@@ -227,14 +251,7 @@ fn marker_spec(types: &TypeOutput, spec: &CheckedSpecRef) -> bool {
     }
 }
 
-fn children(types: &TypeOutput, ty: TypeId, value: &Type) -> Vec<TypeId> {
-    if etas_types::source_execution::is_scoped_handle(
-        &types.store,
-        &types.facts.known_std_types,
-        ty,
-    ) {
-        return Vec::new();
-    }
+fn visit_children(types: &TypeOutput, ty: TypeId, value: &Type, mut visit: impl FnMut(TypeId)) {
     match value {
         Type::Array(inner)
         | Type::List(inner)
@@ -246,19 +263,23 @@ fn children(types: &TypeOutput, ty: TypeId, value: &Type) -> Vec<TypeId> {
         | Type::MemorySelection(inner)
         | Type::MemoryRegion(inner)
         | Type::Refined { base: inner, .. }
-        | Type::Trust { inner, .. } => vec![*inner],
+        | Type::Trust { inner, .. } => visit(*inner),
         Type::Map { key, value }
         | Type::Store { key, value }
         | Type::Result {
             ok: key,
             err: value,
-        } => vec![*key, *value],
-        Type::Record(record) => record.fields.iter().map(|field| field.ty).collect(),
-        Type::Tuple(elements) => elements.clone(),
-        Type::Nominal(nominal) => nominal.representation.into_iter().collect(),
-        Type::Applied { constructor, args } => std::iter::once(TypeId(constructor.0))
-            .chain(args.iter().copied())
-            .collect(),
+        } => {
+            visit(*key);
+            visit(*value);
+        }
+        Type::Record(record) => record.fields.iter().map(|field| field.ty).for_each(visit),
+        Type::Tuple(elements) => elements.iter().copied().for_each(visit),
+        Type::Nominal(nominal) => nominal.representation.into_iter().for_each(visit),
+        Type::Applied { constructor, args } => {
+            visit(TypeId(constructor.0));
+            args.iter().copied().for_each(visit);
+        }
         Type::Enum(_) => types
             .facts
             .enum_layouts
@@ -266,7 +287,7 @@ fn children(types: &TypeOutput, ty: TypeId, value: &Type) -> Vec<TypeId> {
             .into_iter()
             .flat_map(|layout| &layout.variants)
             .flat_map(|variant| variant.fields.iter().copied())
-            .collect(),
+            .for_each(visit),
         Type::Function(_)
         | Type::Existential { .. }
         | Type::Primitive(_)
@@ -282,6 +303,6 @@ fn children(types: &TypeOutput, ty: TypeId, value: &Type) -> Vec<TypeId> {
         | Type::PromptPart
         | Type::MemoryPlace(_)
         | Type::ResourceHandle(_)
-        | Type::AgentContext(_) => Vec::new(),
+        | Type::AgentContext(_) => (),
     }
 }

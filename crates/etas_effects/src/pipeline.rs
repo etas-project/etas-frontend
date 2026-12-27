@@ -18,6 +18,7 @@ mod rounds;
 pub use prepared_registry::PreparedEffectRegistry;
 pub use rounds::{EffectRound, EffectRoundSession, RoundReason, with_effect_workers};
 
+use crate::trace_spec::TraceSpecDemand;
 use context::{EffectPipelineContext, effect_pipeline};
 
 #[derive(
@@ -611,6 +612,15 @@ pub struct EffectPipelineOutput {
     pub trace_specs: TraceSpecPipelineAnalysis,
 }
 
+/// Checked facts and plans for consumers that never inspect trace summaries.
+/// The partial summary store deliberately does not escape the pipeline.
+#[derive(Debug)]
+pub struct ResidualEffectPipelineOutput {
+    pub artifacts: EffectPipelineArtifacts,
+    pub effects: EffectOutput,
+    pub residual_plans: crate::residual::VerifiedResidualPlans,
+}
+
 /// Original session-local analysis and classification from this pipeline run.
 /// These are inputs to plan lowering, not executable plans or installation proof.
 pub struct TraceSpecPipelineAnalysis {
@@ -681,6 +691,9 @@ pub enum EffectAnalysisMode<'a> {
     /// Load installation-prepared facts and run the remaining contract and
     /// executable proof passes against this session's checked graph.
     ReplayPrepared(&'a EffectOutput),
+    /// Validated revision transfer. Rebind dependency graphs from the
+    /// current session before any contract or monitor queries run.
+    ReplayRevision(&'a std::sync::Mutex<Option<std::sync::Arc<EffectOutput>>>),
 }
 
 #[derive(Clone, Debug, etas_core::RetainedSize)]
@@ -709,6 +722,7 @@ impl RunEffectPipeline {
             context::RegistrySource::CheckedTypes,
             EffectAnalysisMode::Compute,
             None,
+            TraceSpecDemand::Full,
         )
         .map(|(output, _)| output)
     }
@@ -723,6 +737,7 @@ impl RunEffectPipeline {
             context::RegistrySource::CheckedTypes,
             EffectAnalysisMode::Compute,
             None,
+            TraceSpecDemand::Full,
         )
         .map(|(output, _)| output)
     }
@@ -753,6 +768,7 @@ impl RunEffectPipeline {
             context::RegistrySource::Prepared(Box::new(prepared)),
             mode,
             None,
+            TraceSpecDemand::Full,
         )
     }
 
@@ -771,8 +787,33 @@ impl RunEffectPipeline {
             context::RegistrySource::Prepared(Box::new(prepared)),
             mode,
             Some(session),
+            TraceSpecDemand::Full,
         )
         .map(|(output, _)| output)
+    }
+
+    /// Like [Self::run_prepared_round], but only solve trace summaries needed
+    /// by source contracts. All checks and plan verification still run.
+    pub fn run_prepared_residual_round<'a>(
+        input: EffectPipelineInput<'a>,
+        prepared: PreparedEffectRegistry,
+        control: Option<Arc<dyn etas_utils::PipelineExecutionControl>>,
+        mode: EffectAnalysisMode<'a>,
+        session: &'a mut EffectRoundSession,
+    ) -> Result<ResidualEffectPipelineOutput, EffectPipelineError> {
+        let (output, _) = Self::run_with_control(
+            input,
+            control,
+            context::RegistrySource::Prepared(Box::new(prepared)),
+            mode,
+            Some(session),
+            TraceSpecDemand::ResidualPlans,
+        )?;
+        Ok(ResidualEffectPipelineOutput {
+            artifacts: output.artifacts,
+            effects: output.effects,
+            residual_plans: output.trace_specs.into_residual_plans(),
+        })
     }
 
     fn run_with_control<'a>(
@@ -781,6 +822,7 @@ impl RunEffectPipeline {
         registry_source: context::RegistrySource,
         mode: EffectAnalysisMode<'a>,
         session: Option<&'a mut EffectRoundSession>,
+        trace_spec_demand: TraceSpecDemand,
     ) -> Result<(EffectPipelineOutput, Option<Arc<EffectAnalysisOutput>>), EffectPipelineError>
     {
         validate_source_snapshot_identities(input.source_snapshots, control.as_deref())?;
@@ -807,8 +849,11 @@ impl RunEffectPipeline {
         context.registry_source = registry_source;
         context.analysis_mode = mode;
         context.session = session;
+        context.trace_spec_demand = trace_spec_demand;
         let mut pipeline = match mode {
-            EffectAnalysisMode::ReplayPrepared(_) => passes::build_prepared_effect_pipeline(),
+            EffectAnalysisMode::ReplayPrepared(_) | EffectAnalysisMode::ReplayRevision(_) => {
+                passes::build_prepared_effect_pipeline()
+            }
             _ => effect_pipeline(matches!(mode, EffectAnalysisMode::Replay(_))),
         };
         let mut manager = PassManager::with_config(PipelineConfig::default().with_timing(true));
@@ -889,6 +934,68 @@ mod tests {
         AnalyzeMemoryProvenancePass, BindFrozenCallsPass, BuildRegistryPass, ClassifyTraceSpecPass,
         CollectUnitsPass, SolveSummariesPass,
     };
+
+    #[test]
+    fn residual_consumer_solves_contract_roots_and_their_callees() {
+        let parsed = etas_syntax::parse_program(etas_core::SourceFile::anonymous(
+            "module app;
+             effect Gate { action ping() -> unit; }
+             spec Safe: trace = +Gate::ping;
+             flow idle() -> unit { return; }
+             flow ping() -> unit ![Gate::ping] { perform Gate::ping(); return; }
+             flow main() -> unit ![Gate::ping] ~ Safe { ping(); return; }",
+        ));
+        let hir = etas_hir::HirRevision::try_new(etas_hir::lower_program(&parsed.value)).unwrap();
+        let types = etas_types::check_program(&hir);
+        let registry = etas_std::standard_registry();
+        let input = EffectPipelineInput {
+            hir: &hir,
+            types: &types,
+            std_registry: &registry,
+            external_defaults: &[],
+            source_snapshots: &[],
+            residual_identity: None,
+            trace_monitor_projector: None,
+            external_implementations: &[],
+            frozen_calls: None,
+            dependency_metadata: None,
+            tool_bindings: &[],
+            external_summaries: &[],
+            external_trace_specs: &[],
+            external_artifact_anchors: &[],
+            reachable_items: None,
+        };
+        let full = RunEffectPipeline::run(input).unwrap();
+        let mut session = EffectRoundSession::default();
+        let (residual, _) = RunEffectPipeline::run_with_control(
+            input,
+            None,
+            context::RegistrySource::CheckedTypes,
+            EffectAnalysisMode::Compute,
+            Some(&mut session),
+            TraceSpecDemand::ResidualPlans,
+        )
+        .unwrap();
+        assert!(
+            residual.effects.diagnostics.is_empty(),
+            "{:?}",
+            residual.effects.diagnostics
+        );
+        assert_eq!(session.current.trace_spec_total_units, 3);
+        assert_eq!(session.current.trace_spec_units, 2);
+        let all = full.trace_specs.analysis();
+        let selected = residual.trace_specs.analysis();
+        assert_eq!(all.summaries.iter().count(), 3);
+        for (&unit, summary) in selected.summaries.iter() {
+            assert_eq!(Some(summary), all.summaries.get(unit));
+        }
+        assert_eq!(selected.clause_outcomes, all.clause_outcomes);
+        assert_eq!(selected.permission_outcomes, all.permission_outcomes);
+        assert_eq!(
+            residual.effects.facts.unit_effects,
+            full.effects.facts.unit_effects
+        );
+    }
 
     #[test]
     fn unvalidated_hir_cannot_enter_effect_pipeline() {

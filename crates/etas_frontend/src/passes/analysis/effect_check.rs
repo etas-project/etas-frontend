@@ -29,6 +29,7 @@ use crate::passes::artifacts::{
     SOURCE_SET, TYPE_ENVIRONMENT, TYPE_OUTPUT, VALIDATED_EXTERNAL_ENVIRONMENT,
     VERIFIED_RESIDUAL_PLANS, global_with_diagnostics,
 };
+use crate::session::effect_revision::Lookup;
 
 pub struct PrepareEffectRegistryPass;
 
@@ -217,17 +218,20 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
     ) -> PassResult {
         // Typed reachability can repeat type finalization. Once it has
         // converged, only incremental clients need the per-body deltas.
+        let cache = context.fir_cache.take();
+        let revision = context.effect_revision.take();
         if !context.collect_body_artifacts {
-            if let Some(cache) = context.fir_cache.take() {
-                cache.capture(context);
+            if cache.as_ref().is_none_or(|c| c.writer.is_none()) {
+                context.type_body_outputs.clear();
             }
-            context.type_body_outputs.clear();
             context.type_environment = None;
         }
+        let methods = Instant::now();
         if let Err(error) = context.load_standard_method_behaviors() {
             return PassResult::failed(error);
         }
 
+        let standard_methods_ns = methods.elapsed().as_nanos() as u64;
         // A source-library bundle requires valid declarations and types before
         // whole-library effect/provenance analysis can produce usable facts.
         if context.input.options.standard_library_mode
@@ -288,20 +292,39 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                 == crate::StandardLibraryMode::SourceBootstrap
                 || (context.input.options.execution_target == crate::ExecutionTarget::Abc
                     && context.candidate.is_none()));
+        let matching = Instant::now();
+        let previous = cache.as_ref().and_then(|c| c.effects.as_deref());
+        let capture_revision =
+            revision.is_some() || cache.as_ref().is_some_and(|c| c.writer.is_some());
+        let key = (capture_revision || previous.is_some())
+            .then(|| crate::session::effect_revision::Key::new(context, revision.is_some()))
+            .flatten();
+        let hit = key
+            .as_ref()
+            .and_then(|key| key.restore(revision.as_deref(), None));
+        let mut lookup = Lookup {
+            key,
+            record: previous,
+            hit,
+        };
         let diagnostics_before = context.diagnostics.len();
         let mut session = EffectRoundSession::default();
-        for _ in 0..limit {
+        session.metrics().revision_match_ns = matching.elapsed().as_nanos() as u64;
+        session.metrics().standard_methods_ns = standard_methods_ns;
+        for round in 0..limit {
             #[cfg(test)]
             if tests::FRESH.get() {
                 session = EffectRoundSession::default();
             }
             let started = Instant::now();
             let mut requested = None;
-            let prepared = std::sync::OnceLock::new();
-            let mode = if matches!(
-                library_analysis,
-                Some(LibraryEffectAnalysisMode::Capture(_))
-            ) {
+            let mut prepared = std::sync::OnceLock::new();
+            let first = round == 0;
+            let mode = if (first && capture_revision && lookup.key.is_some())
+                || matches!(
+                    library_analysis,
+                    Some(LibraryEffectAnalysisMode::Capture(_))
+                ) {
                 EffectAnalysisMode::CapturePrepared(&prepared)
             } else {
                 analysis_mode
@@ -319,6 +342,7 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                         mode,
                         Some(types),
                         &mut session,
+                        &mut lookup,
                     )
                 });
                 match result {
@@ -333,8 +357,17 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                     }
                 }
             } else {
-                self.run_once(context, manager, &mut requested, mode, None, &mut session)
+                self.run_once(
+                    context,
+                    manager,
+                    &mut requested,
+                    mode,
+                    None,
+                    &mut session,
+                    &mut lookup,
+                )
             };
+            let first_hit = lookup.hit.take().filter(|_| first);
             let run_once_ns = started.elapsed().as_nanos() as u64;
             let Some(requested_types) = requested else {
                 if matches!(&result.control, etas_utils::PassControl::Continue) {
@@ -372,10 +405,41 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                         .filter_map(|unit| unit.owner())
                         .collect::<std::collections::HashSet<_>>()
                         .len();
-                    if replaying {
+                    if let Some(hit) = first_hit.as_ref() {
+                        context.body_counts.effect_checked = hit.checked;
+                        context.body_counts.effect_reused = owners - hit.checked;
+                    } else if replaying {
                         context.body_counts.effect_reused = owners;
                     } else {
                         context.body_counts.effect_checked = owners;
+                    }
+                    let save = Instant::now();
+                    let profile = artifacts.rounds.last_mut().unwrap();
+                    profile.revision_checked_owners = context.body_counts.effect_checked;
+                    profile.revision_reused_owners = if replaying {
+                        0
+                    } else {
+                        context.body_counts.effect_reused
+                    };
+                    let mut record = None;
+                    if capture_revision
+                        && first
+                        && !profile.read_source_identity
+                        && profile.types_before == profile.types_after
+                        && context.diagnostics.len() == diagnostics_before
+                        && let Some(key) = lookup.key
+                    {
+                        record = key.save(
+                            revision.as_deref(),
+                            first_hit.as_ref(),
+                            prepared.take(),
+                            previous,
+                        );
+                    }
+                    profile.revision_save_ns = save.elapsed().as_nanos() as u64;
+                    if let Some(cache) = cache {
+                        cache.capture(context, record);
+                        context.type_body_outputs.clear();
                     }
                     if context.collect_body_artifacts
                         && let Err(error) = body_artifacts::project(context)
@@ -440,6 +504,7 @@ impl RunEffectPipelinePass {
         analysis_mode: EffectAnalysisMode<'_>,
         specialized_types: Option<&etas_types::TypeOutput>,
         session: &mut EffectRoundSession,
+        lookup: &mut Lookup<'_>,
     ) -> PassResult {
         context.residual_plans = None;
         context.residual_support = None;
@@ -472,60 +537,68 @@ impl RunEffectPipelinePass {
         let Some(catalog) = context.module_catalog.as_ref() else {
             return PassResult::failed("effect checking requires the module catalog");
         };
-        let mut external_anchors =
-            ExternalImportAnchorIndex::build(resolved_imports, environment, catalog);
-        if let Some(package) = standard_package {
-            external_anchors.add_standard_library(package, &hir.hir, &context.std_registry);
-        }
-        let mut external_metadata_diagnostics = Vec::new();
         let Some(prepared) = context.prepared_effect_registry.take() else {
             return PassResult::failed("effect checking requires the prepared effect registry");
         };
         let external_effect_metadata = prepared.dependencies().clone();
-        let mut external_contracts = match external_metadata::ExternalContractIndex::new(
-            environment,
-            &context.std_registry,
-            context.standard_library_interface(),
-        ) {
-            Ok(contracts) => contracts,
+        let registry = &context.std_registry;
+        let interface = context.standard_library_interface();
+        let result = lookup.prepare(manager.execution_control(), || {
+            let started = Instant::now();
+            let mut anchors =
+                ExternalImportAnchorIndex::build(resolved_imports, environment, catalog);
+            if let Some(package) = standard_package {
+                anchors.add_standard_library(package, &hir.hir, registry);
+            }
+            let mut diagnostics = Vec::new();
+            let mut contracts =
+                external_metadata::ExternalContractIndex::new(environment, registry, interface)?;
+            let summaries = external_effect_summaries(
+                environment,
+                types,
+                &mut contracts,
+                &anchors,
+                &mut diagnostics,
+            )?;
+            let implementations = external_metadata::external_implementations(
+                environment,
+                types,
+                &mut contracts,
+                &anchors,
+                &mut diagnostics,
+            )?;
+            let defaults =
+                external_metadata::external_parameter_defaults(environment, types, &anchors)?;
+            let traces =
+                external_trace_spec_summaries(environment, types, &anchors, &mut diagnostics);
+            let artifacts = external_artifact_anchors(environment, &anchors);
+            let tools = tool_provider_bindings(environment);
+            Ok::<_, String>((
+                external_metadata::Inputs {
+                    diagnostics,
+                    summaries,
+                    implementations,
+                    defaults,
+                    traces,
+                    artifacts,
+                    tools,
+                },
+                started.elapsed().as_nanos() as u64,
+            ))
+        });
+        let (metadata, decode_ns) = match result {
+            Ok(output) => output,
+            Err(interrupted) => return PassResult::interrupted(interrupted),
+        };
+        let (metadata, elapsed) = match metadata {
+            Ok(values) => values,
             Err(error) => return PassResult::failed(error),
         };
-        let external_summaries = match external_effect_summaries(
-            environment,
-            types,
-            &mut external_contracts,
-            &external_anchors,
-            &mut external_metadata_diagnostics,
-        ) {
-            Ok(summaries) => summaries,
-            Err(error) => return PassResult::failed(error),
-        };
-        let external_implementations = match external_metadata::external_implementations(
-            environment,
-            types,
-            &mut external_contracts,
-            &external_anchors,
-            &mut external_metadata_diagnostics,
-        ) {
-            Ok(implementations) => implementations,
-            Err(error) => return PassResult::failed(error),
-        };
-        let external_defaults = match external_metadata::external_parameter_defaults(
-            environment,
-            types,
-            &external_anchors,
-        ) {
-            Ok(defaults) => defaults,
-            Err(error) => return PassResult::failed(error),
-        };
-        let external_trace_specs = external_trace_spec_summaries(
-            environment,
-            types,
-            &external_anchors,
-            &mut external_metadata_diagnostics,
-        );
-        let external_artifact_anchors = external_artifact_anchors(environment, &external_anchors);
-        let tool_bindings = tool_provider_bindings(environment);
+        session.metrics().external_metadata_ns = elapsed;
+        session.metrics().revision_match_ns += decode_ns;
+        let analysis_mode = lookup.hit.as_ref().map_or(analysis_mode, |hit| {
+            EffectAnalysisMode::ReplayRevision(&hit.facts)
+        });
         let reachable_items = (context.check_scope == CheckScope::EntryReachable)
             .then_some(context.reachability.as_ref())
             .flatten()
@@ -611,11 +684,11 @@ impl RunEffectPipelinePass {
             }
         }
         let input = etas_effects::EffectPipelineInput {
-            external_defaults: &external_defaults,
+            external_defaults: &metadata.defaults,
             source_snapshots: &source_snapshots,
             residual_identity: Some(&residual_identity),
             trace_monitor_projector: Some(&residual_identity),
-            external_implementations: &external_implementations,
+            external_implementations: &metadata.implementations,
             frozen_calls: frozen_calls
                 .as_ref()
                 .map(|provider| provider as &dyn etas_effects::FrozenCallableSummaryProvider),
@@ -623,13 +696,13 @@ impl RunEffectPipelinePass {
             types,
             std_registry: context.std_registry.as_ref(),
             dependency_metadata: Some(external_effect_metadata.as_ref()),
-            tool_bindings: &tool_bindings,
-            external_summaries: &external_summaries,
-            external_trace_specs: &external_trace_specs,
-            external_artifact_anchors: &external_artifact_anchors,
+            tool_bindings: &metadata.tools,
+            external_summaries: &metadata.summaries,
+            external_trace_specs: &metadata.traces,
+            external_artifact_anchors: &metadata.artifacts,
             reachable_items,
         };
-        let result = etas_effects::RunEffectPipeline::run_prepared_round(
+        let result = etas_effects::RunEffectPipeline::run_prepared_residual_round(
             input,
             prepared.clone(),
             manager.execution_control_handle(),
@@ -654,7 +727,7 @@ impl RunEffectPipelinePass {
             Ok(diagnostics) => output.diagnostics.extend(diagnostics),
             Err(reason) => return PassResult::failed(reason),
         }
-        let residual_plans = pipeline_output.trace_specs.into_residual_plans();
+        let residual_plans = pipeline_output.residual_plans;
         if !residual_plans.is_empty() {
             // Concrete actions are later projected with exactly the identities
             // that projected these plans' patterns.
@@ -676,7 +749,7 @@ impl RunEffectPipelinePass {
             .cloned();
         context.effect_pipeline_artifacts = Some(std::sync::Arc::new(pipeline_output.artifacts));
         context.effect_body_outputs.clear();
-        context.diagnostics.extend(external_metadata_diagnostics);
+        context.diagnostics.extend(metadata.diagnostics);
         context
             .diagnostics
             .extend(output.diagnostics.iter().cloned());
@@ -739,9 +812,15 @@ flow main() -> i32 {
 }
 "#,
         );
-        for number in 0..96 {
+        // Exercise two waves of substantial SCCs. Small one-expression
+        // functions deliberately stay on the caller's thread.
+        let branches = (0..16)
+            .map(|n| format!("if x > {n} {{ return x - {n}; }}"))
+            .collect::<String>();
+        for number in 0..48 {
             source.push_str(&format!(
-                "flow local{number}(x: i32) -> i32 ![] {{ return x + {number}; }}\n"
+                "flow local{number}(x: i32) -> i32 ![] {{ {branches} return x + {number}; }}\n\
+                 flow caller{number}(x: i32) -> i32 ![] {{ {branches} return local{number}(x); }}\n"
             ));
         }
         let compare = |source: &str| {
@@ -770,7 +849,8 @@ flow main() -> i32 {
         assert_eq!(rounds[1].changed_signatures, 1);
         assert!(rounds[0].affected_units < artifacts.units.len());
         if std::thread::available_parallelism().is_ok_and(|n| n.get() >= 2) {
-            assert!(rounds[0].parallel_components > 0, "{rounds:?}");
+            assert!(rounds[0].parallel_waves >= 2, "{rounds:?}");
+            assert!(rounds[0].parallel_components >= 96, "{rounds:?}");
         }
         assert_eq!(rounds[2].reason, RoundReason::Converged);
         assert!(rounds[1].reused_from_previous_round >= 96);

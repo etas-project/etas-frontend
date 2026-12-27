@@ -20,15 +20,37 @@ impl<'a> Pass<EffectPipelineContext<'a>> for ReplayPreparedFactsPass {
         &mut self,
         context: &mut EffectPipelineContext<'a>,
         _: &PassContext<EffectPipelineContext<'a>>,
-        _: &mut PassManager<EffectPipelineContext<'a>>,
+        manager: &mut PassManager<EffectPipelineContext<'a>>,
     ) -> PassResult {
-        let EffectAnalysisMode::ReplayPrepared(effects) = context.analysis_mode else {
-            return context.fail(missing(
-                EffectStage::MaterializeFacts,
-                "installed Effect facts",
-            ));
+        let effects = match context.analysis_mode {
+            EffectAnalysisMode::ReplayPrepared(saved) => saved.clone(),
+            EffectAnalysisMode::ReplayRevision(slot) => {
+                // Only the IDE retains another reference. Move the decoded
+                // FIR snapshot directly into the pipeline on disk hits.
+                let Some(saved) = slot.lock().expect("revision slot").take() else {
+                    return context.fail(missing(
+                        EffectStage::MaterializeFacts,
+                        "revision Effect facts",
+                    ));
+                };
+                let mut output = std::sync::Arc::unwrap_or_clone(saved);
+                if let Err(error) = crate::facts::effect_facts::bind_descriptor_graphs(
+                    &mut output.facts.external_descriptor_graphs,
+                    context.input.external_summaries,
+                    manager.execution_control(),
+                ) {
+                    return context.fail(error);
+                }
+                output
+            }
+            _ => {
+                return context.fail(missing(
+                    EffectStage::MaterializeFacts,
+                    "installed Effect facts",
+                ));
+            }
         };
-        context.effects = Some(effects.clone());
+        context.effects = Some(effects);
         produced(EFFECT_FACTS)
     }
 }

@@ -69,7 +69,8 @@ impl<'a> Pass<EffectPipelineContext<'a>> for MaterializeFactsPass {
                         summary,
                     );
                 }
-                effects.facts.suspension = match crate::suspension::analyze(
+                effects.facts.suspension = match crate::suspension::analyze_with_indexes(
+                    &context.type_indexes,
                     context.input.hir,
                     context.input.types,
                     &effects.facts,

@@ -19,6 +19,43 @@ pub(super) struct MetadataCallBindings<'a> {
     pub effect_row_bindings: &'a [(String, EffectRow)],
 }
 
+/// A checked method with no callback inputs, requests or trace never embeds
+/// a call-site span. Retain one declaration template per method. Its outcome
+/// proof is valid only for the exact type bindings used by the descriptor.
+pub(crate) struct MethodTemplate {
+    types: Vec<(String, TypeId)>,
+    summary: EffectSummary,
+}
+
+fn context_free(
+    node: &etas_package_metadata::CallableValueNode,
+    checked: &crate::ExternalCallableValueMetadata,
+) -> bool {
+    let no_parameters = |requests: &Option<crate::ExternalRequestInstantiationMetadata>| {
+        requests
+            .as_ref()
+            .is_none_or(|requests| requests.parameters.is_empty())
+    };
+    node.parameter_bindings.is_empty()
+        && matches!(
+            checked.action_trace,
+            crate::ExternalActionTraceMetadata::Empty
+        )
+        && checked.requested_actions.effects.is_empty()
+        && no_parameters(&checked.handler_requests)
+        && checked
+            .default_handler_effects
+            .behavior
+            .as_ref()
+            .is_none_or(|behavior| {
+                no_parameters(&behavior.direct.handler_requests)
+                    && behavior
+                        .guarded
+                        .iter()
+                        .all(|(_, part)| no_parameters(&part.handler_requests))
+            })
+}
+
 impl EffectSemantics<'_> {
     pub(crate) fn bind_frozen_graph_environment(
         &self,
@@ -104,19 +141,15 @@ impl EffectSemantics<'_> {
     )> {
         self.dependencies
             .read(crate::infer::analysis::dependencies::InputFact::MethodEvidence);
-        if let Some(default) = self
-            .external_defaults
-            .iter()
-            .find(|default| default.graph_key == key)
-        {
+        if let Some(default) = self.external.default_graphs.get(&key).copied() {
             let graph = default.graph.as_ref()?;
             return (graph.values.len() == default.values.len()
                 && graph.objects.len() == default.objects.len())
             .then_some((graph, &default.values, &default.objects, default.span));
         }
-        if let Some(index) = self.implementation_graphs.get(&key) {
+        if let Some(index) = self.external.implementation_graphs.get(&key) {
             if self.frozen_graphs.contains_key(&key)
-                || self.metadata_callables.contains_key(&key)
+                || self.external.metadata_callables.contains_key(&key)
                 || self.method_callback_graphs.contains_key(&key)
             {
                 return None;
@@ -127,7 +160,7 @@ impl EffectSemantics<'_> {
             .then_some((&method.graph, &method.values, &method.objects, method.span));
         }
         if let Some(graph) = self.frozen_graphs.get(&key) {
-            if self.metadata_callables.contains_key(&key) {
+            if self.external.metadata_callables.contains_key(&key) {
                 return None;
             }
             return (graph.graph.values.len() == graph.values.len()
@@ -147,7 +180,12 @@ impl EffectSemantics<'_> {
                 graph.span,
             ));
         }
-        let index = self.metadata_callables.get(&key).copied().flatten()?;
+        let index = self
+            .external
+            .metadata_callables
+            .get(&key)
+            .copied()
+            .flatten()?;
         let metadata = self.external_summaries.get(index)?;
         let graph = metadata.returned_callables.as_ref()?;
         (graph.values.len() == metadata.callable_values.len()
@@ -176,17 +214,14 @@ impl EffectSemantics<'_> {
         ))
     }
 
-    pub(super) fn prepare_metadata_value_summary(
+    fn metadata_summary_template(
         &self,
         source: crate::MetadataCallableSource,
         span: Span,
-        mode: CallableSummaryMode,
-    ) -> Result<CallableSummaryPlan, EffectSpecializationError> {
-        let (graph, node, checked) = self.metadata_callable(source).ok_or_else(|| {
-            EffectSpecializationError::InvalidCallableEnvironment {
-                reason: "metadata callable summary has no checked graph node".into(),
-            }
-        })?;
+        graph: &etas_package_metadata::CallableValueGraph,
+        node: &etas_package_metadata::CallableValueNode,
+        checked: &crate::ExternalCallableValueMetadata,
+    ) -> Result<EffectSummary, EffectSpecializationError> {
         let parameter_targets = node
             .parameter_bindings
             .iter()
@@ -260,17 +295,62 @@ impl EffectSemantics<'_> {
                     .into(),
             });
         }
-        let (types, rows) = self.metadata_environment_generics_in_mode(source, mode)?;
-        let type_parameters = self.metadata_environment_type_parameters(source)?;
-        if let Some(method) = self
+        Ok(summary)
+    }
+
+    pub(super) fn prepare_metadata_value_summary(
+        &self,
+        source: crate::MetadataCallableSource,
+        span: Span,
+        mode: CallableSummaryMode,
+    ) -> Result<CallableSummaryPlan, EffectSpecializationError> {
+        let (graph, node, checked) = self.metadata_callable(source).ok_or_else(|| {
+            EffectSpecializationError::InvalidCallableEnvironment {
+                reason: "metadata callable summary has no checked graph node".into(),
+            }
+        })?;
+        let method = self
+            .external
             .implementation_graphs
             .get(&source.graph)
             .and_then(|index| index.and_then(|index| self.external_implementations.get(index)))
-            && graph.sources.as_slice() == [CallableValueSource::Value(source.value)]
-        {
-            let (requirements, obligations) = self.method_requirements(&method.requirements)?;
-            summary.record_requirements(&requirements, &obligations);
-            if let Some(contract) = &method.callable_contract {
+            .filter(|_| graph.sources.as_slice() == [CallableValueSource::Value(source.value)]);
+        let slot = method
+            .filter(|_| context_free(node, checked))
+            .and_then(|_| self.external.method_template(source.graph, graph));
+        let cached = slot.and_then(|slot| slot.get());
+        let mut summary = match cached {
+            Some(template) => template.summary.clone(),
+            None => self.metadata_summary_template(source, span, graph, node, checked)?,
+        };
+        // Resolve pending origins once for this application. Both generic
+        // namespaces and the specialization owner refer to this same frame.
+        let mut environment = source
+            .environment
+            .map(|id| self.shared_callable_environment(id))
+            .transpose()?;
+        let owner_parameters = self.metadata_owner_parameters(source.graph);
+        let (types, rows) = self.captured_metadata_generics(
+            source,
+            mode,
+            node,
+            owner_parameters,
+            environment.as_deref(),
+        )?;
+        let type_parameters = match owner_parameters {
+            Some(parameters) => {
+                Self::captured_owner_types(source, parameters, environment.as_deref())?
+            }
+            None => Default::default(),
+        };
+        if let Some(method) = method {
+            if cached.is_none() {
+                let (requirements, obligations) = self.method_requirements(&method.requirements)?;
+                summary.record_requirements(&requirements, &obligations);
+            }
+            if let Some(contract) = &method.callable_contract
+                && cached.is_none_or(|template| template.types != types)
+            {
                 summary.exits = self.external_callback_outcomes(
                     contract,
                     &summary,
@@ -300,6 +380,12 @@ impl EffectSemantics<'_> {
                         .collect::<Vec<_>>(),
                 )?;
             }
+            if let (Some(slot), None) = (slot, cached) {
+                let _ = slot.set(Box::new(MethodTemplate {
+                    types: types.clone(),
+                    summary: summary.clone(),
+                }));
+            }
         }
         summary = self
             .specialize_summary_with_residual_bindings(
@@ -309,10 +395,7 @@ impl EffectSemantics<'_> {
                 &type_parameters,
                 &rows,
                 None,
-                source
-                    .environment
-                    .map(|id| self.callable_environment(id).map(|env| env.owner))
-                    .transpose()?,
+                environment.as_ref().map(|env| env.owner),
             )
             .map_err(|error| match error {
                 EffectSpecializationError::InvalidCallableReturnSources => {
@@ -322,10 +405,24 @@ impl EffectSemantics<'_> {
                 }
                 other => other,
             })?;
-        let mut environment = source
-            .environment
-            .map(|id| self.callable_environment(id))
-            .transpose()?;
+        // No callback in the declaration means no request or exit can
+        // need an argument. A data-only frame already present unchanged
+        // has no origin refinement to publish either. Validate its lexical
+        // scopes as usual, then let the solver stabilize the leaf directly.
+        if slot.is_some()
+            && environment.as_ref().is_none_or(|frame| {
+                frame.parameters.values().all(BTreeSet::is_empty)
+                    && source.environment.is_some_and(|id| {
+                        self.callable_environments
+                            .borrow()
+                            .get(&id)
+                            .is_some_and(|stored| std::sync::Arc::ptr_eq(stored, frame))
+                    })
+            })
+        {
+            self.metadata_callable_scopes(source)?;
+            return Ok(CallableSummaryPlan::Leaf(summary));
+        }
         let invocation_state = EffectState {
             owner: environment.as_ref().map(|environment| environment.owner),
             application: source.environment.map(Self::callable_invocation_context),
@@ -374,7 +471,7 @@ impl EffectSemantics<'_> {
                 self.bind_metadata_parameter_origins(
                     source.graph,
                     &parameters.into_iter().collect::<Vec<_>>(),
-                    environment,
+                    std::sync::Arc::make_mut(environment),
                     Some(id),
                     &invocation_state,
                     application,
@@ -386,7 +483,10 @@ impl EffectSemantics<'_> {
         // application captures them, including when its descriptor is exported.
         let applied_implementation = (mode != CallableSummaryMode::Descriptor
             || source.environment.is_some())
-            && self.implementation_graphs.contains_key(&source.graph)
+            && self
+                .external
+                .implementation_graphs
+                .contains_key(&source.graph)
             && graph.sources.as_slice() == [CallableValueSource::Value(source.value)];
         let applied_inputs = environment.as_ref().is_some_and(|environment| {
             (0..node.params.len()).all(|position| {
@@ -439,9 +539,11 @@ impl EffectSemantics<'_> {
         self.bind_spec_method_arguments(
             &summary,
             &mut bindings,
-            source
-                .environment
-                .map_or(source.graph, |environment| environment.application),
+            || {
+                Ok(source
+                    .environment
+                    .map_or(source.graph, |environment| environment.application))
+            },
             &invocation_state,
             super::callable_generics::ScopedGenericArguments {
                 types: &types,
@@ -645,7 +747,7 @@ impl EffectSemantics<'_> {
         if !node.params.is_empty() {
             let environment = source
                 .environment
-                .and_then(|id| self.callable_environment(id).ok())?;
+                .and_then(|id| self.shared_callable_environment(id).ok())?;
             if (0..node.params.len()).any(|position| {
                 !environment
                     .parameters
@@ -668,8 +770,8 @@ impl EffectSemantics<'_> {
                 .flatten()
                 .unwrap_or(checked.output);
             let parameters = self
-                .latent_type_shapes
-                .get_or_init(|| super::latent_shape::LatentTypeShapes::build(self.types))
+                .type_indexes
+                .shapes(self.types)
                 .data_payload_parameters(self.types, template)?;
             if parameters.is_empty() {
                 return Some(true);
@@ -994,8 +1096,8 @@ impl EffectSemantics<'_> {
         // An already applied method supplies its captured environment and no
         // second argument list. Keep those checked projection bindings intact.
         if !graph.parameter_projections.is_empty() && !context.arguments.is_empty() {
-            for parameter in graph.parameter_references() {
-                if parameter.scope != context.scope || parameter.projection.is_none() {
+            for &parameter in self.external.projected_parameters(key, graph).iter() {
+                if parameter.scope != context.scope {
                     continue;
                 }
                 let expr = context
@@ -1229,12 +1331,12 @@ impl EffectSemantics<'_> {
             .collect::<Vec<_>>();
         let mut bindings = self.call_trace_bindings(site, &targets, state)?;
         if let Some(id) = source.environment {
-            for (target, sources) in self.callable_environment(id)?.parameters {
+            for (&target, sources) in &self.shared_callable_environment(id)?.parameters {
                 if matches!(target, crate::ParameterCallTarget::Graph { graph, parameter } if graph == source.graph && parameter.projection.is_some())
                 {
                     bindings.insert(
                         target,
-                        super::specialize::TraceArgumentBinding::Origins(sources),
+                        super::specialize::TraceArgumentBinding::Origins(sources.clone()),
                     );
                 }
             }
@@ -1242,7 +1344,7 @@ impl EffectSemantics<'_> {
         self.bind_spec_method_arguments(
             &summary,
             &mut bindings,
-            self.callable_environment_site(site.call)?,
+            || self.callable_environment_site(site.call),
             state,
             super::callable_generics::ScopedGenericArguments::named(&call_types, &call_rows),
             &mut BTreeSet::new(),

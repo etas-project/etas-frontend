@@ -90,11 +90,31 @@ pub fn analyze(
     imported: &BTreeMap<etas_code::CallableId, SuspensionSummary>,
     control: Option<&dyn etas_utils::PipelineExecutionControl>,
 ) -> Result<BTreeMap<EffectUnit, SuspensionSummary>, etas_utils::PipelineInterruption> {
+    analyze_with_indexes(
+        &Default::default(),
+        hir,
+        types,
+        effects,
+        registry,
+        imported,
+        control,
+    )
+}
+
+pub(crate) fn analyze_with_indexes(
+    indexes: &crate::infer::semantics::latent_shape::TypeIndexes,
+    hir: &HirRevision,
+    types: &TypeOutput,
+    effects: &EffectFacts,
+    registry: &etas_std::StdRegistry,
+    imported: &BTreeMap<etas_code::CallableId, SuspensionSummary>,
+    control: Option<&dyn etas_utils::PipelineExecutionControl>,
+) -> Result<BTreeMap<EffectUnit, SuspensionSummary>, etas_utils::PipelineInterruption> {
     let context = HirAnalysisContext::new(hir);
     let view = hir.view();
     let type_lookup = TypeLookupIndex::new(&types.store);
-    let specs = etas_types::SpecFacts::from(types.facts.as_ref());
-    let payload_shapes = crate::infer::semantics::latent_shape::LatentTypeShapes::build(types);
+    let specs = indexes.specs(types);
+    let payload_shapes = indexes.shapes(types);
     let value_inputs = instances::ValueInputs::new(hir, effects);
     let mut graph = BTreeMap::<Instance, Node>::new();
     let mut graph_size = 0usize;
@@ -137,10 +157,10 @@ pub fn analyze(
             registry,
             imported,
             bindings: &instance.bindings,
-            specs: &specs,
+            specs,
             control,
             environment: instance.environment,
-            payload_shapes: &payload_shapes,
+            payload_shapes,
             values: &instance.values,
         };
         let mut node = Node::default();

@@ -49,17 +49,10 @@ impl Retry {
         {
             return None;
         }
-        let mut baseline = initial.clone();
-        baseline.call_results = Arc::new(super::super::semantics::state::LatentEnv {
-            values: input.call_results.values.clone(),
-            value_projections: input.call_results.value_projections.clone(),
-            ..Default::default()
-        });
         let (mut dirty, _) = semantics.dependencies.invalidated(
-            input,
-            &baseline,
+            super::delta::EffectDelta::reset(input, initial),
+            initial,
             &solved.call_graph,
-            &HashSet::new(),
             &HashSet::new(),
             &solved.convergence,
         );

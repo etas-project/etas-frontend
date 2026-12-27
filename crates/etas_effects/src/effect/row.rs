@@ -81,6 +81,10 @@ impl EffectSet {
         self.effects.iter()
     }
 
+    pub(crate) fn is_subset(&self, other: &Self) -> bool {
+        self.effects.is_subset(&other.effects)
+    }
+
     pub fn union_assign(&mut self, other: &EffectSet) -> bool {
         self.effects.union_assign(&other.effects)
     }

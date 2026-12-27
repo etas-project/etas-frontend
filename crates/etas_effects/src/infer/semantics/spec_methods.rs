@@ -7,7 +7,7 @@ mod objects;
 mod returned;
 mod rows;
 pub(super) use evidence::MethodEvidence;
-pub(crate) use metadata_graphs::MethodCallbackGraph;
+pub(crate) use metadata_graphs::{CallbackIndex, MethodCallbackGraphs};
 
 pub(super) struct MethodInstantiation {
     pub generics: etas_types::GenericInstantiationFact,

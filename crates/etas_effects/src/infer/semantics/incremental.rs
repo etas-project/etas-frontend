@@ -8,8 +8,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 /// Each sweep binds the current inputs and reuses only facts of clean owners.
 pub(crate) struct Transfers {
     pub(crate) inputs: crate::EffectMaterializationInputs,
-    pure_exprs: HashSet<HirExprId>,
-    pure_stmts: HashSet<etas_hir::HirStmtId>,
+    pure_exprs: super::pure_sites::PureSites<HirExprId>,
+    pure_stmts: super::pure_sites::PureSites<etas_hir::HirStmtId>,
     generic_effect_rows: RefCell<HashMap<HirExprId, Vec<(String, crate::EffectRow)>>>,
     frozen_call_targets: HashMap<HirExprId, HirItemId>,
     discovered_spec_targets: RefCell<HashMap<HirExprId, BTreeSet<EffectUnit>>>,
@@ -34,15 +34,34 @@ impl EffectSemantics<'_> {
         }
     }
 
-    /// A leaf batch is speculative until all its transfers prove local.
+    /// A ready batch is speculative until all its transfers prove local.
     /// Non-local writes, postponed queries or diagnostics require the ordinary
     /// traversal with the complete shared state and normal source ordering.
-    pub(crate) fn independent(&self, owners: &HashSet<HirItemId>) -> bool {
-        self.dependencies.independent(self.hir, owners)
+    pub(crate) fn independent(
+        &self,
+        owners: &HashSet<HirItemId>,
+        imported: &HashSet<HirItemId>,
+    ) -> bool {
+        let results = self.discovered_call_results.borrow();
+        let origins = &results.origins;
+        self.dependencies.independent(self.hir, owners, imported)
             && self.diagnostics.is_empty()
             && self.diagnostic_materialization_errors.is_empty()
             && !self.needs_types()
-            && self.discovered_call_results.borrow().origins == Default::default()
+            && origins.heap_arguments.is_empty()
+            && origins.heap_states.is_empty()
+            && origins.heap_argument_edges.is_empty()
+            && origins.heap_argument_projections.is_empty()
+            && origins.value_projections.is_empty()
+            && origins.symbols.is_empty()
+            && origins.symbol_projections.is_empty()
+            && origins.values.keys().all(|expr| {
+                self.hir
+                    .index()
+                    .expr_item
+                    .get(expr)
+                    .is_some_and(|item| owners.contains(item))
+            })
             && self.discovered_global_values == Default::default()
             && self.discovered_value_captures.is_empty()
             && self.discovered_spec_targets.borrow().is_empty()
@@ -58,7 +77,20 @@ impl EffectSemantics<'_> {
             && self.inputs.latent_realizations.is_empty()
     }
 
-    pub(crate) fn merge_independent(&mut self, worker: Transfers) {
+    pub(crate) fn merge_independent(&mut self, worker: Transfers) -> bool {
+        // Checked callable reads (including the path in a direct call)
+        // belong to the expression's owner. Their origins become visible at
+        // the next sweep and still share the ordinary metadata node budget.
+        let incoming = worker.discovered_call_results.into_inner();
+        let results = self.discovered_call_results.get_mut();
+        if results.value_nodes + incoming.value_nodes
+            > etas_package_metadata::MAX_METADATA_GRAPH_NODES
+        {
+            return false;
+        }
+        results.value_nodes += incoming.value_nodes;
+        results.touched_values.extend(incoming.touched_values);
+        results.origins.values.extend(incoming.origins.values);
         self.pure_exprs.extend(worker.pure_exprs);
         self.pure_stmts.extend(worker.pure_stmts);
         self.generic_effect_rows
@@ -85,6 +117,7 @@ impl EffectSemantics<'_> {
             handle_applications,
             handler_action_effects,
         );
+        true
     }
 
     pub(crate) fn needs_types(&self) -> bool {
@@ -151,6 +184,7 @@ impl EffectSemantics<'_> {
         dirty: &HashSet<HirItemId>,
     ) -> HashMap<EffectUnit, EffectSummary> {
         let index = self.hir.index();
+        let filter = !dirty.is_empty();
         let clean_expr =
             |expr: &HirExprId| !index.expr_item.get(expr).is_some_and(|i| dirty.contains(i));
         let clean_stmt = |stmt: &etas_hir::HirStmtId| {
@@ -160,7 +194,7 @@ impl EffectSemantics<'_> {
 
         macro_rules! retain_exprs {
             ($($field:ident),+ $(,)?) => {$(
-                old.inputs.$field.retain(|key, _| clean_expr(key));
+                if filter { old.inputs.$field.retain(|key, _| clean_expr(key)); }
                 if self.inputs.$field.is_empty() {
                     self.inputs.$field = old.inputs.$field;
                 } else {
@@ -186,13 +220,19 @@ impl EffectSemantics<'_> {
             std_action_calls
         );
         self.inputs.stmt_effects = old.inputs.stmt_effects;
-        self.inputs.stmt_effects.retain(|key, _| clean_stmt(key));
-        let (clean_summaries, invalidated_summaries) = old
-            .inputs
-            .unit_effects
-            .into_iter()
-            .partition(|(unit, _)| clean_unit(unit));
-        self.inputs.unit_effects = clean_summaries;
+        let invalidated_summaries = if filter {
+            self.inputs.stmt_effects.retain(|key, _| clean_stmt(key));
+            let (clean, stale) = old
+                .inputs
+                .unit_effects
+                .into_iter()
+                .partition(|(unit, _)| clean_unit(unit));
+            self.inputs.unit_effects = clean;
+            stale
+        } else {
+            self.inputs.unit_effects = old.inputs.unit_effects;
+            HashMap::new()
+        };
         self.inputs.handler_action_effects = old.inputs.handler_action_effects;
         self.inputs.handler_action_effects.retain(|arm, _| matches!(
             index.handler_arm_owner.get(arm), Some(etas_hir::HirOwner::Expr(expr)) if clean_expr(expr)
@@ -212,9 +252,11 @@ impl EffectSemantics<'_> {
             !calls.is_empty()
         });
         self.pure_exprs = old.pure_exprs;
-        self.pure_exprs.retain(clean_expr);
         self.pure_stmts = old.pure_stmts;
-        self.pure_stmts.retain(clean_stmt);
+        if filter {
+            self.pure_exprs.retain(clean_expr);
+            self.pure_stmts.retain(clean_stmt);
+        }
         self.generic_effect_rows = old.generic_effect_rows;
         self.generic_effect_rows
             .get_mut()
@@ -226,9 +268,11 @@ impl EffectSemantics<'_> {
             .get_mut()
             .retain(|key, _| clean_expr(key));
         self.discovered_call_results = old.discovered_call_results;
-        self.discovered_call_results
-            .get_mut()
-            .retain_values(clean_expr);
+        if filter {
+            self.discovered_call_results
+                .get_mut()
+                .retain_values(clean_expr);
+        }
         self.trace_equations
             .reuse_closed_equations(old.trace_equations, dirty);
         self.dependencies = old.dependencies;

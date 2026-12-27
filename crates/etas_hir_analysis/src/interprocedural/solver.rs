@@ -1,3 +1,5 @@
+mod reachable;
+
 use std::collections::{BTreeMap, BTreeSet};
 
 use etas_utils::{ConvergenceStatus, FixpointEngine, FixpointStats, GraphView, topological_sort};
@@ -238,7 +240,31 @@ impl SummarySolver {
         S: InterproceduralSemantics
             + HirAnalysisSemantics<Domain = <S as InterproceduralSemantics>::Domain>,
     {
-        let mut summaries = SummaryStore::new();
+        self.solve_ready(
+            semantics,
+            graph,
+            components,
+            SummaryStore::new(),
+            checkpoint,
+        )
+    }
+
+    /// Solve a batch after its predecessor SCCs have finished. The caller
+    /// supplies only the imported summaries needed by this batch. They remain
+    /// read-only and are not part of the returned solution.
+    pub fn solve_ready<S, E>(
+        &self,
+        semantics: &mut S,
+        graph: &CallGraph<S::Unit>,
+        components: &[&[S::Unit]],
+        mut summaries: SummaryStore<S::Unit, S::Summary>,
+        checkpoint: &impl Fn() -> Result<(), E>,
+    ) -> Result<ComponentSolutions<S::Unit, S::Summary>, E>
+    where
+        S: InterproceduralSemantics
+            + HirAnalysisSemantics<Domain = <S as InterproceduralSemantics>::Domain>,
+    {
+        let imports = summaries.iter().map(|(&unit, _)| unit).collect::<Vec<_>>();
         let mut convergence = Vec::with_capacity(components.len());
         let mut diagnostics = Vec::new();
         for &component in components {
@@ -258,6 +284,9 @@ impl SummarySolver {
             convergence.push(report);
         }
         checkpoint()?;
+        for unit in imports {
+            summaries.remove(unit);
+        }
         Ok(ComponentSolutions {
             summaries,
             convergence,
@@ -353,7 +382,7 @@ impl SummarySolver {
                 graph.add_call(*unit, dependency);
             }
             let body = semantics.body_of(*unit);
-            if body.is_traversable() {
+            if body.is_traversable() && semantics.needs_body_discovery(*unit) {
                 let adapter = CallGraphCollectionAdapter::new(semantics, *unit, graph);
                 let mut interpreter = HirAbstractInterpreter::new(adapter);
                 traverse_body(&mut interpreter, body, CallGraphDiscoveryState, checkpoint)?;

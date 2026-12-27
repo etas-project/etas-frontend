@@ -23,9 +23,7 @@ impl EffectSemantics<'_> {
             return Ok(false);
         }
         let fact = self
-            .inputs
-            .std_callable_values
-            .get(&value)
+            .std_callable_value(&value)
             .ok_or_else(|| invalid("standard callable result has no checked descriptor"))?;
         let Some(SymbolDef::ImportAlias { path, .. }) =
             self.hir.symbols.get(fact.symbol).map(|symbol| &symbol.def)

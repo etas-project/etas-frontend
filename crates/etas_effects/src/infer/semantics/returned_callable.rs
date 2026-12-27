@@ -206,7 +206,8 @@ impl EffectSemantics<'_> {
                     let mut key = reference.clone();
                     key.environment = None;
                     let source = self
-                        .callable_references
+                        .callables
+                        .references
                         .get(&key)
                         .copied()
                         .ok_or(EffectSpecializationError::InvalidCallableReturnSources)?;
@@ -428,11 +429,7 @@ impl EffectSemantics<'_> {
 
     pub(super) fn checked_value_sources(&self, expr: HirExprId) -> Option<&BTreeSet<LatentSource>> {
         self.dependencies.read(InputFact::Value(expr));
-        self.call_results.value_sources(expr).filter(|sources| {
-            !sources
-                .iter()
-                .any(|source| matches!(source, LatentSource::Unavailable { .. }))
-        })
+        self.call_results.checked_value_sources(expr)
     }
 
     /// Read origins are collected from every control-flow state in a fresh

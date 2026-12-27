@@ -70,7 +70,7 @@ impl EffectSemantics<'_> {
         if let Some(sources) = self.definition_contract_sources(state, expr) {
             return Some(sources);
         }
-        if self.inputs.std_callable_values.contains_key(&expr) {
+        if self.std_callable_value(&expr).is_some() {
             return Some(vec![LatentSource::StdReference {
                 value: expr,
                 environment: None,
@@ -79,13 +79,25 @@ impl EffectSemantics<'_> {
         // These are previous-round origins for this lexical call site, not a
         // substitute for checking the invoked callable's complete behavior.
         let known_call_result = || {
-            (self.context.view().index().expr_item.get(&expr).copied() == state.owner
-                && !matches!(
-                    self.hir.exprs.get(expr),
-                    Some(HirExpr::Path(_) | HirExpr::Field { .. } | HirExpr::Index { .. })
-                ))
-            .then(|| self.checked_value_sources(expr))
-            .flatten()
+            // Structural operators and literals do not publish call origins.
+            // Reads of paths, fields and indices already use local state.
+            // Avoid creating an inter-sweep edge to a nonexistent writer.
+            if matches!(
+                self.hir.exprs.get(expr),
+                Some(
+                    HirExpr::Path(_)
+                        | HirExpr::Field { .. }
+                        | HirExpr::Index { .. }
+                        | HirExpr::Literal(_)
+                        | HirExpr::Unary { .. }
+                        | HirExpr::Binary { .. }
+                )
+            ) {
+                return None;
+            }
+            (self.context.view().index().expr_item.get(&expr).copied() == state.owner)
+                .then(|| self.checked_value_sources(expr))
+                .flatten()
         };
         if let Some(sources) = state.local_latent_values.value_sources(expr) {
             if sources.iter().all(|source| matches!(source, LatentSource::Unavailable { expr: missing } if *missing == expr))
@@ -759,15 +771,14 @@ impl EffectSemantics<'_> {
     }
 
     pub(super) fn known_data_payload(&self, ty: TypeId) -> bool {
-        self.latent_type_shapes
-            .get_or_init(|| super::latent_shape::LatentTypeShapes::build(self.types))
-            .data_payload_parameters(self.types, ty)
-            .is_some_and(|parameters| parameters.is_empty())
+        self.type_indexes
+            .shapes(self.types)
+            .known_data_payload(self.types, ty)
     }
 
     pub(crate) fn type_contains_flow(&self, ty: etas_types::TypeId) -> bool {
-        self.latent_type_shapes
-            .get_or_init(|| super::latent_shape::LatentTypeShapes::build(self.types))
+        self.type_indexes
+            .shapes(self.types)
             .contains(self.types, ty)
     }
 
@@ -780,8 +791,8 @@ impl EffectSemantics<'_> {
     }
 
     pub(super) fn type_has_parameters(&self, ty: TypeId) -> bool {
-        self.latent_type_shapes
-            .get_or_init(|| super::latent_shape::LatentTypeShapes::build(self.types))
+        self.type_indexes
+            .shapes(self.types)
             .has_parameters(self.types, ty)
     }
 

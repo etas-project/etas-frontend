@@ -1,5 +1,6 @@
-use etas_hir_analysis::interprocedural::SummarySolver;
+use etas_hir_analysis::interprocedural::{CallGraph, SummarySolver};
 use std::collections::HashSet;
+use std::time::Instant;
 
 use crate::{EffectPipelineError, EffectUnit, facts::EffectAnalysisOutput};
 
@@ -14,7 +15,7 @@ pub fn run_effect_analysis<'a>(
     units: &[EffectUnit],
     control: Option<&'a dyn etas_utils::PipelineExecutionControl>,
     mut session: Option<&mut crate::pipeline::EffectRoundSession>,
-) -> Result<EffectAnalysisOutput, EffectPipelineError> {
+) -> Result<(EffectAnalysisOutput, CallGraph<EffectUnit>), EffectPipelineError> {
     let _fingerprints = crate::infer::domain::TraceFingerprintScope::enter();
     let mut dirty = HashSet::new();
     let initial = input.clone();
@@ -35,18 +36,24 @@ pub fn run_effect_analysis<'a>(
             .copied()
             .collect::<std::collections::BTreeSet<_>>(),
     );
-    let indexes = EffectIndexes::new(input.hir, input.types, control)
-        .map_err(EffectPipelineError::Interrupted)?;
-    let latent_type_shapes = std::sync::Arc::new(std::sync::OnceLock::new());
+    let started = Instant::now();
+    let indexes = EffectIndexes::new(&input, control).map_err(EffectPipelineError::Interrupted)?;
+    if let Some(session) = session.as_deref_mut() {
+        session.current.indexes_ns += started.elapsed().as_nanos() as u64;
+    }
     let solved = etas_utils::FixpointEngine::default().try_solve(input, |input| {
         if let Some(control) = control {
             control
                 .checkpoint()
                 .map_err(EffectPipelineError::Interrupted)?;
         }
+        let mut phase = Instant::now();
         let mut semantics =
             EffectSemantics::from_input(input.clone(), &indexes, type_queries.clone());
-        semantics.latent_type_shapes = latent_type_shapes.clone();
+        if let Some(session) = session.as_deref_mut() {
+            session.current.indexes_ns += phase.elapsed().as_nanos() as u64;
+        }
+        phase = Instant::now();
         semantics.analysis_units = analysis_units.clone();
         semantics.query_control = control;
         let first = previous.is_none();
@@ -63,21 +70,34 @@ pub fn run_effect_analysis<'a>(
                 |unit| first || unit.owner().is_some_and(|item| dirty.contains(&item)),
                 &|| control.map_or(Ok(()), |control| control.checkpoint()),
                 |semantics, graph, components| {
+                    if let Some(session) = session.as_deref_mut() {
+                        session.current.discovery_ns += phase.elapsed().as_nanos() as u64;
+                    }
+                    phase = Instant::now();
                     if !first {
                         return Ok(Vec::new());
                     }
+                    let mut stats = super::parallel::Stats::default();
                     let batches = super::parallel::solve(
-                        input, &indexes, semantics, graph, components, control,
+                        input, &indexes, semantics, graph, components, control, &mut stats,
                     )?;
                     if let Some(session) = session.as_deref_mut() {
+                        session.current.parallel_solve_ns += phase.elapsed().as_nanos() as u64;
+                        session.current.parallel_candidates += stats.candidates;
+                        session.current.parallel_rejected_cost += stats.cost;
+                        session.current.parallel_rejected_dependency += stats.dependency;
+                        session.current.parallel_rejected_semantics += stats.semantics;
+                        session.current.parallel_waves += stats.waves;
                         session.current.parallel_components +=
                             batches.iter().map(|r| r.convergence.len()).sum::<usize>();
                     }
+                    phase = Instant::now();
                     Ok(batches)
                 },
             )
             .map_err(EffectPipelineError::Interrupted)?;
         if let Some(session) = session.as_deref_mut() {
+            session.current.serial_solve_ns += phase.elapsed().as_nanos() as u64;
             session.current.sweeps += 1;
             for component in &result.convergence {
                 if first
@@ -104,94 +124,51 @@ pub fn run_effect_analysis<'a>(
         {
             return Err(EffectPipelineError::Interrupted(interruption));
         }
-        let mut parameters = (*input.parameter_effects).clone();
-        let callable_environments = semantics.callable_environments.borrow().clone();
-        let external_parameter_projections =
-            semantics.external_parameter_projections.borrow().clone();
-        let parameter_projections = semantics.parameter_projections.borrow().clone();
-        let method_evidence = semantics.method_evidence.borrow().clone();
-        let mut spec_method_targets = (*input.spec_method_targets).clone();
-        let mut spec_unit_targets = (*input.spec_unit_targets).clone();
-        for (owner, targets) in semantics.discovered_spec_unit_targets.borrow().iter() {
-            spec_unit_targets.entry(*owner).or_default().extend(targets);
+        phase = Instant::now();
+        let delta = super::delta::EffectDelta::publish(input, &semantics, old_summaries);
+        let stable_inputs = delta.changed_inputs() == 0;
+        let only_origins = delta.only_value_origins();
+        if let Some(session) = session.as_deref_mut() {
+            session.current.changed_facts += delta.changed_inputs() + delta.summaries.len();
         }
-        for (call, targets) in semantics.discovered_spec_targets.borrow().iter() {
-            spec_method_targets
-                .entry(*call)
-                .or_default()
-                .extend(targets);
+        // No changed input and no summary notification can affect this sweep.
+        // In particular, do not rebuild the invalidation closure at convergence.
+        let pending_summaries = if stable_inputs && delta.summaries.is_empty() {
+            false
+        } else {
+            let (next_dirty, pending) = semantics.dependencies.invalidated(
+                delta,
+                input,
+                &result.call_graph,
+                &dirty,
+                &result.convergence,
+            );
+            dirty = next_dirty;
+            pending
+        };
+        if let Some(session) = session.as_deref_mut() {
+            session.current.delta_ns += phase.elapsed().as_nanos() as u64;
         }
-        for (symbol, observed) in &semantics.inputs.inferred_parameter_effects {
-            let mut summary = observed.clone();
-            if let Some(current) = parameters.get(symbol) {
-                summary.join_branch(current);
-            }
-            summary.stabilize_for_fixpoint(parameters.get(symbol));
-            parameters.insert(*symbol, summary);
-        }
-        let mut captured_values = (*input.captured_values).clone();
-        for (unit, captures) in &semantics.discovered_value_captures {
-            captured_values
-                .entry(*unit)
-                .or_default()
-                .join_assign(captures);
-        }
-        let mut global_values = (*input.global_values).clone();
-        global_values.join_assign(&semantics.discovered_global_values);
-        let call_results = semantics.discovered_call_results.borrow().origins.clone();
-        let changed_summaries: HashSet<_> = old_summaries
-            .into_iter()
-            .filter_map(|(unit, old)| {
-                (semantics.inputs.unit_effects.get(&unit) != Some(&old))
-                    .then(|| unit.owner())
-                    .flatten()
-            })
-            .collect();
-        let stable_inputs = parameters == *input.parameter_effects
-            && captured_values == *input.captured_values
-            && global_values == *input.global_values
-            && call_results == *input.call_results
-            && callable_environments == input.callable_environments
-            && parameter_projections == input.parameter_projections
-            && external_parameter_projections == input.external_parameter_projections
-            && method_evidence == input.method_evidence
-            && spec_method_targets == *input.spec_method_targets
-            && spec_unit_targets == *input.spec_unit_targets;
-        // Re-run transfers with solved parameter behavior and captured value
-        // sources, so invocation effects pass through normal handlers and control flow.
-        let old = input.clone();
-        input.parameter_effects = std::sync::Arc::new(parameters);
-        input.captured_values = std::sync::Arc::new(captured_values);
-        input.global_values = std::sync::Arc::new(global_values);
-        input.call_results = std::sync::Arc::new(call_results);
-        input.callable_environments = callable_environments;
-        input.parameter_projections = parameter_projections;
-        input.external_parameter_projections = external_parameter_projections;
-        input.method_evidence = method_evidence;
-        // Witness applications discover body dependencies after substitution.
-        input.spec_method_targets = std::sync::Arc::new(spec_method_targets);
-        input.spec_unit_targets = std::sync::Arc::new(spec_unit_targets);
-        let visited = std::mem::take(&mut dirty);
-        let (next_dirty, pending_summaries) = semantics.dependencies.invalidated(
-            &old,
-            input,
-            &result.call_graph,
-            &visited,
-            &changed_summaries,
-            &result.convergence,
-        );
-        dirty = next_dirty;
-        if stable_inputs && !pending_summaries {
-            // Release both solver snapshots before materializing owned facts.
-            // This lets the converged frames move into the public output.
-            drop(old);
+        // An unread local value origin used to force a final empty sweep:
+        // the graph, every transfer, and every summary were simply reused.
+        // Publish the new origins for output queries and finish immediately.
+        if !pending_summaries
+            && (stable_inputs
+                || (only_origins && dirty.is_empty() && result.diagnostics.is_empty()))
+        {
+            semantics.call_results = input.call_results.clone();
+            phase = Instant::now();
             if let Some(session) = session.as_deref_mut() {
                 session.retry =
                     super::retry::Retry::capture(&mut semantics, input, &initial, units, &result);
             }
             input.callable_environments = Default::default();
             semantics.inputs.inferred_parameter_effects = (*input.parameter_effects).clone();
-            output = Some(output_from_result(semantics, result)?);
+            let materialized = output_from_result(semantics, result);
+            if let Some(session) = session.as_deref_mut() {
+                session.current.materialize_ns += phase.elapsed().as_nanos() as u64;
+            }
+            output = Some(materialized?);
             return Ok(false);
         }
         if !result.diagnostics.is_empty() {
@@ -203,9 +180,16 @@ pub fn run_effect_analysis<'a>(
                     .filter_map(EffectUnit::owner),
             );
         }
+        if let Some(session) = session.as_deref_mut() {
+            session.current.invalidated_owners += dirty.len();
+        }
         previous = Some((semantics.take_transfers(), result));
         Ok(true)
     })?;
+    if let Some(session) = session {
+        session.current.callable_index_builds += indexes.callable_index_builds();
+        session.current.descriptor_graphs_validated += indexes.descriptor_graphs_validated();
+    }
     if solved.status != etas_utils::ConvergenceStatus::Converged {
         return Err(EffectPipelineError::AnalysisDidNotConverge {
             stage: crate::EffectStage::SolveSummaries,

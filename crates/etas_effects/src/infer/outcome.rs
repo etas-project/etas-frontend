@@ -389,7 +389,7 @@ pub enum OutcomeAnalysisGap {
 )]
 pub struct CallableExitSummary {
     pub exits: Vec<ExitTraceFact>,
-    pub gaps: std::collections::BTreeSet<OutcomeAnalysisGap>,
+    pub gaps: crate::SharedSet<OutcomeAnalysisGap>,
     /// Checked callable origins at positions in a returned value. Positions
     /// stay separate until a caller selects them and substitutes its arguments.
     #[serde(default)]
@@ -397,7 +397,7 @@ pub struct CallableExitSummary {
     #[serde(default)]
     pub parameter_exits: Vec<ParameterExitFact>,
     #[serde(default)]
-    pub handler_gaps: std::collections::BTreeSet<HandlerGapEvidence>,
+    pub handler_gaps: crate::SharedSet<HandlerGapEvidence>,
     /// Private pending-state origins at normal exit of a source Agent method.
     /// The compiler uses these while checking the owning source revision.
     #[serde(skip)]
@@ -593,12 +593,8 @@ impl CallableExitSummary {
         for exit in &other.parameter_exits {
             changed |= self.record_parameter_exit(exit.clone());
         }
-        let previous = self.handler_gaps.len();
-        self.handler_gaps.extend(other.handler_gaps.iter().cloned());
-        changed |= previous != self.handler_gaps.len();
-        let before = self.gaps.len();
-        self.gaps.extend(other.gaps.iter().cloned());
-        changed || before != self.gaps.len()
+        changed |= self.handler_gaps.union_assign(&other.handler_gaps);
+        changed | self.gaps.union_assign(&other.gaps)
     }
 
     pub(crate) fn returns_only(&self) -> bool {

@@ -245,7 +245,7 @@ fn full_summary_substitution_preserves_requests_exits_defaults_requirements_and_
                 },
                 trace: callback.clone(),
             }],
-            gaps: BTreeSet::from([OutcomeAnalysisGap::ParameterCall {
+            gaps: crate::SharedSet::from([OutcomeAnalysisGap::ParameterCall {
                 target: ParameterCallTarget::Native(SymbolId(17)),
                 output: parameter,
                 source: span().into(),

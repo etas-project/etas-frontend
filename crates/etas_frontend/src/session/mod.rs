@@ -11,6 +11,7 @@ use crate::{ExternalPackageId, ProjectInput, SourceSet};
 
 mod change;
 mod delta;
+pub(crate) mod effect_revision;
 pub(crate) mod fir_cache;
 mod memory;
 mod options;

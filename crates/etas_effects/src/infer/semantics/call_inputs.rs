@@ -92,10 +92,9 @@ impl EffectSemantics<'_> {
             // specialization still sees its generic and effect arguments.
             let reference = match *source {
                 LatentSource::StdReference { value, .. } => {
-                    let fact =
-                        self.inputs.std_callable_values.get(&value).ok_or_else(|| {
-                            invalid("standard invocation has no checked descriptor")
-                        })?;
+                    let fact = self
+                        .std_callable_value(&value)
+                        .ok_or_else(|| invalid("standard invocation has no checked descriptor"))?;
                     let Some(etas_types::Type::Function(flow)) =
                         self.types.store.get(fact.flow_type)
                     else {

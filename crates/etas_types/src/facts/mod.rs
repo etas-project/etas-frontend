@@ -302,31 +302,47 @@ impl TypeFacts {
         &self,
         store: &crate::TypeStore,
     ) -> std::collections::BTreeSet<etas_code::MethodId> {
-        let mut pending = self
-            .expr_types
-            .values()
-            .copied()
-            .chain(
-                self.generic_instantiations
-                    .values()
-                    .flat_map(|fact| fact.type_bindings.iter().map(|(_, ty)| *ty)),
-            )
-            .collect::<Vec<_>>();
-        let mut found = std::collections::BTreeSet::new();
+        let mut methods = self.value_equality_methods().peekable();
+        if methods.peek().is_none() {
+            return Default::default();
+        }
+        // Identities are dense in the checked type store. Enqueue each type
+        // once, even when thousands of expressions share a primitive type.
+        let mut found = vec![false; store.len()];
+        let mut pending = Vec::new();
+        let mut enqueue = |ty: crate::TypeId, pending: &mut Vec<_>| {
+            if let Some(seen) = found.get_mut(ty.0 as usize)
+                && !std::mem::replace(seen, true)
+            {
+                pending.push(ty);
+            }
+        };
+        for &ty in self.expr_types.values() {
+            enqueue(ty, &mut pending);
+        }
+        for fact in self.generic_instantiations.values() {
+            for (_, ty) in &fact.type_bindings {
+                enqueue(*ty, &mut pending);
+            }
+        }
         while let Some(ty) = pending.pop() {
-            if found.insert(ty) {
-                if let Some(value) = store.get(ty) {
-                    pending.extend(crate::type_dependencies(value));
+            if let Some(value) = store.get(ty) {
+                for dependency in crate::type_dependencies(value) {
+                    enqueue(dependency, &mut pending);
                 }
             }
         }
-        self.value_equality_methods()
+        methods
             .filter_map(|(method, identity)| {
                 let owner = match store.get(method.receiver_type) {
                     Some(crate::Type::Applied { constructor, .. }) => crate::TypeId(constructor.0),
                     _ => method.receiver_type,
                 };
-                found.contains(&owner).then(|| identity.clone())
+                found
+                    .get(owner.0 as usize)
+                    .copied()
+                    .unwrap_or(false)
+                    .then(|| identity.clone())
             })
             .collect()
     }
@@ -507,8 +523,6 @@ impl TypeFacts {
         &self,
         store: &crate::TypeStore,
     ) -> Result<std::collections::BTreeSet<etas_code::MethodId>, String> {
-        let specs = crate::SpecFacts::from(self);
-        let lookup = crate::ty::TypeLookupIndex::new(store);
         let mut pending = self
             .generic_instantiations
             .values()
@@ -519,23 +533,28 @@ impl TypeFacts {
                     .flat_map(|call| call.owner_bindings.iter().map(|(_, ty)| *ty)),
             )
             .collect::<Vec<_>>();
-        let mut visited = std::collections::BTreeSet::new();
+        if pending.is_empty() {
+            return Ok(Default::default());
+        }
+        let specs = crate::SpecFacts::from(self);
+        let lookup = crate::ty::TypeLookupIndex::for_checked(store);
+        let mut visited = vec![false; store.len()];
         let mut methods = std::collections::BTreeSet::new();
         let mut lookup_witnesses = self.methods.indexed_witness_lookup(store, &lookup, &specs);
         while let Some(receiver) = pending.pop() {
-            if !visited.insert(receiver) {
+            if std::mem::replace(&mut visited[receiver.0 as usize], true) {
                 continue;
             }
             for witness in lookup_witnesses(receiver)? {
                 if let crate::method::MethodTarget::External { identity } =
                     &witness.declaration.target
                 {
-                    methods.insert(identity.clone());
+                    methods.insert(identity);
                 }
                 pending.extend(witness.owner_bindings.values().copied());
             }
         }
-        Ok(methods)
+        Ok(methods.into_iter().cloned().collect())
     }
 
     /// External method roots selected by checked calls, values and witnesses.
@@ -554,34 +573,32 @@ impl TypeFacts {
                     .values()
                     .flat_map(|pack| &pack.witnesses)
                     .map(|witness| &witness.target),
-            )
-            .collect::<Vec<_>>();
-        let mut methods = targets
-            .iter()
-            .filter_map(|target| match target {
-                crate::method::MethodTarget::External { identity } => Some(identity.clone()),
-                _ => None,
-            })
-            .collect::<std::collections::BTreeSet<_>>();
-        let members = targets
-            .iter()
-            .filter_map(|target| match target {
-                crate::method::MethodTarget::BoundSpec { member, .. } => Some(member),
-                _ => None,
-            })
-            .collect::<std::collections::BTreeSet<_>>();
+            );
+        let mut methods = std::collections::BTreeSet::new();
+        let mut members = std::collections::BTreeSet::new();
+        for target in targets {
+            match target {
+                crate::method::MethodTarget::External { identity } => {
+                    methods.insert(identity);
+                }
+                crate::method::MethodTarget::BoundSpec { member, .. } => {
+                    members.insert(member);
+                }
+                _ => {}
+            }
+        }
         if !members.is_empty() {
             methods.extend(self.methods.entries().filter_map(|method| {
                 match (&method.target, &method.spec_member) {
                     (crate::method::MethodTarget::External { identity }, Some(member))
                         if members.contains(member) =>
                     {
-                        Some(identity.clone())
+                        Some(identity)
                     }
                     _ => None,
                 }
             }));
         }
-        methods
+        methods.into_iter().cloned().collect()
     }
 }

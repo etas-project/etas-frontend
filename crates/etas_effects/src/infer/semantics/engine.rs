@@ -14,6 +14,10 @@ use crate::{
     RequirementFact, RequirementSet, ToolProviderBindingMetadata, effect_var_id_from_name,
 };
 
+mod indexes;
+use indexes::{CallableIndexes, ExternalIndexes};
+use std::sync::{Arc, OnceLock};
+
 use super::state::EffectState;
 use crate::infer::unit::EffectUnit;
 
@@ -21,25 +25,41 @@ type LexicalScopes =
     std::sync::Arc<std::collections::HashMap<etas_hir::SymbolId, Option<etas_hir::ScopeId>>>;
 
 /// Immutable views shared by all solver sweeps and workers for one typed program.
-pub(crate) struct EffectIndexes {
+pub(crate) struct EffectIndexes<'a> {
+    pub(crate) work: Arc<crate::infer::analysis::parallel::WorkIndex>,
+    external: Arc<ExternalIndexes<'a>>,
+    callables: OnceLock<Arc<CallableIndexes>>,
+    callbacks: super::spec_methods::CallbackIndex,
+    deferred_std_paths: Vec<HirExprId>,
     argument_writes: std::sync::Arc<super::argument_values::ArgumentWrites>,
     symbol_lexical_scopes: LexicalScopes,
-    spec_facts: std::sync::Arc<etas_types::SpecFacts>,
     type_symbols: std::sync::Arc<TypeSymbolIndex>,
     std_paths: Vec<HirExprId>,
 }
 
-impl EffectIndexes {
+impl<'a> EffectIndexes<'a> {
+    pub(crate) fn callable_index_builds(&self) -> usize {
+        usize::from(self.callables.get().is_some())
+    }
+
+    pub(crate) fn descriptor_graphs_validated(&self) -> usize {
+        self.external.descriptor_graphs_validated()
+    }
+
     pub(crate) fn new(
-        hir: &etas_hir::HirRevision,
-        types: &TypeOutput,
+        input: &crate::infer::analysis::EffectAnalysisInput<'a>,
         control: Option<&dyn etas_utils::PipelineExecutionControl>,
     ) -> Result<Self, etas_utils::PipelineInterruption> {
+        let hir = input.hir;
+        let types = input.types;
         let argument_writes = super::argument_values::ArgumentWrites::build(hir, control)?;
-        let std_paths = hir
+        let mut work = crate::infer::analysis::parallel::WorkIndex::new(hir);
+        let mut observe = work.observer(hir, types);
+        let (deferred_std_paths, std_paths) = hir
             .exprs
             .iter()
             .filter_map(|(id, expr)| {
+                observe(id, expr);
                 let HirExpr::Path(path) = expr else {
                     return None;
                 };
@@ -52,8 +72,21 @@ impl EffectIndexes {
                 )
                 .then_some(id)
             })
-            .collect();
+            .partition(|expr| {
+                types
+                    .facts
+                    .generic_instantiations
+                    .get(expr)
+                    .is_some_and(|fact| !fact.deferred_effect_row_obligations.is_empty())
+            });
+        drop(observe);
+        work.index_implicit_calls(hir, types);
         Ok(Self {
+            external: Arc::new(ExternalIndexes::new(input, control)?),
+            callbacks: Default::default(),
+            callables: OnceLock::new(),
+            work: Arc::new(work),
+            deferred_std_paths,
             argument_writes: argument_writes.into(),
             symbol_lexical_scopes: std::sync::Arc::new({
                 let mut scopes = std::collections::HashMap::new();
@@ -71,7 +104,6 @@ impl EffectIndexes {
                 }
                 scopes
             }),
-            spec_facts: std::sync::Arc::new(etas_types::SpecFacts::from(types.facts.as_ref())),
             type_symbols: std::sync::Arc::new(TypeSymbolIndex::build(hir)),
             std_paths,
         })
@@ -79,12 +111,9 @@ impl EffectIndexes {
 }
 
 pub(crate) struct EffectSemantics<'a> {
-    pub(super) checked_external_graphs: std::cell::RefCell<
-        std::collections::BTreeMap<
-            etas_code::CodeFingerprint,
-            Option<etas_code::descriptor::DescriptorGraph>,
-        >,
-    >,
+    pub(super) work: Arc<crate::infer::analysis::parallel::WorkIndex>,
+    pub(super) external: Arc<ExternalIndexes<'a>>,
+    pub(super) callables: Arc<CallableIndexes>,
     pub(crate) dependencies: crate::infer::analysis::dependencies::RoundDependencies,
     pub(super) external_defaults:
         &'a [crate::AnchoredExternalMetadata<crate::ExternalParameterDefaultMetadata>],
@@ -109,10 +138,6 @@ pub(crate) struct EffectSemantics<'a> {
         std::cell::RefCell<std::collections::BTreeSet<crate::MetadataCallableSource>>,
     pub(crate) external_implementations:
         &'a [crate::AnchoredExternalMetadata<crate::ExternalSpecImplementationMetadata>],
-    pub(crate) implementation_graphs:
-        std::collections::BTreeMap<etas_code::CodeFingerprint, Option<usize>>,
-    pub(crate) implementation_identities:
-        std::collections::BTreeMap<etas_code::MethodId, Option<usize>>,
     pub(crate) method_evidence: std::cell::RefCell<
         std::sync::Arc<
             std::collections::BTreeMap<
@@ -121,10 +146,7 @@ pub(crate) struct EffectSemantics<'a> {
             >,
         >,
     >,
-    pub(crate) method_callback_graphs: std::collections::BTreeMap<
-        etas_code::CodeFingerprint,
-        Option<super::spec_methods::MethodCallbackGraph>,
-    >,
+    pub(crate) method_callback_graphs: Arc<super::spec_methods::MethodCallbackGraphs>,
     pub(crate) frozen_graphs: std::sync::Arc<
         std::collections::BTreeMap<
             etas_code::CodeFingerprint,
@@ -164,18 +186,13 @@ pub(crate) struct EffectSemantics<'a> {
     pub(super) parameter_projection_index:
         std::cell::RefCell<super::parameter_projection::NativeParameterProjectionIndex>,
     pub(crate) type_queries: std::rc::Rc<super::type_queries::EffectTypeQueries>,
-    pub(crate) metadata_callables:
-        std::collections::BTreeMap<etas_code::CodeFingerprint, Option<usize>>,
-    pub(crate) callable_references:
-        std::collections::BTreeMap<crate::CallableReturnReference, super::state::LatentSource>,
     pub(crate) global_values: std::sync::Arc<super::state::LatentEnv>,
     pub(crate) call_results: std::sync::Arc<super::state::LatentEnv>,
     pub(crate) discovered_call_results: std::cell::RefCell<super::state::DiscoveredCallResults>,
     pub(crate) checked_read_expressions:
         std::collections::BTreeMap<EffectUnit, std::collections::BTreeSet<HirExprId>>,
     pub(crate) discovered_global_values: super::state::LatentEnv,
-    pub(crate) latent_type_shapes:
-        std::sync::Arc<std::sync::OnceLock<super::latent_shape::LatentTypeShapes>>,
+    pub(super) type_indexes: Arc<super::latent_shape::TypeIndexes>,
     pub(crate) lambda_capture_references: std::cell::RefCell<
         std::collections::HashMap<HirExprId, super::lambda_capture::LambdaReferences>,
     >,
@@ -203,8 +220,9 @@ pub(crate) struct EffectSemantics<'a> {
     pub(crate) type_symbols: std::sync::Arc<TypeSymbolIndex>,
     pub(crate) registry: &'a EffectRegistry,
     pub(crate) inputs: EffectMaterializationInputs,
-    pub(super) pure_exprs: std::collections::HashSet<HirExprId>,
-    pub(super) pure_stmts: std::collections::HashSet<etas_hir::HirStmtId>,
+    pub(super) snapshots: crate::infer::domain::SummarySnapshots,
+    pub(super) pure_exprs: super::pure_sites::PureSites<HirExprId>,
+    pub(super) pure_stmts: super::pure_sites::PureSites<etas_hir::HirStmtId>,
     pub(crate) diagnostics: Vec<Diagnostic>,
     pub(super) diagnostic_materialization_errors: Vec<crate::EffectPipelineError>,
     pub(super) requested_types: std::cell::RefCell<Vec<etas_types::Type>>,
@@ -240,47 +258,46 @@ impl<'a> EffectSemantics<'a> {
                 &units,
                 &context,
             ));
-        let indexes = EffectIndexes::new(hir, types, None).unwrap();
-        let mut semantics = Self::from_input(
-            crate::infer::analysis::EffectAnalysisInput {
-                external_defaults: &[],
-                spec_unit_targets: Default::default(),
-                spec_method_targets: Default::default(),
-                external_implementations: &[],
-                method_evidence: Default::default(),
-                frozen_graphs: Default::default(),
-                callable_environments: Default::default(),
-                parameter_projections: Default::default(),
-                external_parameter_projections: Default::default(),
-                global_values: Default::default(),
-                call_results: Default::default(),
-                captured_values: Default::default(),
-                frozen_calls: Default::default(),
-                parameter_effects: Default::default(),
-                frozen_parameter_effects: Default::default(),
-                hir,
-                residual_identity: None,
-                source_snapshots: Default::default(),
-                types,
-                std_registry,
-                registry,
-                tool_bindings,
-                external_summaries,
-                memory_provenance,
-            },
-            &indexes,
-            Default::default(),
-        );
+        let input = crate::infer::analysis::EffectAnalysisInput {
+            type_indexes: Default::default(),
+            external_defaults: &[],
+            spec_unit_targets: Default::default(),
+            spec_method_targets: Default::default(),
+            external_implementations: &[],
+            method_evidence: Default::default(),
+            frozen_graphs: Default::default(),
+            callable_environments: Default::default(),
+            parameter_projections: Default::default(),
+            external_parameter_projections: Default::default(),
+            global_values: Default::default(),
+            call_results: Default::default(),
+            captured_values: Default::default(),
+            frozen_calls: Default::default(),
+            parameter_effects: Default::default(),
+            frozen_parameter_effects: Default::default(),
+            hir,
+            residual_identity: None,
+            source_snapshots: Default::default(),
+            types,
+            std_registry,
+            registry,
+            tool_bindings,
+            external_summaries,
+            memory_provenance,
+        };
+        let indexes = EffectIndexes::new(&input, None).unwrap();
+        let mut semantics = Self::from_input(input, &indexes, Default::default());
         semantics.analysis_units = std::sync::Arc::new(units.into_iter().collect());
         semantics
     }
 
     pub(crate) fn from_input(
         input: crate::infer::analysis::EffectAnalysisInput<'a>,
-        indexes: &EffectIndexes,
+        indexes: &EffectIndexes<'a>,
         type_queries: std::rc::Rc<super::type_queries::EffectTypeQueries>,
     ) -> Self {
         let crate::infer::analysis::EffectAnalysisInput {
+            type_indexes,
             external_defaults,
             spec_unit_targets,
             spec_method_targets,
@@ -307,7 +324,9 @@ impl<'a> EffectSemantics<'a> {
             memory_provenance,
         } = input;
         let mut semantics = Self {
-            checked_external_graphs: Default::default(),
+            work: indexes.work.clone(),
+            external: indexes.external.clone(),
+            callables: Default::default(),
             dependencies: Default::default(),
             external_defaults,
             spec_unit_targets,
@@ -319,8 +338,6 @@ impl<'a> EffectSemantics<'a> {
             analysis_units: Default::default(),
             discovered_external_method_sources: Default::default(),
             external_implementations,
-            implementation_graphs: Default::default(),
-            implementation_identities: Default::default(),
             method_evidence: std::cell::RefCell::new(method_evidence),
             method_callback_graphs: Default::default(),
             frozen_graphs,
@@ -360,14 +377,11 @@ impl<'a> EffectSemantics<'a> {
                     .sum(),
             ),
             external_parameter_projections: std::cell::RefCell::new(external_parameter_projections),
-            metadata_callables: Default::default(),
-            callable_references: Default::default(),
             global_values,
             call_results,
             discovered_call_results: Default::default(),
             checked_read_expressions: Default::default(),
             discovered_global_values: Default::default(),
-            latent_type_shapes: Default::default(),
             lambda_capture_references: Default::default(),
             captured_values,
             discovered_value_captures: Default::default(),
@@ -378,13 +392,15 @@ impl<'a> EffectSemantics<'a> {
             call_completion_exits: Default::default(),
             hir,
             context: HirAnalysisContext::new(hir),
-            spec_facts: indexes.spec_facts.clone(),
+            spec_facts: type_indexes.specs(types).clone(),
+            type_indexes,
             types,
             std_registry,
             memory_provenance,
             type_symbols: indexes.type_symbols.clone(),
             registry,
             inputs: EffectMaterializationInputs::default(),
+            snapshots: Default::default(),
             pure_exprs: Default::default(),
             pure_stmts: Default::default(),
             diagnostics: Vec::new(),
@@ -393,30 +409,34 @@ impl<'a> EffectSemantics<'a> {
             tool_bindings,
             external_summaries,
         };
-        semantics.collect_std_callable_values(&indexes.std_paths);
-        for (index, method) in semantics.external_implementations.iter().enumerate() {
-            semantics
-                .implementation_identities
-                .entry(method.identity.clone())
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(index));
-            semantics
-                .implementation_graphs
-                .entry(method.graph_key)
-                .and_modify(|entry| *entry = None)
-                .or_insert(Some(index));
-        }
-        semantics.collect_method_callback_graphs();
-        semantics.collect_callable_references();
-        for (index, metadata) in semantics.external_summaries.iter().enumerate() {
-            if let Some(key) = metadata.callable_graph_key {
-                semantics
-                    .metadata_callables
-                    .entry(key)
-                    .and_modify(|entry| *entry = None)
-                    .or_insert(Some(index));
-            }
-        }
+        semantics.method_callback_graphs = indexes.callbacks.get(&semantics);
+        semantics.callables = indexes
+            .callables
+            .get_or_init(|| {
+                semantics.collect_std_callable_values(&indexes.std_paths);
+                let references = semantics.collect_callable_references();
+                Arc::new(CallableIndexes {
+                    active_agent_methods: Default::default(),
+                    capture_sites: Default::default(),
+                    references,
+                    standard: std::mem::take(&mut semantics.inputs.std_callable_values),
+                    native_targets: std::mem::take(&mut semantics.inputs.native_call_targets),
+                    actions: std::mem::take(&mut semantics.inputs.std_action_calls),
+                    rows: std::mem::take(semantics.generic_effect_rows.get_mut()),
+                    diagnostics: std::mem::take(&mut semantics.diagnostics),
+                })
+            })
+            .clone();
+        semantics
+            .diagnostics
+            .clone_from(&semantics.callables.diagnostics);
+        semantics
+            .generic_effect_rows
+            .get_mut()
+            .clone_from(&semantics.callables.rows);
+        // Deferred effect-row obligations can depend on the current sweep.
+        // They cannot form a portable callable_reference_key until resolved.
+        semantics.collect_std_callable_values(&indexes.deferred_std_paths);
         semantics
     }
 
@@ -444,17 +464,34 @@ impl<'a> EffectSemantics<'a> {
         }
         // Publish the same immutable summary for all remaining pure sites.
         let pure = EffectSummary::shared_default();
-        for expr in self.pure_exprs {
+        self.inputs.expr_effects.reserve(self.pure_exprs.len());
+        self.inputs.stmt_effects.reserve(self.pure_stmts.len());
+        for expr in self.pure_exprs.iter() {
             self.inputs
                 .expr_effects
                 .entry(expr)
                 .or_insert_with(|| pure.clone());
         }
-        for stmt in self.pure_stmts {
+        for stmt in self.pure_stmts.iter() {
             self.inputs
                 .stmt_effects
                 .entry(stmt)
                 .or_insert_with(|| pure.clone());
+        }
+        // No need to copy the declaration facts into each worker or sweep.
+        // Publish them once, together with the solved transfer facts.
+        self.inputs
+            .std_callable_values
+            .extend(self.callables.standard.clone());
+        self.inputs
+            .std_action_calls
+            .extend(self.callables.actions.clone());
+        for (expr, targets) in &self.callables.native_targets {
+            self.inputs
+                .native_call_targets
+                .entry(*expr)
+                .or_default()
+                .extend(targets);
         }
         self.inputs.generic_effect_rows = self.generic_effect_rows.into_inner();
         self.inputs.method_evidence =

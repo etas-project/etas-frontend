@@ -358,11 +358,10 @@ impl EffectSemantics<'_> {
                 }
                 ModelToolSource::External(path) => {
                     let metadata = self
-                        .external_summaries
-                        .iter()
-                        .find(|metadata| {
-                            super::engine::external_summary_matches_path(metadata, &path)
-                        })
+                        .external
+                        .paths
+                        .get(path.as_slice())
+                        .copied()
                         .ok_or("exposed external tool has no checked effect summary")?;
                     let mut binding = match metadata
                         .callable_contract

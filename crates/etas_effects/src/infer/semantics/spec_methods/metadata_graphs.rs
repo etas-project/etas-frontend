@@ -6,7 +6,10 @@ use crate::{
 use etas_code::CodeFingerprint;
 use etas_package_metadata::{CallableValueScope, GenericParamKind};
 use etas_types::CallableGenericParamKind;
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex, OnceLock, Weak},
+};
 
 pub(crate) struct MethodCallbackGraph {
     method: Arc<crate::ExternalSpecMethodInvocation>,
@@ -91,9 +94,41 @@ pub(super) fn targets<'a>(
     targets
 }
 
+pub(crate) type MethodCallbackGraphs = BTreeMap<CodeFingerprint, Option<MethodCallbackGraph>>;
+type Evidence = BTreeMap<CodeFingerprint, Arc<crate::facts::MetadataSpecMethodDefinition>>;
+
+struct CallbackRoots {
+    summaries: Vec<PendingMethod>,
+    defaults_and_methods: Vec<PendingMethod>,
+}
+
+/// Static SDK roots are independent of solver discoveries. A newly inferred
+/// method can contribute additional roots between sweeps, so a complete
+/// callback index is shared only while the evidence snapshot is identical.
+#[derive(Default)]
+pub(crate) struct CallbackIndex {
+    roots: OnceLock<CallbackRoots>,
+    current: Mutex<Option<(Weak<Evidence>, Arc<MethodCallbackGraphs>)>>,
+}
+
+impl CallbackIndex {
+    pub(crate) fn get(&self, semantics: &EffectSemantics<'_>) -> Arc<MethodCallbackGraphs> {
+        let roots = self.roots.get_or_init(|| semantics.callback_roots());
+        let evidence = semantics.method_evidence.borrow();
+        let mut current = self.current.lock().expect("callback index");
+        if let Some((previous, graphs)) = current.as_ref()
+            && previous.ptr_eq(&Arc::downgrade(&evidence))
+        {
+            return graphs.clone();
+        }
+        let graphs = Arc::new(roots.resolve(&evidence));
+        *current = Some((Arc::downgrade(&evidence), graphs.clone()));
+        graphs
+    }
+}
+
 impl EffectSemantics<'_> {
-    pub(crate) fn collect_method_callback_graphs(&mut self) {
-        let mut index = BTreeMap::<_, Option<MethodCallbackGraph>>::new();
+    fn callback_roots(&self) -> CallbackRoots {
         let mut pending = Vec::new();
         for metadata in self.external_summaries {
             enqueue(
@@ -118,13 +153,7 @@ impl EffectSemantics<'_> {
                 }
             }
         }
-        for definition in self.method_evidence.borrow().values() {
-            pending.push((
-                definition.invocation.clone(),
-                definition.generics.clone(),
-                definition.span,
-            ));
-        }
+        let summaries = std::mem::take(&mut pending);
         for default in self.external_defaults {
             let Some(graph) = default.graph.as_ref() else {
                 continue;
@@ -160,6 +189,26 @@ impl EffectSemantics<'_> {
                 }
             }
         }
+        CallbackRoots {
+            summaries,
+            defaults_and_methods: pending,
+        }
+    }
+}
+
+impl CallbackRoots {
+    fn resolve(&self, evidence: &Evidence) -> MethodCallbackGraphs {
+        // Preserve traversal order, including the anchor chosen for aliases.
+        let mut pending = self.summaries.clone();
+        pending.extend(evidence.values().map(|definition| {
+            (
+                definition.invocation.clone(),
+                definition.generics.clone(),
+                definition.span,
+            )
+        }));
+        pending.extend(self.defaults_and_methods.iter().cloned());
+        let mut index = MethodCallbackGraphs::new();
         let mut visited =
             BTreeMap::<CodeFingerprint, Vec<Vec<(String, CallableGenericParamKind)>>>::new();
         while let Some((method, generics, span)) = pending.pop() {
@@ -201,9 +250,11 @@ impl EffectSemantics<'_> {
                 }
             }
         }
-        self.method_callback_graphs = index;
+        index
     }
+}
 
+impl EffectSemantics<'_> {
     pub(crate) fn metadata_evidence_generics(
         &self,
         source: crate::MetadataCallableSource,
@@ -212,13 +263,11 @@ impl EffectSemantics<'_> {
             .read(crate::infer::analysis::dependencies::InputFact::MethodEvidence);
         let (graph, node, _) = self.metadata_callable(source)?;
         let implementation = self
+            .external
             .implementation_graphs
             .get(&source.graph)
             .and_then(|index| index.and_then(|index| self.external_implementations.get(index)));
-        let default = self
-            .external_defaults
-            .iter()
-            .find(|default| default.graph_key == source.graph);
+        let default = self.external.default_graphs.get(&source.graph).copied();
         let root = if let Some(method) = implementation {
             method
                 .owner_params
@@ -241,7 +290,8 @@ impl EffectSemantics<'_> {
         } else {
             self.external_summaries
                 .get(
-                    self.metadata_callables
+                    self.external
+                        .metadata_callables
                         .get(&source.graph)
                         .copied()
                         .flatten()?,

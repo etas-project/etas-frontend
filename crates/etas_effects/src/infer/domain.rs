@@ -5,6 +5,8 @@ use etas_utils::{JoinSemiLattice, PartialOrder};
 
 use crate::{Effect, EffectRow, EffectSet, RequirementSet};
 
+mod snapshots;
+pub(crate) use snapshots::SummarySnapshots;
 pub mod trace_codec;
 
 #[derive(
@@ -189,6 +191,10 @@ impl EffectSummary {
     }
 
     pub fn join_branch(&mut self, other: &Self) -> bool {
+        // Choice is idempotent. Sequential composition must retain repeated events.
+        if self == other {
+            return false;
+        }
         let behavior_changed = self.join_default_behavior(other);
         let exits_changed = match (&mut self.exits, &other.exits) {
             (Some(current), Some(other)) => current.join_assign(other),
@@ -232,13 +238,13 @@ impl EffectSummary {
     }
 
     pub fn join_summary(&mut self, other: &Self) -> bool {
-        if self == &Self::default() {
-            let changed = self != other;
-            *self = other.clone();
-            return changed;
-        }
-        if other == &Self::default() {
+        let bottom = Self::shared_default().as_ref();
+        if other == bottom {
             return false;
+        }
+        if self == bottom {
+            *self = other.clone();
+            return true;
         }
         self.join_branch(other)
     }
@@ -516,7 +522,7 @@ impl Drop for SharedActionTrace {
 /// and branch prefix for the entire analysis.
 #[derive(Default)]
 struct TraceFingerprints {
-    leaves: std::collections::HashMap<ActionTraceDomain, etas_code::CodeFingerprint>,
+    fixed_nodes: std::collections::HashMap<ActionTraceDomain, etas_code::CodeFingerprint>,
     shared:
         std::collections::HashMap<etas_code::CodeFingerprint, std::sync::Weak<SharedActionTrace>>,
     sweep_at: usize,
@@ -653,7 +659,7 @@ impl ActionTraceDomain {
             return shared.fingerprint;
         }
         TRACE_FINGERPRINTS.with_borrow_mut(|cache| {
-            self.structural_identity_with(cache.as_mut().map(|cache| &mut cache.leaves))
+            self.structural_identity_with(cache.as_mut().map(|cache| &mut cache.fixed_nodes))
         })
     }
 
@@ -667,14 +673,17 @@ impl ActionTraceDomain {
 
         let mut buffer = Vec::new();
         let mut fingerprint = |node: &ActionTraceDomain| {
-            let leaf = !matches!(node, Self::Seq(_) | Self::Choice(_) | Self::Parallel(_));
-            if leaf && let Some(id) = cache.as_deref().and_then(|cache| cache.get(node)) {
+            // Child bodies have already been replaced by fixed-width identities.
+            // Binary joins recur across fixpoint sweeps. Larger arities can be
+            // growing prefixes, whose cumulative size would be quadratic.
+            let fixed = !matches!(node, Self::Seq(parts) | Self::Choice(parts) | Self::Parallel(parts) if parts.len() > 2);
+            if fixed && let Some(id) = cache.as_deref().and_then(|cache| cache.get(node)) {
                 return *id;
             }
             buffer.clear();
             serde_json::to_writer(&mut buffer, node).expect("checked trace node serializes");
             let id = CodeFingerprint::of_bytes("etas.effects.trace-structure.v1", &buffer);
-            if leaf && let Some(cache) = cache.as_deref_mut() {
+            if fixed && let Some(cache) = cache.as_deref_mut() {
                 cache.insert(node.clone(), id);
             }
             id
@@ -1210,7 +1219,7 @@ const MAX_RESIDUAL_TOTAL_SUBSTITUTIONS: usize = 65_536;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, etas_core::RetainedSize)]
 pub struct ResidualCheckSet {
-    checks: BTreeSet<etas_code::residual::identity::ResidualObligationRef>,
+    checks: crate::SharedSet<etas_code::residual::identity::ResidualObligationRef>,
 }
 
 impl ResidualCheckSet {
@@ -1229,9 +1238,7 @@ impl ResidualCheckSet {
     }
 
     pub fn union_assign(&mut self, other: &Self) -> bool {
-        let len = self.checks.len();
-        self.checks.extend(other.checks.iter().cloned());
-        self.checks.len() != len
+        self.checks.union_assign(&other.checks)
     }
 }
 
@@ -1273,7 +1280,7 @@ impl<'de> serde::Deserialize<'de> for ResidualCheckSet {
             return Err(D::Error::custom("unsupported residual reference schema"));
         }
         Ok(Self {
-            checks: wire.checks,
+            checks: wire.checks.into_iter().collect(),
         })
     }
 }
@@ -1370,9 +1377,7 @@ impl PartialOrder for EffectSummary {
 }
 
 fn row_less_equal(left: &EffectRow, right: &EffectRow) -> bool {
-    left.effects
-        .iter()
-        .all(|effect| right.effects.contains(effect))
+    left.effects.is_subset(&right.effects)
         && match (left.open, right.open) {
             (None, Some(_)) => true,
             (None, None) => true,

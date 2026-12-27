@@ -277,6 +277,7 @@ impl EffectSemantics<'_> {
                 .and_then(|symbol| self.types.facts.agent_methods.get(&symbol))
                 .map(|method| method.context_type),
             LatentSource::Metadata(source) => self
+                .external
                 .implementation_graphs
                 .get(&source.graph)
                 .and_then(|index| index.and_then(|index| self.external_implementations.get(index)))

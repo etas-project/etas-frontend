@@ -15,7 +15,21 @@ use crate::{
     ProjectExternalPublicMetadataInput, ProjectExternalTraceSpecClauseKindInput,
 };
 
+use etas_effects::AnchoredExternalMetadata;
+
+pub(super) struct Inputs {
+    pub diagnostics: Vec<Diagnostic>,
+    pub summaries: Vec<AnchoredExternalMetadata<etas_effects::ExternalEffectSummaryMetadata>>,
+    pub implementations:
+        Vec<AnchoredExternalMetadata<etas_effects::ExternalSpecImplementationMetadata>>,
+    pub defaults: Vec<AnchoredExternalMetadata<etas_effects::ExternalParameterDefaultMetadata>>,
+    pub traces: Vec<AnchoredExternalMetadata<etas_effects::ExternalTraceSpecSummaryMetadata>>,
+    pub artifacts: Vec<etas_effects::ExternalArtifactAnchor>,
+    pub tools: Vec<etas_effects::ToolProviderBindingMetadata>,
+}
+
 mod defaults;
+mod descriptor_paths;
 pub(super) use defaults::external_parameter_defaults;
 
 pub(super) fn external_implementations(
@@ -31,6 +45,14 @@ pub(super) fn external_implementations(
     let mut result: Vec<
         etas_effects::AnchoredExternalMetadata<etas_effects::ExternalSpecImplementationMetadata>,
     > = Vec::new();
+    let mut signatures = HashMap::new();
+    for fact in &types.facts.external_methods {
+        let signature = signatures.entry(&fact.identity).or_insert(Some(fact));
+        if signature.is_some_and(|prior| prior.signature != fact.signature) {
+            *signature = None;
+        }
+    }
+    let mut published = HashMap::new();
     for package in &environment.external_public_metadata {
         let Some(span) = anchors.package_span(package.package) else {
             continue;
@@ -38,24 +60,11 @@ pub(super) fn external_implementations(
         for method in &package.methods {
             let checked =
                 (|| -> Result<Option<etas_effects::ExternalSpecImplementationMetadata>, String> {
-                    let mut signatures = types
-                        .facts
-                        .external_methods
-                        .iter()
-                        .filter(|fact| fact.identity == method.identity);
-                    let Some(signature) = signatures.next() else {
-                        return Err(
-                            "external implementation graph has no checked method signature".into(),
-                        );
-                    };
-                    if signatures.any(|other| other.signature != signature.signature) {
-                        return Err("external implementation graph has conflicting checked method signatures".into());
-                    }
-                    if let Some(existing) = result
-                        .iter()
-                        .find(|existing| existing.identity == method.identity)
-                    {
-                        if existing.graph.as_ref() != &method.callable {
+                    let signature = signatures.get(&method.identity)
+                        .ok_or("external implementation graph has no checked method signature")?
+                        .ok_or("external implementation graph has conflicting checked method signatures")?;
+                    if let Some(&existing) = published.get(&method.identity) {
+                        if existing != &method.callable {
                             return Err("external implementation method identity has conflicting behavior graphs".into());
                         }
                         return Ok(None);
@@ -86,11 +95,14 @@ pub(super) fn external_implementations(
                     }))
                 })();
             match checked {
-                Ok(Some(metadata)) => result.push(etas_effects::AnchoredExternalMetadata {
-                    package: package.package.0,
-                    span,
-                    metadata,
-                }),
+                Ok(Some(metadata)) => {
+                    published.insert(&method.identity, &method.callable);
+                    result.push(etas_effects::AnchoredExternalMetadata {
+                        package: package.package.0,
+                        span,
+                        metadata,
+                    });
+                }
                 Ok(None) => {}
                 Err(reason) => push_external_metadata_diagnostic(diagnostics, span, reason),
             }
@@ -319,8 +331,7 @@ pub(super) fn external_effect_summaries(
             )
         });
         let import_root = package.map(|package| package.import_root.clone());
-        let param_names_by_item = external_param_names_by_item(metadata);
-        let generic_params_by_item = external_generic_params_by_item(metadata);
+        let signatures = external_signatures(metadata);
         for summary in &metadata.effect_summaries {
             let Some(summary_span) = anchors.item_span(metadata.package, &summary.item) else {
                 continue;
@@ -337,8 +348,10 @@ pub(super) fn external_effect_summaries(
                     summary,
                     package_identity.clone(),
                     import_root.clone(),
-                    &param_names_by_item,
-                    &generic_params_by_item,
+                    signatures
+                        .get(&(summary.definition.as_ref(), summary.item.as_slice()))
+                        .copied()
+                        .unwrap_or_default(),
                     types,
                     contract,
                 )
@@ -401,7 +414,7 @@ type ContractCandidate<'a> = (
 
 pub(super) struct ExternalContractIndex<'a> {
     paths: HashMap<crate::ExternalPackageId, HashMap<Vec<String>, &'a etas_code::DefinitionKey>>,
-    candidates: BTreeMap<etas_code::CallableId, Vec<ContractCandidate<'a>>>,
+    candidates: HashMap<&'a etas_code::CallableId, Vec<ContractCandidate<'a>>>,
     graphs: HashMap<usize, Arc<etas_code::descriptor::DescriptorGraphInput>>,
     fingerprints: HashMap<usize, etas_code::CodeFingerprint>,
     definition_paths: Arc<BTreeMap<etas_code::DefinitionKey, Vec<Vec<String>>>>,
@@ -415,14 +428,24 @@ impl<'a> ExternalContractIndex<'a> {
     ) -> Result<Self, String> {
         let mut fingerprints = HashMap::new();
         let mut paths = HashMap::new();
-        let mut candidates = BTreeMap::<_, Vec<_>>::new();
+        let mut candidates = HashMap::<_, Vec<_>>::new();
         let mut definition_paths = BTreeMap::<etas_code::DefinitionKey, Vec<Vec<String>>>::new();
+        // Only descriptor action resolution consumes definition_paths. Build
+        // all aliases of those identities, including re-exports. Named lookups
+        // are separate and only needed for summaries lacking a definition.
+        let referenced = descriptor_paths::referenced(environment);
         let package = crate::code::identity::standard_package_key(std_registry)
             .map_err(|error| error.to_string())?;
         for symbol in std_registry.symbols() {
+            if let Some(key) = std_registry.declaration_key(symbol.id)
+                && !referenced.contains(key)
+            {
+                continue;
+            }
             if let Some(identity) =
                 crate::code::identity::standard_definition_key(std_registry, package, symbol)
                     .map_err(|error| error.to_string())?
+                && referenced.contains(&identity)
             {
                 definition_paths
                     .entry(identity)
@@ -430,22 +453,39 @@ impl<'a> ExternalContractIndex<'a> {
                     .push(symbol.qualified_path.clone());
             }
         }
-        for origin in &environment.external_definition_origins {
-            for binding in &origin.origins.declarations {
-                definition_paths
-                    .entry(binding.definition.clone())
-                    .or_default()
-                    .push(binding.path());
-            }
-            paths.insert(
-                origin.package,
-                origin
-                    .origins
-                    .declarations
+        let named = environment
+            .external_public_metadata
+            .iter()
+            .filter(|metadata| {
+                metadata
+                    .effect_summaries
                     .iter()
-                    .map(|binding| (binding.path(), &binding.definition))
-                    .collect(),
-            );
+                    .any(|s| s.definition.is_none())
+            })
+            .map(|metadata| metadata.package)
+            .collect::<HashSet<_>>();
+        for origin in &environment.external_definition_origins {
+            let mut by_path = HashMap::new();
+            let needs_paths = named.contains(&origin.package);
+            for binding in &origin.origins.declarations {
+                let include = referenced.contains(&binding.definition);
+                if needs_paths {
+                    let path = binding.path();
+                    if include {
+                        definition_paths
+                            .entry(binding.definition.clone())
+                            .or_default()
+                            .push(path.clone());
+                    }
+                    by_path.insert(path, &binding.definition);
+                } else if include {
+                    definition_paths
+                        .entry(binding.definition.clone())
+                        .or_default()
+                        .push(binding.path());
+                }
+            }
+            paths.insert(origin.package, by_path);
             if let Some(set) = origin.descriptors.as_deref()
                 && let Some(headers) = &set.headers
             {
@@ -455,7 +495,7 @@ impl<'a> ExternalContractIndex<'a> {
                 }
                 for header in &headers.callables {
                     candidates
-                        .entry(header.id.clone())
+                        .entry(&header.id)
                         .or_default()
                         .push((index, set, header));
                 }
@@ -524,8 +564,7 @@ fn external_effect_summary_metadata(
     summary: &crate::ProjectExternalEffectSummaryInput,
     package: Option<String>,
     import_root: Option<String>,
-    param_names_by_item: &HashMap<ExternalCallableKey, Vec<String>>,
-    generic_params_by_item: &HashMap<ExternalCallableKey, ExternalGenericParams>,
+    signature_fields: ExternalSignatureFields<'_>,
     types: &TypeOutput,
     callable_contract: Option<etas_effects::ExternalCallableContract>,
 ) -> Result<etas_effects::ExternalEffectSummaryMetadata, String> {
@@ -537,9 +576,7 @@ fn external_effect_summary_metadata(
         else {
             return Err("external callable contract has no checked function signature".into());
         };
-        let params = param_names_by_item
-            .get(&(summary.definition.clone(), summary.item.clone()))
-            .map_or(0, Vec::len);
+        let params = signature_fields.param_names.len();
         if signature.parameters.len() != params {
             return Err(
                 "external callable contract and effect summary have different parameter arity"
@@ -569,6 +606,7 @@ fn external_effect_summary_metadata(
             _ => Err("external callable body does not own its root".to_owned()),
         })
         .transpose()?;
+    let generics = split_external_generic_params(signature_fields.generic_params);
     Ok(etas_effects::ExternalEffectSummaryMetadata {
         body_root,
         callable_contract,
@@ -642,22 +680,10 @@ fn external_effect_summary_metadata(
         package,
         import_root,
         item: summary.item.clone(),
-        param_names: param_names_by_item
-            .get(&(summary.definition.clone(), summary.item.clone()))
-            .cloned()
-            .unwrap_or_default(),
-        generic_params: generic_params_by_item
-            .get(&(summary.definition.clone(), summary.item.clone()))
-            .map(|params| params.ordered.clone())
-            .unwrap_or_default(),
-        type_param_names: generic_params_by_item
-            .get(&(summary.definition.clone(), summary.item.clone()))
-            .map(|params| params.type_params.clone())
-            .unwrap_or_default(),
-        effect_param_names: generic_params_by_item
-            .get(&(summary.definition.clone(), summary.item.clone()))
-            .map(|params| params.effect_params.clone())
-            .unwrap_or_default(),
+        param_names: signature_fields.param_names.to_vec(),
+        generic_params: generics.ordered,
+        type_param_names: generics.type_params,
+        effect_param_names: generics.effect_params,
         public_effects: external_effect_row(&summary.public_effects, types)?,
         requested_actions: external_effect_row(&summary.requested_actions, types)?,
         handled_requested_actions: external_effect_row(&summary.handled_requested_actions, types)?,
@@ -921,33 +947,46 @@ fn external_effect_args(
         .collect()
 }
 
-type ExternalCallableKey = (Option<etas_code::DefinitionKey>, Vec<String>);
+type ExternalCallableKey<'a> = (Option<&'a etas_code::DefinitionKey>, &'a [String]);
 
-fn external_param_names_by_item(
+#[derive(Clone, Copy, Default)]
+struct ExternalSignatureFields<'a> {
+    param_names: &'a [String],
+    generic_params: &'a [crate::ProjectExternalCallableGenericParamInput],
+}
+
+fn external_signatures(
     metadata: &ProjectExternalPublicMetadataInput,
-) -> HashMap<ExternalCallableKey, Vec<String>> {
-    metadata
-        .flows
-        .iter()
-        .map(|signature| {
-            (
-                (signature.definition.clone(), signature.path.clone()),
-                signature.param_names.clone(),
-            )
-        })
-        .chain(metadata.agents.iter().map(|signature| {
-            (
-                (None, signature.path.clone()),
-                signature.param_names.clone(),
-            )
-        }))
-        .chain(metadata.tools.iter().map(|signature| {
-            (
-                (None, signature.path.clone()),
-                signature.param_names.clone(),
-            )
-        }))
-        .collect()
+) -> HashMap<ExternalCallableKey<'_>, ExternalSignatureFields<'_>> {
+    let mut signatures = HashMap::new();
+    for signature in &metadata.flows {
+        signatures.insert(
+            (signature.definition.as_ref(), signature.path.as_slice()),
+            ExternalSignatureFields {
+                param_names: &signature.param_names,
+                generic_params: &signature.generic_params,
+            },
+        );
+    }
+    for signature in &metadata.agents {
+        signatures.insert(
+            (None, signature.path.as_slice()),
+            ExternalSignatureFields {
+                param_names: &signature.param_names,
+                generic_params: &signature.generic_params,
+            },
+        );
+    }
+    for signature in &metadata.tools {
+        signatures.insert(
+            (None, signature.path.as_slice()),
+            ExternalSignatureFields {
+                param_names: &signature.param_names,
+                generic_params: &signature.generic_params,
+            },
+        );
+    }
+    signatures
 }
 
 #[derive(Clone, Debug, Default)]
@@ -955,33 +994,6 @@ struct ExternalGenericParams {
     ordered: Vec<(String, etas_types::CallableGenericParamKind)>,
     type_params: Vec<String>,
     effect_params: Vec<String>,
-}
-
-fn external_generic_params_by_item(
-    metadata: &ProjectExternalPublicMetadataInput,
-) -> HashMap<ExternalCallableKey, ExternalGenericParams> {
-    metadata
-        .flows
-        .iter()
-        .map(|signature| {
-            (
-                (signature.definition.clone(), signature.path.clone()),
-                split_external_generic_params(&signature.generic_params),
-            )
-        })
-        .chain(metadata.agents.iter().map(|signature| {
-            (
-                (None, signature.path.clone()),
-                split_external_generic_params(&signature.generic_params),
-            )
-        }))
-        .chain(metadata.tools.iter().map(|signature| {
-            (
-                (None, signature.path.clone()),
-                split_external_generic_params(&signature.generic_params),
-            )
-        }))
-        .collect()
 }
 
 fn split_external_generic_params(

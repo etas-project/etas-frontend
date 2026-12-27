@@ -22,10 +22,7 @@ impl EffectSemantics<'_> {
         mut state: EffectState,
     ) -> EffectState {
         let metadata = if let Some(selected) = self.types.facts.library_flow_calls.get(&site.call) {
-            match self
-                .external_metadata_for_callable(&selected.callable)
-                .cloned()
-            {
+            match self.external_metadata_for_callable(&selected.callable) {
                 Some(metadata) => Some(metadata),
                 None => {
                     return self.incomplete_at(
@@ -36,10 +33,10 @@ impl EffectSemantics<'_> {
                 }
             }
         } else {
-            self.external_reference_metadata(site.callee_expr).cloned()
+            self.external_reference_metadata(site.callee_expr)
         };
         if let Some(metadata) = metadata {
-            match self.external_call_summary_from_metadata(&metadata, &site, &mut state, None) {
+            match self.external_call_summary_from_metadata(metadata, &site, &mut state, None) {
                 Ok(Some(mut summary)) => {
                     self.specialize_filesystem_open_call(&site, &mut summary);
                     summary = match self.specialize_pty_call(site.call, summary) {

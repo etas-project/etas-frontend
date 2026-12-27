@@ -18,7 +18,7 @@ use crate::{BODY_UNIT_KIND, ParsedSource, ProjectContext, ProjectInput, SourceFi
 // Keep the low-memory streaming path for large applications. Charge the
 // source before decoding anything, and cap the emitted image independently.
 const SOURCE_BUDGET: usize = 128 * 1024;
-const SNAPSHOT_BUDGET: usize = 8 * 1024 * 1024;
+pub(super) const SNAPSHOT_BUDGET: usize = 8 * 1024 * 1024;
 type Fingerprint = [u8; 32];
 
 // Parse trees and type deltas have separate reference namespaces. A hit can
@@ -26,11 +26,18 @@ type Fingerprint = [u8; 32];
 #[derive(Serialize, Deserialize)]
 struct Snapshot<Bytes> {
     key: Fingerprint,
+    effects: Option<Bytes>,
     sources: Vec<(SourceId, Fingerprint, Bytes)>,
     bodies: Vec<(UnitId, Fingerprint, Bytes)>,
 }
 
 struct Record(Vec<u8>);
+pub(super) struct RecordRef<'a>(pub &'a [u8]);
+impl Serialize for RecordRef<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_bytes(self.0)
+    }
+}
 
 impl Serialize for Record {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
@@ -53,7 +60,7 @@ impl bincode::enc::write::Writer for SnapshotBytes {
     }
 }
 
-fn encode(value: impl Serialize, limit: usize) -> Option<Vec<u8>> {
+pub(super) fn encode(value: impl Serialize, limit: usize) -> Option<Vec<u8>> {
     let _scope = TraceCodecScope::enter();
     let mut buffer = SnapshotBytes {
         bytes: Vec::new(),
@@ -85,6 +92,16 @@ fn elapsed(start: Option<Instant>) -> u64 {
     start.map_or(0, |start| start.elapsed().as_nanos() as u64)
 }
 
+pub(super) fn decode<'a, T: Deserialize<'a>>(bytes: &'a [u8]) -> Option<T> {
+    let _scope = TraceCodecScope::enter();
+    let (value, used) = bincode::serde::borrow_decode_from_slice(
+        bytes,
+        bincode::config::standard().with_limit::<{ 64 * 1024 * 1024 }>(),
+    )
+    .ok()?;
+    (used == bytes.len()).then_some(value)
+}
+
 impl Timings {
     fn start(&self) -> Option<Instant> {
         self.profile.is_enabled().then(Instant::now)
@@ -92,14 +109,9 @@ impl Timings {
 
     fn decode<'a, T: Deserialize<'a>>(&mut self, bytes: &'a [u8]) -> Option<T> {
         let start = self.start();
-        let _scope = TraceCodecScope::enter();
-        let result = bincode::serde::borrow_decode_from_slice(
-            bytes,
-            bincode::config::standard().with_limit::<{ 64 * 1024 * 1024 }>(),
-        );
+        let result = decode(bytes);
         self.decode_ns += elapsed(start);
-        let (value, used) = result.ok()?;
-        (used == bytes.len()).then_some(value)
+        result
     }
 }
 
@@ -130,7 +142,8 @@ pub(crate) struct EntryCache {
     fingerprints: HashMap<UnitId, Fingerprint>,
     reused_sources: HashMap<SourceId, Record>,
     reused_bodies: HashMap<UnitId, Record>,
-    pub(super) writer: Option<Arc<OnceLock<Vec<u8>>>>,
+    pub(crate) effects: Option<Vec<u8>>,
+    pub(crate) writer: Option<Arc<OnceLock<Vec<u8>>>>,
 }
 
 impl ProjectInput {
@@ -139,6 +152,33 @@ impl ProjectInput {
     pub fn supports_fir_snapshot(&self) -> bool {
         self.sources.iter().map(|s| s.text.len()).sum::<usize>() <= SOURCE_BUDGET
     }
+}
+
+/// Both IDE and disk revisions depend on the complete project and SDK identity.
+pub(super) fn revision_environment(
+    input: &ProjectInput,
+    registry: &etas_std::StdRegistry,
+) -> Option<Fingerprint> {
+    let identity = (
+        "etas.frontend.fir-entry.v5",
+        crate::artifact::FRONTEND_COMPILER_VERSION,
+        frontend_std_version(registry),
+        input.options.canonical_options_fingerprint(),
+        input.environment.canonical_environment_fingerprint(),
+        input.environment.canonical_external_modules_fingerprint(),
+        &input.project_root,
+        &input.source_root,
+        &input.entry,
+        input
+            .sources
+            .iter()
+            .map(|source| (source.id, &source.path, &source.kind))
+            .collect::<Vec<_>>(),
+    );
+    let key =
+        *blake3::hash(&bincode::serde::encode_to_vec(identity, bincode::config::standard()).ok()?)
+            .as_bytes();
+    Some(key)
 }
 
 impl EntryCache {
@@ -161,26 +201,7 @@ impl EntryCache {
             ..Timings::default()
         };
         let start = timings.start();
-        let identity = (
-            "etas.frontend.fir-entry.v4",
-            crate::artifact::FRONTEND_COMPILER_VERSION,
-            frontend_std_version(registry),
-            input.options.canonical_options_fingerprint(),
-            input.environment.canonical_environment_fingerprint(),
-            input.environment.canonical_external_modules_fingerprint(),
-            &input.project_root,
-            &input.source_root,
-            &input.entry,
-            input
-                .sources
-                .iter()
-                .map(|source| (source.id, &source.path, &source.kind))
-                .collect::<Vec<_>>(),
-        );
-        let key = *blake3::hash(
-            &bincode::serde::encode_to_vec(identity, bincode::config::standard()).ok()?,
-        )
-        .as_bytes();
+        let key = revision_environment(input, registry)?;
         let sources = input
             .sources
             .iter()
@@ -196,6 +217,7 @@ impl EntryCache {
             fingerprints: HashMap::new(),
             reused_sources: HashMap::new(),
             reused_bodies: HashMap::new(),
+            effects: None,
             writer: persist.then(Arc::default),
         };
         if let Some(bytes) = previous.filter(|bytes| bytes.len() <= SNAPSHOT_BUDGET) {
@@ -233,6 +255,7 @@ impl EntryCache {
                 }
             }
         }
+        self.effects = snapshot.effects.map(<[u8]>::to_vec);
         self.previous = snapshot
             .bodies
             .into_iter()
@@ -242,18 +265,18 @@ impl EntryCache {
 
     /// Deltas still refer to the original signature base here. Capture them
     /// before the Effect pass retires the type workspace and links the SDK.
-    pub(crate) fn capture(mut self, context: &ProjectContext) {
+    pub(crate) fn capture(mut self, context: &ProjectContext, effects: Option<Vec<u8>>) {
         let Some(writer) = self.writer.take() else {
             return;
         };
         let start = self.timings.start();
-        if let Some(bytes) = self.snapshot(context) {
+        if let Some(bytes) = self.snapshot(context, effects) {
             let _ = writer.set(bytes);
         }
         self.timings.encode_ns += elapsed(start);
     }
 
-    fn snapshot(&mut self, context: &ProjectContext) -> Option<Vec<u8>> {
+    fn snapshot(&mut self, context: &ProjectContext, effects: Option<Vec<u8>>) -> Option<Vec<u8>> {
         let mut remaining = SNAPSHOT_BUDGET;
         let mut sources = Vec::with_capacity(context.parsed_sources.len());
         for source in &context.parsed_sources {
@@ -275,14 +298,16 @@ impl EntryCache {
             bodies.push((*unit, digest, bytes));
         }
         bodies.sort_unstable_by_key(|(unit, ..)| *unit);
-        encode(
-            Snapshot {
-                key: self.key,
-                sources,
-                bodies,
-            },
-            SNAPSHOT_BUDGET,
-        )
+        let mut snapshot = Snapshot {
+            key: self.key,
+            sources,
+            bodies,
+            effects: effects.filter(|v| v.len() <= remaining).map(Record),
+        };
+        encode(&snapshot, SNAPSHOT_BUDGET).or_else(|| {
+            snapshot.effects.take()?;
+            encode(&snapshot, SNAPSHOT_BUDGET)
+        })
     }
 
     fn take_body(&mut self, context: &ProjectContext, unit: UnitId) -> Option<Arc<BodyTypeOutput>> {

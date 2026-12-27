@@ -32,7 +32,31 @@ pub struct EffectRound {
     /// Previously verified components skipped in the first sweep of a retry.
     pub reused_from_previous_round: usize,
     pub parallel_components: usize,
+    pub changed_facts: usize,
+    pub invalidated_owners: usize,
+    pub parallel_candidates: usize,
+    pub parallel_rejected_cost: usize,
+    pub parallel_rejected_dependency: usize,
+    pub parallel_rejected_semantics: usize,
+    pub parallel_waves: usize,
+    pub trace_spec_units: usize,
+    pub trace_spec_total_units: usize,
+    pub revision_checked_owners: usize,
+    pub revision_reused_owners: usize,
+    pub descriptor_graphs_validated: usize,
+    pub callable_index_builds: usize,
+    pub discovery_ns: u64,
+    pub parallel_solve_ns: u64,
+    pub serial_solve_ns: u64,
+    pub delta_ns: u64,
+    pub materialize_ns: u64,
+    pub indexes_ns: u64,
+    pub standard_methods_ns: u64,
+    pub external_metadata_ns: u64,
+    pub revision_match_ns: u64,
+    pub revision_save_ns: u64,
     pub sweeps: usize,
+    pub read_source_identity: bool,
     pub reused_provenance: bool,
 }
 
@@ -48,6 +72,10 @@ pub struct EffectRoundSession {
 }
 
 impl EffectRoundSession {
+    pub fn metrics(&mut self) -> &mut EffectRound {
+        &mut self.current
+    }
+
     pub fn finish_round(
         &mut self,
         start: Instant,

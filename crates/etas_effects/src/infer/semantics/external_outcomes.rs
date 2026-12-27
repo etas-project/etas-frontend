@@ -72,14 +72,7 @@ impl EffectSemantics<'_> {
         type_bindings: &[(String, etas_types::TypeId)],
         generic_params: &[(String, etas_types::CallableGenericParamKind)],
     ) -> Result<Option<CallableExitSummary>, super::specialize::EffectSpecializationError> {
-        let graph = self
-            .checked_external_graphs
-            .borrow_mut()
-            .entry(contract.descriptor_fingerprint)
-            .or_insert_with(|| {
-                DescriptorGraph::new(contract.graph.as_ref().clone(), Default::default()).ok()
-            })
-            .clone();
+        let (graph, coverage_cache) = self.external.checked_descriptor(contract);
         let Some(graph) = graph else {
             return Ok(None);
         };
@@ -176,14 +169,29 @@ impl EffectSemantics<'_> {
         ) else {
             return Ok(None);
         };
-        let limits = etas_code::contract::TraceProofLimits::default();
-        let coverage = match self.query_control {
-            Some(control) => etas_code::contract::check_parameter_exit_coverage_controlled(
-                &graph, trace, outcomes, limits, control,
-            ),
-            None => {
-                etas_code::contract::check_parameter_exit_coverage(&graph, trace, outcomes, limits)
+        // Coverage depends only on the validated graph and this pair of
+        // trace roots. The instantiated signature and replay remain local.
+        let coverage = if let Some(cached) = coverage_cache.and_then(|cache| cache.get()) {
+            if let Some(control) = self.query_control {
+                control
+                    .checkpoint()
+                    .map_err(super::specialize::EffectSpecializationError::Interrupted)?;
             }
+            Ok(*cached)
+        } else {
+            let limits = etas_code::contract::TraceProofLimits::default();
+            let result = match self.query_control {
+                Some(control) => etas_code::contract::check_parameter_exit_coverage_controlled(
+                    &graph, trace, outcomes, limits, control,
+                ),
+                None => etas_code::contract::check_parameter_exit_coverage(
+                    &graph, trace, outcomes, limits,
+                ),
+            };
+            if let (Some(cache), Ok(proved)) = (coverage_cache, &result) {
+                let _ = cache.set(*proved);
+            }
+            result
         };
         match coverage {
             Ok(true) => Ok(self.external_callback_outcomes_checked(

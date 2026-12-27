@@ -35,6 +35,10 @@ where
         self.summaries.insert(unit, summary)
     }
 
+    pub(super) fn remove(&mut self, unit: U) {
+        self.summaries.remove(&unit);
+    }
+
     pub fn get(&self, unit: U) -> Option<&S> {
         self.summaries.get(&unit)
     }

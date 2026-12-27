@@ -42,6 +42,7 @@ where
     pub(super) input: ProjectInput,
     pub(super) sources: SourceSet,
     pub(super) manifest: FrontendArtifactManifest,
+    effect_revision: Option<super::effect_revision::Revision>,
     pub(super) last_good_snapshot: Option<ProjectSemanticSnapshot>,
     pub(super) source_versions: HashMap<SourceId, SourceVersion>,
     pub(super) store: S,
@@ -187,6 +188,7 @@ impl<S: FrontendArtifactStore> super::FrontendSession<S> {
             check_scope: crate::CheckScope::EntryReachable,
             collect_body_artifacts: false,
             for_fir,
+            effect_revision: None,
             fir_cache,
             collect_timing,
             std_registry: self.std_registry.clone(),
@@ -238,16 +240,17 @@ where
     S: FrontendArtifactStore,
 {
     pub(super) fn memory_usage(&self) -> super::ProjectMemoryUsage {
+        // Both roots may share the same summaries and descriptor graphs.
+        let mut visitor = etas_core::memory::MemoryVisitor::default();
+        visitor.enqueue(&self.last_good_snapshot);
+        visitor.enqueue(&self.effect_revision);
         super::ProjectMemoryUsage {
             cache: self.store.memory_usage(),
             retained_revision: self
                 .last_good_snapshot
                 .as_ref()
                 .map(|snapshot| snapshot.revision),
-            retained_revision_estimated_bytes: etas_core::memory::MemoryFootprint::of(
-                &self.last_good_snapshot,
-            )
-            .estimated_bytes(),
+            retained_revision_estimated_bytes: visitor.finish().estimated_bytes(),
         }
     }
 
@@ -269,6 +272,7 @@ where
             input,
             sources,
             manifest: FrontendArtifactManifest::new(),
+            effect_revision: None,
             last_good_snapshot: None,
             source_versions,
             store,
@@ -357,6 +361,18 @@ where
             self.pending_parsed_source_reuse.clear();
             HashMap::new()
         };
+        let revision = (memory_reuse_enabled
+            && request.retention != crate::CheckRetention::OneShot)
+            .then(|| {
+                Arc::new(super::effect_revision::Session {
+                    previous: if incremental && !project_wide_change && !pipeline_plan_change {
+                        self.effect_revision.clone()
+                    } else {
+                        None
+                    },
+                    ..Default::default()
+                })
+            });
         let pipeline_run = run_pipeline(FrontendPipelineRequest {
             input: self.input.clone(),
             incremental,
@@ -368,6 +384,7 @@ where
             check_scope: request.scope,
             collect_body_artifacts: true,
             for_fir: false,
+            effect_revision: revision.clone(),
             fir_cache: None,
             collect_timing: request.collect_pipeline_timing,
             std_registry: self.std_registry.clone(),
@@ -410,6 +427,7 @@ where
             &cache,
         ));
         if retain && let Some(snapshot) = &snapshot {
+            self.effect_revision = revision.and_then(|r| r.next.get().cloned());
             self.last_good_snapshot = Some(snapshot.clone());
         }
         let response_snapshot = request
@@ -1430,6 +1448,7 @@ mod tests {
                      check_scope: _scope,
                      collect_body_artifacts: _,
                      for_fir: _,
+                     effect_revision: _,
                      fir_cache: _,
                      collect_timing,
                      std_registry: _,

@@ -38,32 +38,18 @@ impl EffectSemantics<'_> {
     }
 }
 
-impl EffectSemantics<'_> {
+impl<'a> EffectSemantics<'a> {
     pub(super) fn external_metadata_for_callable(
         &self,
         callable: &etas_code::CallableId,
-    ) -> Option<&crate::AnchoredExternalMetadata<crate::ExternalEffectSummaryMetadata>> {
-        let mut matches = self.external_summaries.iter().filter(|entry| {
-            entry
-                .callable_contract
-                .as_ref()
-                .is_some_and(|contract| &contract.header.id == callable)
-        });
-        let matched = matches.next()?;
-        for alias in matches {
-            let mut metadata = alias.metadata.clone();
-            metadata.item = matched.item.clone();
-            if metadata != matched.metadata {
-                return None;
-            }
-        }
-        Some(matched)
+    ) -> Option<&'a crate::AnchoredExternalMetadata<crate::ExternalEffectSummaryMetadata>> {
+        self.external.callables.get(callable).copied().flatten()
     }
 
     pub(super) fn external_reference_metadata(
         &self,
         value: HirExprId,
-    ) -> Option<&crate::AnchoredExternalMetadata<crate::ExternalEffectSummaryMetadata>> {
+    ) -> Option<&'a crate::AnchoredExternalMetadata<crate::ExternalEffectSummaryMetadata>> {
         let HirExpr::Path(path) = self.hir.exprs.get(value)? else {
             return None;
         };
@@ -101,7 +87,7 @@ impl EffectSemantics<'_> {
     pub(super) fn external_reflection_metadata(
         &self,
         reflection: HirExprId,
-    ) -> Option<&crate::AnchoredExternalMetadata<crate::ExternalEffectSummaryMetadata>> {
+    ) -> Option<&'a crate::AnchoredExternalMetadata<crate::ExternalEffectSummaryMetadata>> {
         let fact = self.types.facts.reflections.get(&reflection)?;
         let etas_types::facts::reflection::CheckedReflectionTarget::ExternalCallable {
             ref callable,
@@ -321,9 +307,7 @@ impl EffectSemantics<'_> {
     }
 
     pub(crate) fn has_external_summary_for_path(&self, path: &[String]) -> bool {
-        self.external_summaries
-            .iter()
-            .any(|summary| external_summary_matches_path(summary, path))
+        self.external.paths.contains_key(path)
     }
 
     pub(crate) fn external_summary_for_path(
@@ -331,10 +315,7 @@ impl EffectSemantics<'_> {
         path: &[String],
         span: Span,
     ) -> Option<EffectSummary> {
-        let metadata = self
-            .external_summaries
-            .iter()
-            .find(|summary| external_summary_matches_path(summary, path))?;
+        let metadata = self.external.paths.get(path).copied()?;
         self.external_summary_from_metadata(metadata, span)
     }
 
@@ -344,11 +325,7 @@ impl EffectSemantics<'_> {
         site: &CallSite<EffectUnit>,
         state: &mut EffectState,
     ) -> Result<Option<EffectSummary>, super::specialize::EffectSpecializationError> {
-        let Some(metadata) = self
-            .external_summaries
-            .iter()
-            .find(|summary| external_summary_matches_path(summary, path))
-        else {
+        let Some(metadata) = self.external.paths.get(path).copied() else {
             return Ok(None);
         };
         self.external_call_summary_from_metadata(metadata, site, state, None)
@@ -429,7 +406,7 @@ impl EffectSemantics<'_> {
         self.bind_spec_method_arguments(
             &summary,
             &mut trace_bindings,
-            self.callable_environment_site(site.call)?,
+            || self.callable_environment_site(site.call),
             state,
             super::callable_generics::ScopedGenericArguments::named(
                 &type_bindings,

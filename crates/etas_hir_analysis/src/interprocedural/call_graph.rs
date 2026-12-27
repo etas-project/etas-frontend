@@ -71,18 +71,20 @@ where
         self.dependencies.keys().copied().collect()
     }
 
+    pub fn iter_dependencies(&self, unit: U) -> impl Iterator<Item = U> + '_ {
+        self.dependencies.get(&unit).into_iter().flatten().copied()
+    }
+
     pub fn dependencies(&self, unit: U) -> Vec<U> {
-        self.dependencies
-            .get(&unit)
-            .map(|units| units.iter().copied().collect())
-            .unwrap_or_default()
+        self.iter_dependencies(unit).collect()
+    }
+
+    pub fn iter_dependents(&self, unit: U) -> impl Iterator<Item = U> + '_ {
+        self.dependents.get(&unit).into_iter().flatten().copied()
     }
 
     pub fn dependents(&self, unit: U) -> Vec<U> {
-        self.dependents
-            .get(&unit)
-            .map(|units| units.iter().copied().collect())
-            .unwrap_or_default()
+        self.iter_dependents(unit).collect()
     }
 }
 

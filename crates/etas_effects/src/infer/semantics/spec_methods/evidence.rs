@@ -41,13 +41,14 @@ impl EffectSemantics<'_> {
         &self,
         summary: &EffectSummary,
         bindings: &mut TraceArgumentBindings,
-        application: etas_code::CodeFingerprint,
+        // A direct call without spec arguments never instantiates a
+        // capture frame. Defer building the source-site index until needed.
+        application: impl Fn() -> Result<etas_code::CodeFingerprint, EffectSpecializationError>,
         state: &EffectState,
         generics: super::super::callable_generics::ScopedGenericArguments<'_>,
         formal_parameters: &mut std::collections::BTreeSet<ParameterCallTarget>,
         resolve_captures: bool,
     ) -> Result<(), EffectSpecializationError> {
-        self.dependencies.read(InputFact::MethodEvidence);
         let mut calls = BTreeMap::new();
         summary.action_trace.collect_parameter_calls(&mut calls);
         if let Some(exits) = &summary.exits {
@@ -152,6 +153,7 @@ impl EffectSemantics<'_> {
                 environment,
             } = reference.target
             {
+                self.dependencies.read(InputFact::MethodEvidence);
                 let definition = self
                     .method_evidence
                     .borrow()
@@ -175,7 +177,7 @@ impl EffectSemantics<'_> {
                 let environment = self.bind_metadata_method_environment(
                     invocation,
                     environment,
-                    application,
+                    application()?,
                     bindings,
                     state,
                     generics,
@@ -197,7 +199,7 @@ impl EffectSemantics<'_> {
             };
             let environment = self.instantiate_callable_environment_with_values(
                 environment,
-                application,
+                application()?,
                 bindings,
                 state,
                 generics,
@@ -229,10 +231,12 @@ impl EffectSemantics<'_> {
             // A generic implementation can return a projection even when the
             // caller's instantiation gives it an empty callable payload.
             let (implementation, root) = self.external_method_graph(identity)?;
-            for parameter in implementation.graph.parameter_references() {
-                if parameter.scope == etas_package_metadata::CallableValueScope::Value(root)
-                    && parameter.projection.is_some()
-                {
+            for &parameter in self
+                .external
+                .projected_parameters(implementation.graph_key, &implementation.graph)
+                .iter()
+            {
+                if parameter.scope == etas_package_metadata::CallableValueScope::Value(root) {
                     let path = implementation
                         .graph
                         .projection_path(parameter)

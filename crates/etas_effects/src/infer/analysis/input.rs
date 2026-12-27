@@ -29,6 +29,12 @@ impl<'a> EffectSourceSnapshots<'a> {
         })
     }
 
+    pub(crate) fn read_source_identity(&self) -> bool {
+        self.checked
+            .lock()
+            .map_or(true, |sources| !sources.is_empty())
+    }
+
     pub(crate) fn get(
         &self,
         id: etas_core::SourceId,
@@ -57,6 +63,7 @@ pub(crate) type CallableEnvironments = std::sync::Arc<
 
 #[derive(Clone)]
 pub struct EffectAnalysisInput<'a> {
+    pub(crate) type_indexes: std::sync::Arc<super::super::semantics::latent_shape::TypeIndexes>,
     pub external_defaults:
         &'a [AnchoredExternalMetadata<crate::ExternalParameterDefaultMetadata>],
     pub external_parameter_projections: std::sync::Arc<

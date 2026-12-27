@@ -20,6 +20,7 @@ pub use analysis::{
     TraceSpecAnalysisInput, TraceSpecAnalysisOutput, analyze_trace_spec_monitors,
     analyze_trace_spec_monitors_controlled,
 };
+pub(crate) use analysis::{TracePartition, TraceSpecDemand, analyze_with_control};
 pub use lower::{
     AnalyzedTraceLoweringInput, LoweredTraceRules, TracePatternProjection,
     TracePatternTemplateProjection, TraceRulesLoweringError, lower_analyzed_symbolic_trace_rules,

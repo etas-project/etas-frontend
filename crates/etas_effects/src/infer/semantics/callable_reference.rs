@@ -112,9 +112,7 @@ impl EffectSemantics<'_> {
                 )?
             }
             LatentSource::StdReference { value, .. } => self
-                .inputs
-                .std_callable_values
-                .get(&value)
+                .std_callable_value(&value)
                 .ok_or_else(|| invalid("standard reference has no checked intrinsic summary"))?
                 .summary
                 .clone(),
@@ -156,7 +154,7 @@ impl EffectSemantics<'_> {
             Some(
                 reference
                     .environment
-                    .map(|id| self.callable_environment(id).map(|env| env.owner))
+                    .map(|id| self.shared_callable_environment(id).map(|env| env.owner))
                     .transpose()?
                     .unwrap_or(reference.owner),
             ),
@@ -200,7 +198,10 @@ impl EffectSemantics<'_> {
         })
     }
 
-    pub(super) fn collect_callable_references(&mut self) {
+    pub(super) fn collect_callable_references(
+        &mut self,
+    ) -> std::collections::BTreeMap<CallableReturnReference, LatentSource> {
+        let mut references = std::collections::BTreeMap::new();
         for (value, fact) in &self.types.facts.bound_method_values {
             if let etas_types::method::MethodTarget::Source { callable, .. } = fact.method.target
                 && let Some(key) =
@@ -211,7 +212,7 @@ impl EffectSemantics<'_> {
                     .entry(*value)
                     .or_default()
                     .insert(EffectUnit::Item(callable));
-                self.callable_references.insert(
+                references.insert(
                     key,
                     LatentSource::Reference {
                         unit: EffectUnit::Item(callable),
@@ -221,33 +222,35 @@ impl EffectSemantics<'_> {
                 );
             }
         }
-        for expr in self.types.facts.expr_types.keys() {
-            if !matches!(self.hir.exprs.get(*expr), Some(HirExpr::Path(_))) {
-                continue;
-            }
-            let Some(callable) = self
-                .external_reference_metadata(*expr)
-                .and_then(|metadata| metadata.callable_contract.as_ref())
-                .map(|contract| contract.header.id.clone())
-            else {
-                continue;
-            };
-            for frozen in [false, true] {
-                if let Some(key) = self.callable_reference_key(
-                    CallableReferenceTarget::External {
-                        callable: callable.clone(),
-                        frozen,
-                        reflection: false,
-                    },
-                    *expr,
-                ) {
-                    self.callable_references.insert(
-                        key,
-                        LatentSource::ExternalReference {
-                            value: *expr,
+        if !self.external.callables.is_empty() {
+            for expr in self.types.facts.expr_types.keys() {
+                if !matches!(self.hir.exprs.get(*expr), Some(HirExpr::Path(_))) {
+                    continue;
+                }
+                let Some(callable) = self
+                    .external_reference_metadata(*expr)
+                    .and_then(|metadata| metadata.callable_contract.as_ref())
+                    .map(|contract| contract.header.id.clone())
+                else {
+                    continue;
+                };
+                for frozen in [false, true] {
+                    if let Some(key) = self.callable_reference_key(
+                        CallableReferenceTarget::External {
+                            callable: callable.clone(),
                             frozen,
+                            reflection: false,
                         },
-                    );
+                        *expr,
+                    ) {
+                        references.insert(
+                            key,
+                            LatentSource::ExternalReference {
+                                value: *expr,
+                                frozen,
+                            },
+                        );
+                    }
                 }
             }
         }
@@ -264,8 +267,7 @@ impl EffectSemantics<'_> {
                     *expr,
                 )
             {
-                self.callable_references
-                    .insert(key, LatentSource::ExternalFrozen { reflection: *expr });
+                references.insert(key, LatentSource::ExternalFrozen { reflection: *expr });
             }
         }
         for (expr, fact) in &self.inputs.std_callable_values {
@@ -273,7 +275,7 @@ impl EffectSemantics<'_> {
                 CallableReferenceTarget::StdIntrinsic(fact.intrinsic),
                 *expr,
             ) {
-                self.callable_references.insert(
+                references.insert(
                     key,
                     LatentSource::StdReference {
                         value: *expr,
@@ -319,7 +321,7 @@ impl EffectSemantics<'_> {
                     .entry(*expr)
                     .or_default()
                     .insert(EffectUnit::Item(*item));
-                self.callable_references.insert(
+                references.insert(
                     key,
                     LatentSource::Reference {
                         unit: EffectUnit::Item(*item),
@@ -329,5 +331,6 @@ impl EffectSemantics<'_> {
                 );
             }
         }
+        references
     }
 }

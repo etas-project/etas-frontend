@@ -56,16 +56,30 @@ pub(crate) struct LatentEnv {
 #[derive(Clone, Default)]
 pub(crate) struct DiscoveredCallResults {
     pub(crate) origins: LatentEnv,
+    /// Include removals when an owner restarts, even when its next transfer
+    /// publishes nothing for a previously resolved expression.
+    pub(crate) touched_values: std::collections::HashSet<HirExprId>,
+    pub(crate) touched_projections: bool,
     pub(crate) value_nodes: usize,
     pub(crate) projection_nodes: usize,
 }
 
 impl DiscoveredCallResults {
     pub(super) fn retain_values(&mut self, clean: impl Fn(&HirExprId) -> bool) {
-        self.origins.values.retain(|key, _| clean(key));
-        self.origins
-            .value_projections
-            .retain(|(key, _), _| clean(key));
+        self.origins.values.retain(|key, _| {
+            if clean(key) {
+                return true;
+            }
+            self.touched_values.insert(*key);
+            false
+        });
+        self.origins.value_projections.retain(|(key, _), _| {
+            if clean(key) {
+                return true;
+            }
+            self.touched_projections = true;
+            false
+        });
         self.value_nodes = self
             .origins
             .values
@@ -84,6 +98,7 @@ impl DiscoveredCallResults {
         expr: HirExprId,
         update: impl FnOnce(&mut BTreeSet<LatentSource>),
     ) {
+        self.touched_values.insert(expr);
         let values = self.origins.values.entry(expr).or_insert_with(|| {
             self.value_nodes += 1;
             BTreeSet::new()
@@ -94,6 +109,7 @@ impl DiscoveredCallResults {
     }
     pub(super) fn remove_value(&mut self, expr: HirExprId) {
         if let Some(sources) = self.origins.values.remove(&expr) {
+            self.touched_values.insert(expr);
             self.value_nodes -= 1 + sources.len();
         }
     }
@@ -102,6 +118,7 @@ impl DiscoveredCallResults {
         key: (HirExprId, Vec<etas_code::descriptor::ValueProjectionStep>),
         sources: impl IntoIterator<Item = LatentSource>,
     ) {
+        self.touched_projections = true;
         let nodes = 1 + key.1.len();
         let values = self
             .origins
@@ -154,6 +171,16 @@ impl LatentEnv {
         self.values.get(&value)
     }
 
+    /// Previous-round reads cannot distinguish a missing origin from a
+    /// partially unresolved one. Keep the unfiltered graph for metadata.
+    pub(crate) fn checked_value_sources(&self, expr: HirExprId) -> Option<&BTreeSet<LatentSource>> {
+        self.value_sources(expr).filter(|sources| {
+            !sources
+                .iter()
+                .any(|source| matches!(source, LatentSource::Unavailable { .. }))
+        })
+    }
+
     pub(crate) fn symbol_sources(&self, symbol: SymbolId) -> Option<&BTreeSet<LatentSource>> {
         self.symbols.get(&symbol)
     }
@@ -191,7 +218,7 @@ impl LatentEnv {
         changed
     }
 
-    fn less_equal(&self, other: &Self) -> bool {
+    pub(crate) fn less_equal(&self, other: &Self) -> bool {
         map_set_less_equal(&self.values, &other.values)
             && map_set_less_equal(&self.symbols, &other.symbols)
             && map_set_less_equal(&self.value_projections, &other.value_projections)

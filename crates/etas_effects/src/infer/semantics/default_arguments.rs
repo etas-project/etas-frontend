@@ -170,9 +170,10 @@ impl EffectSemantics<'_> {
         state: &EffectState,
     ) -> Result<crate::EffectSummary, Error> {
         let metadata = self
-            .external_defaults
-            .iter()
-            .find(|value| &value.reference == reference)
+            .external
+            .defaults
+            .get(reference)
+            .copied()
             .ok_or(Error::InvalidCallableParameterInterface)?;
         let binding = metadata
             .binding
@@ -293,9 +294,10 @@ impl EffectSemantics<'_> {
             return Ok(None);
         };
         let Some((default, graph)) = self
-            .external_defaults
-            .iter()
-            .find(|default| &default.reference == reference)
+            .external
+            .defaults
+            .get(reference)
+            .copied()
             .and_then(|default| default.graph.as_ref().map(|graph| (default, graph)))
         else {
             // A data-only default has no exported callable graph, but still

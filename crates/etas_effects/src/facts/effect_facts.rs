@@ -971,3 +971,34 @@ mod execution_archive_tests {
         );
     }
 }
+
+/// A descriptor graph is already owned by the authenticated import. Bind the
+/// current revision's graph once, both for inference and for restored facts.
+pub(crate) fn bind_descriptor_graphs(
+    graphs: &mut BTreeMap<
+        etas_code::CodeFingerprint,
+        Arc<etas_code::descriptor::DescriptorGraphInput>,
+    >,
+    summaries: &[crate::AnchoredExternalMetadata<crate::ExternalEffectSummaryMetadata>],
+    control: Option<&dyn etas_utils::PipelineExecutionControl>,
+) -> Result<(), crate::EffectPipelineError> {
+    for metadata in summaries {
+        if let Some(control) = control {
+            control
+                .checkpoint()
+                .map_err(crate::EffectPipelineError::Interrupted)?;
+        }
+        let Some(contract) = &metadata.callable_contract else {
+            continue;
+        };
+        let graph = graphs
+            .entry(contract.descriptor_fingerprint)
+            .or_insert_with(|| contract.graph.clone());
+        if !Arc::ptr_eq(graph, &contract.graph) && graph != &contract.graph {
+            return Err(crate::EffectPipelineError::InvalidCallableFacts {
+                reason: "external descriptor fingerprint identifies different graphs".into(),
+            });
+        }
+    }
+    Ok(())
+}

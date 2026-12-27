@@ -501,6 +501,9 @@ fn fir_entry_cache_rechecks_only_the_edited_body_across_sessions() {
     );
     let snapshot = snapshot.unwrap();
     input.sources[1].text = input.sources[1].text.replace("return 1", "return 2");
+    let full = FrontendSession::new()
+        .check_entry_for_fir(input.clone(), false)
+        .unwrap();
     let (next, _) = FrontendSession::new()
         .check_entry_for_fir_incremental(input, false, Some(&snapshot), false)
         .unwrap();
@@ -514,8 +517,9 @@ fn fir_entry_cache_rechecks_only_the_edited_body_across_sessions() {
     assert_eq!(first.body_counts.type_checked, 3);
     assert_eq!(next.body_counts.type_checked, 1);
     assert_eq!(next.body_counts.type_reused, 2);
-    assert_eq!(next.body_counts.effect_checked, 3);
-    assert_eq!(next.body_counts.effect_reused, 0);
+    assert_eq!(next.body_counts.effect_checked, 1);
+    assert_eq!(next.body_counts.effect_reused, 2);
+    assert_same_effects(&full, &next);
     assert_eq!(
         next.pipeline_records
             .iter()
@@ -525,6 +529,60 @@ fn fir_entry_cache_rechecks_only_the_edited_body_across_sessions() {
     );
     assert!(next.output.type_body_outputs.is_empty());
     assert!(next.output.parsed_sources.is_empty());
+}
+
+fn assert_same_effects(full: &crate::CheckResponse, incremental: &crate::CheckResponse) {
+    let encode = |r: &crate::CheckResponse| {
+        let checked = r.output.checked.as_ref().unwrap();
+        bincode::serde::encode_to_vec(
+            (&checked.effects, &r.output.diagnostics),
+            bincode::config::standard(),
+        )
+        .unwrap()
+    };
+    assert!(
+        encode(full) == encode(incremental),
+        "incremental Effect facts or diagnostics differ from full analysis"
+    );
+}
+
+#[test]
+fn incremental_project_reuses_callers_after_a_scalar_edit() {
+    let source = "flow value() -> i32 { return 10; } flow main() -> i32 { return value(); }";
+    let mut session = FrontendSession::new();
+    let project = session.open_project(ProjectInput::single_source(SourceInput::anonymous(source)));
+    session.check(project, CheckRequest::default()).unwrap();
+    for revision in 1..=2 {
+        let text = source.replace("10", &(10 + revision).to_string());
+        session
+            .apply_changes(
+                project,
+                ProjectChangeSet {
+                    revision: ProjectRevision(revision),
+                    source_changes: vec![SourceChange::Replace {
+                        source: SourceId(0),
+                        version: SourceVersion(revision),
+                        text: text.clone(),
+                    }],
+                    dependency_overlay_changes: vec![],
+                    environment_change: None,
+                    option_changes: vec![],
+                },
+            )
+            .unwrap();
+        let next = session.check(project, CheckRequest::incremental()).unwrap();
+        let mut fresh = FrontendSession::new();
+        let other = fresh.open_project(ProjectInput::single_source(SourceInput::anonymous(&text)));
+        let full = fresh.check(other, CheckRequest::one_shot()).unwrap();
+        assert_same_effects(&full, &next);
+        assert_eq!(
+            (
+                next.body_counts.effect_checked,
+                next.body_counts.effect_reused
+            ),
+            (1, 1)
+        );
+    }
 }
 
 #[test]

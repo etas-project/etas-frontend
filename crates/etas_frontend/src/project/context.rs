@@ -1,4 +1,7 @@
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::Arc,
+};
 
 use crate::SharedEffectOutput;
 use etas_cache::{ArtifactKey as CacheArtifactKey, ProjectRevision};
@@ -40,6 +43,7 @@ pub struct ProjectContext {
     pub(crate) collect_body_artifacts: bool,
     pub(crate) for_fir: bool,
     pub(crate) body_counts: crate::BodyCheckCounts,
+    pub(crate) effect_revision: Option<Arc<crate::session::effect_revision::Session>>,
     pub(crate) fir_cache: Option<crate::session::fir_cache::EntryCache>,
     pub project_wide_change: bool,
     pub(crate) pipeline_plan_change: bool,
@@ -149,12 +153,18 @@ impl ProjectContext {
         metadata.effect_summaries.extend(behaviors.summaries);
         // Name and overload discovery already used the complete prepared
         // signatures. Effect analysis consumes the loaded semantic closure.
-        let summaries = &metadata.effect_summaries;
+        let mut paths = HashSet::new();
+        let mut definitions = HashSet::new();
+        for summary in &metadata.effect_summaries {
+            paths.insert(&summary.item);
+            definitions.extend(summary.definition.as_ref());
+        }
         metadata.flows.retain(|flow| {
-            summaries.iter().any(|summary| {
-                summary.item == flow.path
-                    || (flow.definition.is_some() && summary.definition == flow.definition)
-            })
+            paths.contains(&flow.path)
+                || flow
+                    .definition
+                    .as_ref()
+                    .is_some_and(|identity| definitions.contains(identity))
         });
         self.validated_external_environment = Some(Arc::new(
             ValidatedExternalEnvironment::with_library(environment, Some(library)),
@@ -195,6 +205,7 @@ impl ProjectContext {
             collect_body_artifacts: true,
             for_fir: false,
             body_counts: Default::default(),
+            effect_revision: None,
             fir_cache: None,
             project_wide_change: false,
             pipeline_plan_change: false,

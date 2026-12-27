@@ -70,9 +70,7 @@ impl EffectSemantics<'_> {
                 environment,
             } => (CallableReferenceTarget::Source(item), value, environment),
             LatentSource::StdReference { value, environment } => (
-                CallableReferenceTarget::StdIntrinsic(
-                    self.inputs.std_callable_values.get(&value)?.intrinsic,
-                ),
+                CallableReferenceTarget::StdIntrinsic(self.std_callable_value(&value)?.intrinsic),
                 value,
                 environment,
             ),
@@ -121,7 +119,7 @@ impl EffectSemantics<'_> {
         match reference.environment {
             Some(id) => self.native_environment_generics(
                 reference.owner,
-                &self.callable_environment(id)?.generics,
+                &self.shared_callable_environment(id)?.generics,
             ),
             None => Ok((vec![], vec![])),
         }
@@ -154,7 +152,7 @@ impl EffectSemantics<'_> {
         let substitutions = types.iter().cloned().collect();
         let application_owner = reference
             .environment
-            .map(|id| self.callable_environment(id).map(|env| env.owner))
+            .map(|id| self.shared_callable_environment(id).map(|env| env.owner))
             .transpose()?
             .unwrap_or(reference.owner);
         let row_arguments = self.type_row_arguments(&rows, Some(application_owner))?;
@@ -247,7 +245,7 @@ impl EffectSemantics<'_> {
         match reference.environment {
             Some(id) => self.native_environment_type_parameters(
                 reference.owner,
-                &self.callable_environment(id)?.generics,
+                &self.shared_callable_environment(id)?.generics,
             ),
             None => Ok(Default::default()),
         }

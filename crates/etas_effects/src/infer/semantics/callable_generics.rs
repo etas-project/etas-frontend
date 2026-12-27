@@ -31,20 +31,22 @@ impl<'a> ScopedGenericArguments<'a> {
 }
 
 impl EffectSemantics<'_> {
-    fn metadata_owner_parameters(
+    pub(super) fn metadata_owner_parameters(
         &self,
         graph: etas_code::CodeFingerprint,
     ) -> Option<(&[CallableGenericParam], usize)> {
         if let Some(method) = self
+            .external
             .implementation_graphs
             .get(&graph)
             .and_then(|index| index.and_then(|index| self.external_implementations.get(index)))
         {
             return Some((&method.owner_params, 0));
         }
-        self.external_defaults
-            .iter()
-            .find(|default| default.graph_key == graph)
+        self.external
+            .default_graphs
+            .get(&graph)
+            .copied()
             .map(|default| {
                 (
                     default.owner_params.as_slice(),
@@ -65,9 +67,21 @@ impl EffectSemantics<'_> {
         }
         let snapshot = source
             .environment
-            .map(|id| self.callable_environment(id))
-            .transpose()?
-            .ok_or_else(|| EffectSpecializationError::InvalidCallableEnvironment {
+            .map(|id| self.shared_callable_environment(id))
+            .transpose()?;
+        Self::captured_owner_types(source, (owner_params, offset), snapshot.as_deref())
+    }
+
+    pub(super) fn captured_owner_types(
+        source: crate::MetadataCallableSource,
+        (owner_params, offset): (&[CallableGenericParam], usize),
+        snapshot: Option<&crate::facts::CallableEnvironment>,
+    ) -> Result<std::collections::HashMap<TypeId, TypeId>, EffectSpecializationError> {
+        if owner_params.is_empty() {
+            return Ok(Default::default());
+        }
+        let snapshot =
+            snapshot.ok_or_else(|| EffectSpecializationError::InvalidCallableEnvironment {
                 reason: "metadata method owner has no captured type arguments".into(),
             })?;
         owner_params
@@ -114,8 +128,25 @@ impl EffectSemantics<'_> {
         }
         let environment = source
             .environment
-            .map(|id| self.callable_environment(id))
+            .map(|id| self.shared_callable_environment(id))
             .transpose()?;
+        self.captured_metadata_generics(
+            source,
+            mode,
+            node,
+            owner_parameters,
+            environment.as_deref(),
+        )
+    }
+
+    pub(super) fn captured_metadata_generics(
+        &self,
+        source: crate::MetadataCallableSource,
+        mode: CallableSummaryMode,
+        node: &etas_package_metadata::CallableValueNode,
+        owner_parameters: Option<(&[CallableGenericParam], usize)>,
+        environment: Option<&crate::facts::CallableEnvironment>,
+    ) -> Result<GenericSubstitutions, EffectSpecializationError> {
         let mut types = vec![];
         let mut rows = vec![];
         if let Some((parameters, offset)) = owner_parameters {
@@ -133,7 +164,6 @@ impl EffectSemantics<'_> {
                     position: (offset + position) as u32,
                 };
                 let value = environment
-                    .as_ref()
                     .and_then(|environment| environment.generics.get(&key))
                     .ok_or_else(|| EffectSpecializationError::InvalidCallableEnvironment {
                         reason: "metadata method owner has no checked generic capture binding"
@@ -153,7 +183,7 @@ impl EffectSemantics<'_> {
                 scope: binding.scope,
                 position: binding.position,
             };
-            let value = environment.as_ref().and_then(|env| env.generics.get(&key));
+            let value = environment.and_then(|env| env.generics.get(&key));
             if value.is_none()
                 && mode == CallableSummaryMode::Descriptor
                 && matches!(
@@ -296,7 +326,7 @@ impl EffectSemantics<'_> {
             return Ok(BTreeMap::new());
         }
         let snapshot = environment
-            .map(|environment| self.callable_environment(environment))
+            .map(|environment| self.shared_callable_environment(environment))
             .transpose()?;
         if let Some(snapshot) = &snapshot {
             // An invoked closure already carries its lexical owner's arguments.

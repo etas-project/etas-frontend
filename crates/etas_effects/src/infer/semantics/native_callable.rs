@@ -397,7 +397,7 @@ impl EffectSemantics<'_> {
         self.bind_spec_method_arguments(
             &template,
             &mut bindings,
-            environment.application,
+            || Ok(environment.application),
             &invocation_state,
             super::callable_generics::ScopedGenericArguments {
                 types: &types,

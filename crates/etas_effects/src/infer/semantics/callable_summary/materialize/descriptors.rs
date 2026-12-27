@@ -37,7 +37,8 @@ impl EffectSemantics<'_> {
             .into_iter()
             .map(Descriptor::Captured)
             .chain(
-                self.callable_references
+                self.callables
+                    .references
                     .keys()
                     .cloned()
                     .map(Descriptor::Reference),
@@ -249,7 +250,7 @@ impl EffectSemantics<'_> {
     ) -> Result<CallableReferenceAnalysis, EffectPipelineError> {
         let mut key = reference.clone();
         key.environment = None;
-        let source = *self.callable_references.get(&key).ok_or_else(|| {
+        let source = *self.callables.references.get(&key).ok_or_else(|| {
             EffectPipelineError::InvalidCallableFacts {
                 reason: "exported reference has no checked declaration fact".into(),
             }
@@ -317,9 +318,7 @@ impl EffectSemantics<'_> {
             }
             CallableReferenceTarget::StdIntrinsic(intrinsic) => {
                 let fact = self
-                    .inputs
-                    .std_callable_values
-                    .get(&reference.value)
+                    .std_callable_value(&reference.value)
                     .ok_or_else(|| invalid("standard reference has no checked descriptor"))?;
                 if *intrinsic != fact.intrinsic {
                     return Err(invalid(

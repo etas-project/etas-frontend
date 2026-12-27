@@ -7,6 +7,7 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
     type Summary = EffectSummary;
 
     fn select_unit(&mut self, unit: EffectUnit) {
+        self.dependencies.select_unit(unit);
         self.select_reader(unit.owner());
     }
 
@@ -53,6 +54,10 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
         unit.analysis_body_with_context(&self.context)
     }
 
+    fn needs_body_discovery(&self, unit: Self::Unit) -> bool {
+        !self.spec_method_targets.is_empty() || self.work.needs_discovery(unit)
+    }
+
     fn unit_dependencies(&self, unit: Self::Unit) -> Vec<Self::Unit> {
         unit.owner()
             .and_then(|owner| self.spec_unit_targets.get(&owner))
@@ -74,7 +79,7 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
         let mut state = EffectState::for_unit(context.unit);
         if let EffectUnit::Item(item) = context.unit
             && self
-                .type_queries
+                .callables
                 .active_agent_methods
                 .get_or_init(|| {
                     self.types
@@ -160,6 +165,7 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
         current: Option<&Self::Summary>,
     ) -> Self::Summary {
         self.trace_equations.summarize(context.unit, &mut summary);
+        self.snapshots.canonicalize_rows(&mut summary);
         self.inputs
             .unit_effects
             .insert(context.unit, summary.clone());

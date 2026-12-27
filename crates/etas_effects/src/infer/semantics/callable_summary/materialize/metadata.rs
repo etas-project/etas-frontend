@@ -14,33 +14,11 @@ impl EffectSemantics<'_> {
     pub(crate) fn materialize_metadata_callable_analyses(
         &mut self,
     ) -> Result<(), EffectPipelineError> {
-        for metadata in self.external_summaries {
-            if let Some(control) = self.query_control {
-                control
-                    .checkpoint()
-                    .map_err(EffectPipelineError::Interrupted)?;
-            }
-            let Some(contract) = &metadata.callable_contract else {
-                continue;
-            };
-            match self
-                .inputs
-                .external_descriptor_graphs
-                .entry(contract.descriptor_fingerprint)
-            {
-                std::collections::btree_map::Entry::Vacant(entry) => {
-                    entry.insert(contract.graph.clone());
-                }
-                std::collections::btree_map::Entry::Occupied(entry)
-                    if entry.get() != &contract.graph =>
-                {
-                    return Err(invalid(
-                        "external descriptor fingerprint identifies different graphs",
-                    ));
-                }
-                std::collections::btree_map::Entry::Occupied(_) => {}
-            }
-        }
+        crate::facts::effect_facts::bind_descriptor_graphs(
+            &mut self.inputs.external_descriptor_graphs,
+            self.external_summaries,
+            self.query_control,
+        )?;
         let mut sources = self.discovered_external_method_sources.borrow().clone();
         let mut object_sources = BTreeSet::new();
         for witness in self
@@ -54,6 +32,7 @@ impl EffectSemantics<'_> {
                 continue;
             };
             let method = self
+                .external
                 .implementation_identities
                 .get(identity)
                 .and_then(|index| *index)
@@ -88,11 +67,13 @@ impl EffectSemantics<'_> {
             let etas_package_metadata::CallableContractTarget::Method(identity) = target else {
                 continue;
             };
-            let mut definitions = self
-                .external_implementations
-                .iter()
-                .filter(|method| &method.identity == identity);
-            let (Some(method), None) = (definitions.next(), definitions.next()) else {
+            let Some(method) = self
+                .external
+                .implementation_identities
+                .get(identity)
+                .and_then(|index| *index)
+                .and_then(|index| self.external_implementations.get(index))
+            else {
                 return Err(invalid(
                     "method conformance has no unique anchored behavior graph",
                 ));
@@ -207,14 +188,19 @@ impl EffectSemantics<'_> {
             })?;
             if let std::collections::btree_map::Entry::Vacant(entry) = graphs.entry(key) {
                 budget::charge(graph, &mut nodes, &mut bytes)?;
+                let implementation = self
+                    .external
+                    .implementation_graphs
+                    .get(&key)
+                    .and_then(|index| *index)
+                    .and_then(|index| self.external_implementations.get(index));
+                let shared = implementation
+                    .map(|method| &method.graph)
+                    .or_else(|| self.frozen_graphs.get(&key).map(|proof| &proof.graph))
+                    .filter(|source| std::ptr::eq(source.as_ref(), graph));
                 entry.insert(Arc::new(MetadataCallableGraphFact {
-                    implementation: self
-                        .implementation_graphs
-                        .get(&key)
-                        .and_then(|index| *index)
-                        .and_then(|index| self.external_implementations.get(index))
-                        .map(|method| method.identity.clone()),
-                    graph: Arc::new(graph.clone()),
+                    implementation: implementation.map(|method| method.identity.clone()),
+                    graph: shared.cloned().unwrap_or_else(|| Arc::new(graph.clone())),
                     objects: objects.to_vec(),
                     signatures: values
                         .iter()

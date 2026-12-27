@@ -418,7 +418,7 @@ impl HirAnalysisSemantics for EffectSemantics<'_> {
             }
             pure.clone()
         } else {
-            Arc::new(state.summary.clone())
+            self.snapshots.snapshot(&state.summary)
         };
         self.record_trace_fact(TraceFact::Stmt(stmt));
         self.inputs.stmt_effects.insert(stmt, fact);
@@ -931,7 +931,7 @@ impl EffectSemantics<'_> {
             }
             pure.clone()
         } else {
-            Arc::new(state.summary.clone())
+            self.snapshots.snapshot(&state.summary)
         };
         state.summary.exits = exits;
         self.record_trace_fact(TraceFact::Expr(expr));

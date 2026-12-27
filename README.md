@@ -32,6 +32,7 @@ cargo test -p etas_syntax
 ## Documentation
 
 - [Frontend design](docs/architect/phase1-frontend-design.md)
+- [Effect inference, revision reuse and profiling](docs/effect-inference.md)
 - [Standard library source implementation](https://github.com/etas-project/etas-core/blob/main/docs/std-source-declarations.md)
 - [Language specification](https://github.com/etas-project/etas/tree/main/docs/design)
 

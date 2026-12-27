@@ -54,6 +54,18 @@ impl EffectSemantics<'_> {
             let outgoing = plan
                 .dependencies(mode)
                 .map_err(|error| context(error, "resolving checked callable dependencies"))?;
+            // A dependency-free root is already a singleton acyclic SCC.
+            // Apply all normal checks and publication rules without allocating
+            // three graph maps and running Tarjan for an isolated callable.
+            if key == root && outgoing.is_empty() {
+                self.callable_summary_checkpoint()?;
+                let summary = self.apply_acyclic_callable_summary(&plan, &BTreeMap::new(), mode)?;
+                self.callable_summaries
+                    .borrow_mut()
+                    .summaries
+                    .insert(root, summary.clone());
+                return Ok(summary);
+            }
             edges = edges.saturating_add(outgoing.len());
             if edges > etas_package_metadata::MAX_METADATA_GRAPH_NODES {
                 return Err(invalid(
@@ -88,19 +100,7 @@ impl EffectSemantics<'_> {
                     let plan = plans
                         .get(&key)
                         .ok_or_else(|| invalid("callable component has no checked plan"))?;
-                    let mut summary = self
-                        .apply_callable_summary(plan, &summaries, mode)
-                        .map_err(|error| context(error, "solving checked callable summary"))?;
-                    summary.stabilize_for_fixpoint(None);
-                    summary.action_trace = summary.action_trace.shared();
-                    if let Some(exits) = &mut summary.exits {
-                        for exit in &mut exits.exits {
-                            exit.trace = std::mem::take(&mut exit.trace).shared();
-                        }
-                        for exit in &mut exits.parameter_exits {
-                            exit.prefix = std::mem::take(&mut exit.prefix).shared();
-                        }
-                    }
+                    let summary = self.apply_acyclic_callable_summary(plan, &summaries, mode)?;
                     summaries.insert(key, summary);
                 }
                 continue;
@@ -170,6 +170,28 @@ impl EffectSemantics<'_> {
             .borrow_mut()
             .summaries
             .extend(summaries);
+        Ok(summary)
+    }
+
+    fn apply_acyclic_callable_summary(
+        &self,
+        plan: &CallableSummaryPlan,
+        summaries: &BTreeMap<CallableSummaryKey, EffectSummary>,
+        mode: CallableSummaryMode,
+    ) -> Result<EffectSummary, EffectSpecializationError> {
+        let mut summary = self
+            .apply_callable_summary(plan, summaries, mode)
+            .map_err(|error| context(error, "solving checked callable summary"))?;
+        summary.stabilize_for_fixpoint(None);
+        summary.action_trace = summary.action_trace.shared();
+        if let Some(exits) = &mut summary.exits {
+            for exit in &mut exits.exits {
+                exit.trace = std::mem::take(&mut exit.trace).shared();
+            }
+            for exit in &mut exits.parameter_exits {
+                exit.prefix = std::mem::take(&mut exit.prefix).shared();
+            }
+        }
         Ok(summary)
     }
 

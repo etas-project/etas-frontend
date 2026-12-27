@@ -67,6 +67,9 @@ impl EffectSemantics<'_> {
         &self,
         owner: etas_hir::HirItemId,
     ) -> Result<CodeFingerprint, EffectSpecializationError> {
+        if let Some(fingerprint) = self.type_queries.capture_scopes.borrow().get(&owner) {
+            return Ok(*fingerprint);
+        }
         let declaration = self
             .hir
             .items
@@ -77,10 +80,12 @@ impl EffectSemantics<'_> {
             .and_then(|symbol| self.hir.declaration_path(symbol));
         let scope = serde_json::to_vec(&(path, declaration.span()))
             .map_err(|_| invalid("capture scope has no checked identity"))?;
-        Ok(CodeFingerprint::of_bytes(
-            "etas.effects.capture-owner-scope.v1",
-            &scope,
-        ))
+        let fingerprint = CodeFingerprint::of_bytes("etas.effects.capture-owner-scope.v1", &scope);
+        self.type_queries
+            .capture_scopes
+            .borrow_mut()
+            .insert(owner, fingerprint);
+        Ok(fingerprint)
     }
 
     pub(crate) fn callable_environment_site(
@@ -99,7 +104,7 @@ impl EffectSemantics<'_> {
     }
 
     fn capture_site_index(&self) -> &CaptureSites {
-        self.type_queries.capture_sites.get_or_init(|| {
+        self.callables.capture_sites.get_or_init(|| {
             let mut sites = CaptureSites::default();
             let mut ordinals = std::collections::HashMap::<_, u32>::new();
             for (expr, node) in self.hir.exprs.iter() {
@@ -124,20 +129,31 @@ impl EffectSemantics<'_> {
         &self,
         id: CallableEnvironmentId,
     ) -> Result<CallableEnvironment, EffectSpecializationError> {
+        self.shared_callable_environment(id)
+            .map(Arc::unwrap_or_clone)
+    }
+
+    /// Resolving pending origins may refine the parameters for this query.
+    /// Readers of already resolved frames only need a snapshot handle.
+    pub(super) fn shared_callable_environment(
+        &self,
+        id: CallableEnvironmentId,
+    ) -> Result<Arc<CallableEnvironment>, EffectSpecializationError> {
         self.dependencies.read_frame(id);
         if self.callable_environment_nodes.get() > etas_package_metadata::MAX_METADATA_GRAPH_NODES {
             return Err(invalid(
                 "callable environment graph exceeds the analysis node budget",
             ));
         }
-        let mut snapshot = self
+        let snapshot = self
             .callable_environments
             .borrow()
             .get(&id)
-            .map(|frame| frame.as_ref().clone())
+            .cloned()
             .ok_or_else(|| invalid("checked callable environment is missing"))?;
+        let mut refined = None;
         let mut nodes = 1 + snapshot.generics.len();
-        for sources in snapshot.parameters.values_mut() {
+        for (parameter, sources) in &snapshot.parameters {
             if !sources
                 .iter()
                 .any(|source| matches!(source, LatentSource::Unavailable { .. }))
@@ -174,9 +190,12 @@ impl EffectSemantics<'_> {
                     "resolved callable environment exceeds the analysis node budget",
                 ));
             }
-            *sources = resolved;
+            if &resolved != sources {
+                let frame = refined.get_or_insert_with(|| snapshot.as_ref().clone());
+                frame.parameters.insert(*parameter, resolved);
+            }
         }
-        Ok(snapshot)
+        Ok(refined.map_or(snapshot, Arc::new))
     }
 
     /// One frame joins the contributions of its input equations. Re-evaluating
@@ -247,6 +266,15 @@ impl EffectSemantics<'_> {
     ) -> Result<(), EffectSpecializationError> {
         let mut environments = self.callable_environments.borrow_mut();
         let existing = environments.get(&id).map(Arc::as_ref);
+        // A repeated data-only application has no origins to resolve or widen.
+        if snapshot.parameters.values().all(BTreeSet::is_empty)
+            && existing == Some(&snapshot)
+            && self.callable_environment_nodes.get()
+                <= etas_package_metadata::MAX_METADATA_GRAPH_NODES
+        {
+            self.dependencies.read_frame(id);
+            return Ok(());
+        }
         let old_nodes = existing.map_or(0, node_count);
         let mut joined = snapshot;
         if let Some(existing) = existing {
@@ -456,7 +484,7 @@ impl EffectSemantics<'_> {
                 positions
             };
             let snapshot = environment
-                .map(|id| self.callable_environment(id))
+                .map(|id| self.shared_callable_environment(id))
                 .transpose()
                 .ok()?;
             for (returned, suffix) in selected {

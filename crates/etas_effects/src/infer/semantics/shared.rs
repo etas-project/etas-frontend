@@ -21,6 +21,6 @@ pub(super) use crate::{
     effect_var_id_from_name,
 };
 
-pub(super) use super::engine::{arg_expr, external_summary_matches_path, limit_kind_from_std};
+pub(super) use super::engine::{arg_expr, limit_kind_from_std};
 pub(super) use super::state::{EffectState, LatentSource};
 pub(super) use super::static_string::evaluate_static_string;

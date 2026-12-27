@@ -146,7 +146,7 @@ fn known_callable_values_do_not_erase_unknown_control_or_supply_missing_values()
             },
             trace: ActionTraceDomain::Empty,
         }],
-        gaps: BTreeSet::from([OutcomeAnalysisGap::ExternalCall(HirExprId(8))]),
+        gaps: crate::SharedSet::from([OutcomeAnalysisGap::ExternalCall(HirExprId(8))]),
         handler_gaps: Default::default(),
         parameter_exits: Vec::new(),
         receiver_projections: Default::default(),

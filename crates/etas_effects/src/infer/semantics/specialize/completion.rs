@@ -190,7 +190,7 @@ impl EffectSemantics<'_> {
             if actual.exits.iter().all(|exit| matches!(exit.outcome, CallableOutcome::Returned { ty, .. } if relation.assignable(ty, output).is_ok())) {
                 exits.gaps.remove(&obligation);
                 exits.parameter_exits.retain(|exit| !(exit.target == *target && exit.source == *source));
-                exits.gaps.extend(actual.gaps.iter().cloned());
+                exits.gaps.union_assign(&actual.gaps);
             }
         }
         Ok(())

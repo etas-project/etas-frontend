@@ -1,5 +1,5 @@
 use etas_hir_analysis::interprocedural::{
-    InterproceduralAnalysis, InterproceduralAnalysisResult, SummaryStore,
+    CallGraph, ComponentSolutions, SummarySolver, SummaryStore,
 };
 use std::{collections::BTreeMap, sync::Arc};
 
@@ -631,7 +631,7 @@ pub fn analyze_trace_spec_monitors(
     input: TraceSpecAnalysisInput<'_>,
     effects: &mut EffectOutput,
 ) -> Result<TraceSpecAnalysisOutput, EffectPipelineError> {
-    analyze_with_control(input, effects, None)
+    analyze_with_control(input, effects, None, TraceSpecDemand::Full, None)
 }
 
 pub fn analyze_trace_spec_monitors_controlled(
@@ -639,13 +639,23 @@ pub fn analyze_trace_spec_monitors_controlled(
     effects: &mut EffectOutput,
     control: &dyn etas_utils::PipelineExecutionControl,
 ) -> Result<TraceSpecAnalysisOutput, EffectPipelineError> {
-    analyze_with_control(input, effects, Some(control))
+    analyze_with_control(input, effects, Some(control), TraceSpecDemand::Full, None)
 }
 
-fn analyze_with_control(
+pub(crate) type TracePartition = (CallGraph<EffectUnit>, Vec<Vec<EffectUnit>>);
+
+#[derive(Clone, Copy)]
+pub(crate) enum TraceSpecDemand {
+    Full,
+    ResidualPlans,
+}
+
+pub(crate) fn analyze_with_control(
     input: TraceSpecAnalysisInput<'_>,
     effects: &mut EffectOutput,
     control: Option<&dyn etas_utils::PipelineExecutionControl>,
+    demand: TraceSpecDemand,
+    previous: Option<&TracePartition>,
 ) -> Result<TraceSpecAnalysisOutput, EffectPipelineError> {
     let _fingerprints = crate::infer::domain::TraceFingerprintScope::enter();
     let TraceSpecAnalysisInput {
@@ -670,23 +680,62 @@ fn analyze_with_control(
     )?;
     let source_conformances = collect_source_conformances(models, types, effects, control)?;
     let trace_spec_items = models.referenced_by_item.keys().copied().collect();
-    let analysis = InterproceduralAnalysis::new(
-        units.iter().copied(),
-        TraceSpecSemantics::new(hir, types, registry, &effects.facts, trace_spec_items),
-    );
-    let result = match control {
-        Some(control) => analysis
-            .solve_controlled(control)
-            .map_err(EffectPipelineError::Interrupted)?,
-        None => analysis.solve(),
+    let mut semantics =
+        TraceSpecSemantics::new(hir, types, registry, &effects.facts, trace_spec_items);
+    let checkpoint = || {
+        control
+            .map_or(Ok(()), |control| control.checkpoint())
+            .map_err(EffectPipelineError::Interrupted)
     };
-    let InterproceduralAnalysisResult {
-        semantics,
+    let solver = SummarySolver::default();
+    // Keep all secondary diagnostics for an incomplete or rejected program.
+    let demand = if effects.diagnostics.is_empty() {
+        demand
+    } else {
+        TraceSpecDemand::Full
+    };
+    // Only the local trace equations are demand-driven. Source and external
+    // conformance checks, permissions, and residual proof checks are mandatory.
+    let ComponentSolutions {
         summaries,
         convergence,
         diagnostics: analysis_diagnostics,
-        ..
-    } = result;
+    } = match demand {
+        TraceSpecDemand::Full => {
+            let result = solver.solve_incremental(
+                units.iter().copied(),
+                &mut semantics,
+                None,
+                |_| true,
+                &checkpoint,
+            )?;
+            ComponentSolutions {
+                summaries: result.summaries,
+                convergence: result.convergence,
+                diagnostics: result.diagnostics,
+            }
+        }
+        TraceSpecDemand::ResidualPlans if models.referenced_by_item.is_empty() => {
+            checkpoint()?;
+            ComponentSolutions {
+                summaries: SummaryStore::new(),
+                convergence: Vec::new(),
+                diagnostics: Vec::new(),
+            }
+        }
+        TraceSpecDemand::ResidualPlans => solver.solve_reachable(
+            units,
+            // Parameter defaults, lambdas, and handler arms owned by a
+            // contract item may independently report incomplete trace facts.
+            |unit| {
+                unit.owner()
+                    .is_some_and(|item| models.referenced_by_item.contains_key(&item))
+            },
+            &mut semantics,
+            previous.map(|(graph, components)| (graph, components.as_slice())),
+            &checkpoint,
+        )?,
+    };
     let (diagnostics, rejected_items, diagnostic_materialization_errors) = semantics.into_parts();
     if let Some(error) = diagnostic_materialization_errors.into_iter().next() {
         return Err(error);

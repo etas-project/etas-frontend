@@ -106,7 +106,7 @@ impl EffectSemantics<'_> {
                     CallableGenericValue::EffectRowFromCall { row, source },
                 ) if row.open.is_some() && row.effects.is_empty() => {
                     if let Some(environment) = captured {
-                        let snapshot = self.callable_environment(environment)?;
+                        let snapshot = self.shared_callable_environment(environment)?;
                         if snapshot
                             .generics
                             .get(&CallableGenericParameter::Native { owner, position })

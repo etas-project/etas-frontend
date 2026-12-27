@@ -1,10 +1,14 @@
-//! Independent sink SCCs can solve before the serial sweep. A component
-//! with cross-owner captures, late binding or shared evidence stays serial.
-use etas_hir::{HirExpr, HirFlowBody, HirItem};
-use etas_hir_analysis::interprocedural::{CallGraph, ComponentSolutions, SummarySolver};
+//! Components become eligible when all imported summaries are immutable.
+//! A failed isolation check never releases dependents: the ordinary ordered
+//! sweep handles the rejected component and all remaining work.
+use etas_hir::{HirExpr, HirExprId, HirFlowBody, HirItem, HirItemId, HirRevision, HirStmt};
+use etas_hir_analysis::interprocedural::{
+    CallGraph, ComponentSolutions, SummarySolver, SummaryStore,
+};
 use etas_utils::{PipelineExecutionControl, PipelineInterruption};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::time::Instant;
 
 use super::EffectAnalysisInput;
 use crate::infer::semantics::{
@@ -13,106 +17,387 @@ use crate::infer::semantics::{
 };
 use crate::{EffectSummary, EffectUnit};
 
-pub(crate) fn solve<'a>(
-    input: &EffectAnalysisInput<'a>,
-    indexes: &EffectIndexes,
-    semantics: &mut EffectSemantics<'_>,
-    graph: &CallGraph<EffectUnit>,
-    components: &[Vec<EffectUnit>],
-    control: Option<&'a dyn PipelineExecutionControl>,
-) -> Result<Vec<ComponentSolutions<EffectUnit, EffectSummary>>, PipelineInterruption> {
-    let executor = etas_utils::CompilerExecutor::for_request(8);
-    if executor.jobs() < 2 || components.len() < 64 || !input.frozen_calls.is_empty() {
-        return Ok(Vec::new());
+#[derive(Clone, Default)]
+struct Work {
+    weight: usize,
+    shared: bool,
+    needs_discovery: bool,
+}
+
+/// Count the primitive transfers, extra control-flow joins and call
+/// substitutions while constructing the shared typed index.
+pub(crate) struct WorkIndex {
+    dense: Vec<Work>,
+    sparse: HashMap<HirItemId, Work>,
+}
+
+fn path_definition<'a>(hir: &'a HirRevision, expr: &HirExpr) -> Option<&'a etas_hir::SymbolDef> {
+    let HirExpr::Path(path) = expr else {
+        return None;
+    };
+    let etas_hir::ResolveResult::Resolved(symbol) = path.resolution else {
+        return None;
+    };
+    Some(&hir.symbols.get(symbol)?.def)
+}
+
+impl WorkIndex {
+    pub(crate) fn new(hir: &HirRevision) -> Self {
+        // Avoid a hash operation per expression in ordinary source HIR.
+        // Linked images may keep an ID extent much larger than local code.
+        let mut work = Self {
+            dense: if hir.items.len() <= hir.index().expr_item.len() {
+                vec![Work::default(); hir.items.len()]
+            } else {
+                Vec::new()
+            },
+            sparse: HashMap::new(),
+        };
+        for (id, stmt) in hir.stmts.iter() {
+            if matches!(
+                stmt,
+                HirStmt::For { .. } | HirStmt::While { .. } | HirStmt::Retry { .. }
+            ) && let Some(&item) = hir.index().stmt_item.get(&id)
+            {
+                work.entry(item).weight += 16;
+            }
+        }
+        work
     }
-    let mut excluded = HashSet::new();
-    for unit in semantics.analysis_units.iter() {
-        if !matches!(unit, EffectUnit::Item(_)) {
-            excluded.extend(unit.owner());
+
+    fn entry(&mut self, item: HirItemId) -> &mut Work {
+        if let Some(work) = self.dense.get_mut(item.0 as usize) {
+            work
+        } else {
+            self.sparse.entry(item).or_default()
         }
     }
-    let index = input.hir.index();
-    for (id, expr) in input.hir.exprs.iter() {
-        let allowed = match expr {
-            HirExpr::Call { .. } => input.types.facts.source_flow_calls.contains_key(&id),
-            HirExpr::MethodCall { .. }
+
+    fn get(&self, item: HirItemId) -> Option<&Work> {
+        self.dense
+            .get(item.0 as usize)
+            .or_else(|| self.sparse.get(&item))
+            .filter(|work| work.weight != 0)
+    }
+
+    /// Bulk owner lookup avoids hashing every HIR ID during the index pass.
+    /// For sparse linked images, use the existing compact HIR index directly.
+    pub(crate) fn observer<'a>(
+        &'a mut self,
+        hir: &'a HirRevision,
+        types: &'a etas_types::TypeOutput,
+    ) -> impl FnMut(HirExprId, &HirExpr) + 'a {
+        let owners = &hir.index().expr_item;
+        let dense = (hir.exprs.len() <= 2 * owners.len()).then(|| {
+            let mut slots = vec![None; hir.exprs.len()];
+            for (id, &item) in owners.iter() {
+                slots[id.0 as usize] = Some(item);
+            }
+            slots
+        });
+        move |id, expr| {
+            let item = match &dense {
+                Some(slots) => slots[id.0 as usize],
+                None => owners.get(&id).copied(),
+            };
+            if let Some(item) = item {
+                Self::observe(self.entry(item), hir, types, id, expr);
+            }
+        }
+    }
+
+    fn observe(
+        work: &mut Work,
+        hir: &HirRevision,
+        types: &etas_types::TypeOutput,
+        id: HirExprId,
+        expr: &HirExpr,
+    ) {
+        work.weight += 1;
+        if !work.needs_discovery {
+            // The only path references admitted by the fast path are local
+            // bindings. Callable names, constructors, closures and all other
+            // nontrivial expressions still use ordinary call discovery.
+            work.needs_discovery = match expr {
+                HirExpr::Literal(_)
+                | HirExpr::Binary { .. }
+                | HirExpr::Unary { .. }
+                | HirExpr::Block(_)
+                | HirExpr::If { .. }
+                | HirExpr::Match { .. } => false,
+                HirExpr::Path(_) => !matches!(
+                    path_definition(hir, expr),
+                    Some(etas_hir::SymbolDef::Param { .. } | etas_hir::SymbolDef::Local { .. })
+                ),
+                _ => true,
+            };
+        }
+        match expr {
+            HirExpr::If { .. } => work.weight += 6,
+            HirExpr::Match { arms, .. } => work.weight += 3 * arms.len(),
+            HirExpr::Call { callee, .. }
+                if types.facts.source_flow_calls.contains_key(&id)
+                    || matches!(path_definition(hir,&hir.exprs[*callee]), Some(etas_hir::SymbolDef::Item {item}) if matches!(hir.items[*item], HirItem::Flow(_))) =>
+            {
+                work.weight += 12;
+                if let Some(generic) = types.facts.generic_instantiations.get(&id) {
+                    work.weight +=
+                        4 * (generic.type_bindings.len() + generic.effect_row_bindings.len());
+                }
+            }
+            // A handler, callback or late-bound target may need body facts
+            // from a different owner, not just an immutable summary.
+            HirExpr::Call { .. }
+            | HirExpr::MethodCall { .. }
             | HirExpr::SpecMethodCall { .. }
             | HirExpr::Perform { .. }
             | HirExpr::Infer { .. }
             | HirExpr::Handle { .. }
             | HirExpr::Handler { .. }
             | HirExpr::Lambda { .. }
-            | HirExpr::Reflect(_) => false,
-            _ => true,
-        };
-        if !allowed {
-            excluded.extend(index.expr_item.get(&id));
+            | HirExpr::Reflect(_) => work.shared = true,
+            _ => {}
         }
     }
-    let candidates = components
-        .iter()
-        .filter(|component| {
-            component.iter().all(|unit| {
-                let EffectUnit::Item(item) = unit else {
-                    return false;
-                };
-                let HirItem::Flow(flow) = &input.hir.items[*item] else {
-                    return false;
-                };
-                !excluded.contains(item)
-                    && flow.type_params.is_empty()
-                    && matches!(flow.body, HirFlowBody::Block(_) | HirFlowBody::Expr { .. })
-                    && graph
-                        .dependencies(*unit)
-                        .iter()
-                        .all(|target| component.contains(target))
-            })
-        })
-        .map(Vec::as_slice)
-        .collect::<Vec<_>>();
-    // Amortize worker-local lookup indexes and trace caches.
-    let workers = executor.jobs().min(candidates.len() / 16);
-    if workers < 2 {
+
+    /// Account for implicit dependency sources on otherwise simple
+    /// expressions (e.g. an existential coercion or method witness).
+    pub(crate) fn index_implicit_calls(
+        &mut self,
+        hir: &HirRevision,
+        types: &etas_types::TypeOutput,
+    ) {
+        let facts = &types.facts;
+        for expr in facts
+            .checked_method_calls
+            .keys()
+            .chain(facts.declared_call_arguments.keys())
+            .chain(facts.existential_packs.keys())
+            .chain(facts.reflections.keys())
+            .chain(facts.agent_inferences.keys())
+            .chain(facts.generic_instantiations.keys())
+            .chain(facts.std_intrinsic_calls.keys())
+        {
+            if let Some(&owner) = hir.index().expr_item.get(expr) {
+                self.entry(owner).needs_discovery = true;
+            }
+        }
+    }
+
+    pub(crate) fn needs_discovery(&self, unit: EffectUnit) -> bool {
+        match unit {
+            EffectUnit::Item(item) => self.get(item).is_none_or(|work| work.needs_discovery),
+            _ => true,
+        }
+    }
+
+    fn cost(
+        &self,
+        unit: EffectUnit,
+        hir: &HirRevision,
+        excluded: &HashSet<HirItemId>,
+    ) -> Option<usize> {
+        let EffectUnit::Item(item) = unit else {
+            return None;
+        };
+        let HirItem::Flow(flow) = &hir.items[item] else {
+            return None;
+        };
+        let work = self.get(item)?;
+        (!work.shared
+            && !excluded.contains(&item)
+            && flow.type_params.is_empty()
+            && matches!(flow.body, HirFlowBody::Block(_) | HirFlowBody::Expr { .. }))
+        .then_some(work.weight)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Stats {
+    pub candidates: usize,
+    pub cost: usize,
+    pub dependency: usize,
+    pub semantics: usize,
+    pub waves: usize,
+}
+
+type Batch = ComponentSolutions<EffectUnit, EffectSummary>;
+
+pub(super) fn solve<'a>(
+    input: &EffectAnalysisInput<'a>,
+    indexes: &EffectIndexes<'a>,
+    semantics: &mut EffectSemantics<'_>,
+    graph: &CallGraph<EffectUnit>,
+    components: &[Vec<EffectUnit>],
+    control: Option<&'a dyn PipelineExecutionControl>,
+    stats: &mut Stats,
+) -> Result<Vec<Batch>, PipelineInterruption> {
+    let executor = etas_utils::CompilerExecutor::for_request(8);
+    stats.candidates = components.len();
+    if executor.jobs() < 2 || components.len() < 2 {
+        stats.cost = components.len();
         return Ok(Vec::new());
     }
-    let shapes = &semantics.latent_type_shapes;
-    let units = &semantics.analysis_units;
-    let chunks: Vec<_> = candidates
-        .chunks(candidates.len().div_ceil(workers))
+    if !input.frozen_calls.is_empty() {
+        stats.semantics = components.len();
+        return Ok(Vec::new());
+    }
+    let excluded: HashSet<_> = semantics
+        .analysis_units
+        .iter()
+        .filter(|unit| !matches!(unit, EffectUnit::Item(_)))
+        .filter_map(|unit| unit.owner())
         .collect();
-    let batches = executor.try_map(chunks, control, |chunk| {
-        let _fingerprints = crate::infer::domain::TraceFingerprintScope::enter();
-        let checkpoint = || control.map_or(Ok(()), |control| control.checkpoint());
-        let mut worker = EffectSemantics::from_input(
-            input.clone(),
-            indexes,
-            EffectTypeQueries::read_only().into(),
-        );
-        worker.latent_type_shapes = Arc::clone(shapes);
-        worker.analysis_units = Arc::clone(units);
-        worker.query_control = control;
-        let owners = chunk
+    let mut component_of = HashMap::new();
+    let mut costs = Vec::with_capacity(components.len());
+    for (index, component) in components.iter().enumerate() {
+        let cost = component
             .iter()
-            .flat_map(|c| c.iter().copied())
-            .filter_map(EffectUnit::owner)
-            .collect::<HashSet<_>>();
-        let result =
-            SummarySolver::default().solve_independent(&mut worker, graph, chunk, &checkpoint)?;
-        worker.select_reader(None);
-        if let Some(error) = worker.callable_summaries.borrow_mut().interruption.take() {
-            return Err(error);
+            .map(|&unit| indexes.work.cost(unit, input.hir, &excluded))
+            .sum::<Option<usize>>();
+        if cost.is_none() {
+            stats.semantics += 1;
         }
-        if !result.diagnostics.is_empty() || !worker.independent(&owners) {
-            return Ok(None);
+        costs.push(cost);
+        for &unit in component {
+            component_of.insert(unit, index);
         }
-        Ok(Some((worker.take_transfers(), result)))
-    })?;
-    Ok(batches
-        .into_iter()
-        .flatten()
-        .map(|(transfers, result)| {
-            semantics.merge_independent(transfers);
-            result
-        })
-        .collect())
+    }
+    let mut remaining = vec![0; components.len()];
+    let mut successors = vec![Vec::new(); components.len()];
+    let mut ready = Vec::new();
+    for (index, component) in components.iter().enumerate() {
+        let Some(weight) = costs[index] else { continue };
+        for dependency in component
+            .iter()
+            .flat_map(|&unit| graph.iter_dependencies(unit))
+        {
+            let source = component_of[&dependency];
+            if index != source {
+                remaining[index] += 1;
+                successors[source].push(index);
+            }
+        }
+        if remaining[index] == 0 {
+            ready.push((index, weight));
+        }
+    }
+
+    // Small bodies are cheaper to solve locally than to distribute and merge.
+    // Adapt the next wave's grain to the transfer time measured in this solve.
+    let mut grain = 2304;
+    let mut solved = Vec::new();
+    let mut accepted = 0;
+    while !ready.is_empty() {
+        let work: usize = ready.iter().map(|(_, weight)| *weight).sum();
+        let jobs = executor.jobs().min(ready.len()).min(work / grain);
+        if jobs < 2 {
+            stats.cost += ready.len();
+            break;
+        }
+        if stats.waves == 0 {
+            // Initialize before dispatch: otherwise the first expression in
+            // each worker can contend on this shared OnceLock.
+            input.type_indexes.shapes(input.types);
+        }
+        stats.waves += 1;
+        // Keep similarly sized neighboring bodies together for HIR locality.
+        // A source-order weighted partition also avoids sorting each wave.
+        let mut chunks = vec![Vec::new(); jobs];
+        let mut next = 0;
+        let mut scheduled = 0;
+        let total = ready.len();
+        for (offset, (id, weight)) in ready.drain(..).enumerate() {
+            if next + 1 < jobs
+                && !chunks[next].is_empty()
+                && (scheduled >= work * (next + 1) / jobs || total - offset == jobs - next - 1)
+            {
+                next += 1;
+            }
+            scheduled += weight;
+            chunks[next].push(components[id].as_slice());
+        }
+        let units = &semantics.analysis_units;
+        let published = &semantics.inputs.unit_effects;
+        let batches = executor.try_map(chunks, control, |chunk| {
+            let _fingerprints = crate::infer::domain::TraceFingerprintScope::enter();
+            let checkpoint = || control.map_or(Ok(()), |control| control.checkpoint());
+            let mut worker = EffectSemantics::from_input(
+                input.clone(),
+                indexes,
+                EffectTypeQueries::read_only().into(),
+            );
+            worker.analysis_units = Arc::clone(units);
+            worker.query_control = control;
+            let mut owners = HashSet::new();
+            let mut imports = SummaryStore::new();
+            let mut imported = HashSet::new();
+            for &unit in chunk.iter().flat_map(|c| c.iter()) {
+                owners.extend(unit.owner());
+                for dependency in graph.iter_dependencies(unit) {
+                    if let Some(summary) = published.get(&dependency)
+                        && !imports.contains(dependency)
+                    {
+                        imports.insert(dependency, summary.clone());
+                        imported.extend(dependency.owner());
+                        worker
+                            .inputs
+                            .unit_effects
+                            .insert(dependency, summary.clone());
+                    }
+                }
+            }
+            let started = Instant::now();
+            let result = SummarySolver::default().solve_ready(
+                &mut worker,
+                graph,
+                &chunk,
+                imports,
+                &checkpoint,
+            )?;
+            let ns = started.elapsed().as_nanos();
+            worker.select_reader(None);
+            if let Some(error) = worker.callable_summaries.borrow_mut().interruption.take() {
+                return Err(error);
+            }
+            // Only summary reads may cross the batch boundary. Do not expose
+            // imported summaries as newly computed body facts.
+            for &item in &imported {
+                worker.inputs.unit_effects.remove(&EffectUnit::Item(item));
+            }
+            let valid = result.diagnostics.is_empty() && worker.independent(&owners, &imported);
+            Ok((
+                ns,
+                chunk.len(),
+                valid.then(|| (worker.take_transfers(), result)),
+            ))
+        })?;
+        let nanos: u128 = batches.iter().map(|(ns, ..)| *ns).sum();
+        if nanos > 0 {
+            grain = (1_000_000 * work as u128 / nanos).clamp(512, 4608) as usize;
+        }
+        for (_, count, batch) in batches {
+            let Some((transfers, result)) = batch else {
+                stats.semantics += count;
+                continue;
+            };
+            if !semantics.merge_independent(transfers) {
+                stats.semantics += count;
+                continue;
+            }
+            accepted += count;
+            for component in &result.convergence {
+                let id = component_of[&component.units[0]];
+                for &next in &successors[id] {
+                    remaining[next] -= 1;
+                    if remaining[next] == 0 {
+                        ready.push((next, costs[next].unwrap()));
+                    }
+                }
+            }
+            solved.push(result);
+        }
+    }
+    stats.dependency = components.len() - accepted - stats.semantics - stats.cost;
+    Ok(solved)
 }

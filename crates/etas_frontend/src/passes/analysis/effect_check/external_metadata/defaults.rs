@@ -100,6 +100,9 @@ pub(in crate::passes::analysis::effect_check) fn external_parameter_defaults(
             Ok(())
         };
         for signature in &metadata.flows {
+            if signature.parameter_defaults.is_empty() {
+                continue;
+            }
             add(
                 &signature.parameter_defaults,
                 split_external_generic_params(&signature.generic_params).ordered,
@@ -108,6 +111,9 @@ pub(in crate::passes::analysis::effect_check) fn external_parameter_defaults(
             )?;
         }
         for signature in &metadata.agents {
+            if signature.parameter_defaults.is_empty() {
+                continue;
+            }
             add(
                 &signature.parameter_defaults,
                 split_external_generic_params(&signature.generic_params).ordered,
@@ -116,6 +122,9 @@ pub(in crate::passes::analysis::effect_check) fn external_parameter_defaults(
             )?;
         }
         for signature in &metadata.tools {
+            if signature.parameter_defaults.is_empty() {
+                continue;
+            }
             add(
                 &signature.parameter_defaults,
                 split_external_generic_params(&signature.generic_params).ordered,
@@ -124,6 +133,9 @@ pub(in crate::passes::analysis::effect_check) fn external_parameter_defaults(
             )?;
         }
         for signature in &metadata.actions {
+            if signature.parameter_defaults.is_empty() {
+                continue;
+            }
             add(
                 &signature.parameter_defaults,
                 split_external_generic_params(&signature.generic_params).ordered,

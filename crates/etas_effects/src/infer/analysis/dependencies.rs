@@ -1,7 +1,7 @@
 //! Inputs actually consulted by each item's effect transfers. The scheduling
 //! unit includes its handler arms, parameter defaults and anonymous flows,
 //! which share expression facts and lexical captures.
-use super::EffectAnalysisInput;
+use super::{EffectAnalysisInput, delta::EffectDelta};
 use crate::{EffectUnit, facts::CallableEnvironmentId};
 use etas_hir::{HirExprId, HirItemId, SymbolId};
 use etas_hir_analysis::interprocedural::CallGraph;
@@ -26,17 +26,63 @@ pub(crate) enum InputFact {
     MethodEvidence,
 }
 
+/// A local origin usually has a single reader. Avoid allocating a separate
+/// hash table for every expression on the serial merge path.
+#[derive(Default)]
+struct Readers {
+    first: Option<HirItemId>,
+    others: Option<Box<HashSet<HirItemId>>>,
+}
+
+impl Readers {
+    fn insert(&mut self, item: HirItemId) -> bool {
+        if self.first == Some(item) {
+            return false;
+        }
+        if self.first.is_none() {
+            self.first = Some(item);
+            return true;
+        }
+        self.others.get_or_insert_default().insert(item)
+    }
+
+    fn remove(&mut self, item: &HirItemId) {
+        if self.first.as_ref() == Some(item) {
+            self.first = self
+                .others
+                .as_ref()
+                .and_then(|set| set.iter().next().copied());
+            if let Some(next) = self.first {
+                self.others.as_mut().unwrap().remove(&next);
+            }
+        } else if let Some(others) = &mut self.others {
+            others.remove(item);
+        }
+    }
+
+    fn iter(&self) -> impl Iterator<Item = &HirItemId> {
+        self.first
+            .iter()
+            .chain(self.others.iter().flat_map(|set| set.iter()))
+    }
+}
+
 #[derive(Default)]
 pub(crate) struct RoundDependencies {
     /// A fresh outer solve must reproduce contributions to shared input
     /// equations (including writers seen only in a provisional sweep).
     producers: RefCell<HashSet<HirItemId>>,
     current: Option<HirItemId>,
+    nested: HashMap<HirItemId, HashSet<EffectUnit>>,
     /// Environments are published during a sweep. Only a reader which saw an
     /// earlier version needs another transfer when a writer refines the frame.
     frame_readers: RefCell<HashMap<CallableEnvironmentId, HashSet<HirItemId>>>,
     changed_frames: RefCell<HashSet<HirItemId>>,
-    reads: RefCell<HashMap<HirItemId, HashSet<InputFact>>>,
+    /// Reverse edges drive invalidation. The forward list only records
+    /// unique edges so an owner can unlink its old reads on re-analysis.
+    readers: RefCell<HashMap<InputFact, Readers>>,
+    reads: RefCell<HashMap<HirItemId, Vec<InputFact>>>,
+    recipes: RefCell<HashSet<u32>>,
     /// A diagnostic may be anchored in a callee even though it was emitted
     /// when applying that callee at this caller. Revisit its actual producer.
     revisit: RefCell<HashSet<HirItemId>>,
@@ -44,15 +90,34 @@ pub(crate) struct RoundDependencies {
 }
 
 impl RoundDependencies {
+    pub(crate) fn select_unit(&mut self, unit: EffectUnit) {
+        if !matches!(unit, EffectUnit::Item(_))
+            && let Some(owner) = unit.owner()
+        {
+            self.nested.entry(owner).or_default().insert(unit);
+        }
+    }
+
     pub(crate) fn read(&self, fact: InputFact) {
         if let Some(item) = self.current {
-            if !matches!(fact, InputFact::Owner(owner) | InputFact::BodyFacts(owner) if owner == item)
-            {
-                self.reads
-                    .borrow_mut()
-                    .entry(item)
-                    .or_default()
-                    .insert(fact);
+            self.record(item, fact);
+        }
+    }
+
+    fn record(&self, item: HirItemId, fact: InputFact) {
+        if matches!(fact, InputFact::Owner(owner) | InputFact::BodyFacts(owner) if owner == item) {
+            return;
+        }
+        if self
+            .readers
+            .borrow_mut()
+            .entry(fact)
+            .or_default()
+            .insert(item)
+        {
+            self.reads.borrow_mut().entry(item).or_default().push(fact);
+            if let InputFact::CallInput(id) = fact {
+                self.recipes.borrow_mut().insert(id);
             }
         }
     }
@@ -61,46 +126,73 @@ impl RoundDependencies {
         &self,
         hir: &etas_hir::HirRevision,
         owners: &HashSet<HirItemId>,
+        imported: &HashSet<HirItemId>,
     ) -> bool {
         self.producers.borrow().is_empty()
             && self.frame_readers.borrow().is_empty()
             && self.revisit.borrow().is_empty()
-            && self
-                .reads
-                .borrow()
-                .values()
-                .flatten()
-                .all(|read| match read {
-                    InputFact::Owner(owner) | InputFact::BodyFacts(owner) => owners.contains(owner),
-                    InputFact::Value(expr) | InputFact::ValueProjections(expr) => hir
-                        .index()
-                        .expr_item
-                        .get(expr)
-                        .is_some_and(|item| owners.contains(item)),
-                    InputFact::Parameter(symbol)
-                    | InputFact::Global(symbol)
-                    | InputFact::GlobalProjections(symbol) => {
-                        match hir.symbols.get(*symbol).map(|s| &s.def) {
-                            Some(etas_hir::SymbolDef::Param { owner, .. }) => {
-                                owners.contains(owner)
-                            }
-                            Some(etas_hir::SymbolDef::Local { binding, .. }) => hir
-                                .index()
-                                .stmt_item
-                                .get(binding)
-                                .is_some_and(|item| owners.contains(item)),
-                            _ => false,
+            && self.readers.borrow().keys().all(|read| match read {
+                InputFact::Owner(owner) => owners.contains(owner) || imported.contains(owner),
+                InputFact::BodyFacts(owner) => owners.contains(owner),
+                InputFact::Value(expr) | InputFact::ValueProjections(expr) => hir
+                    .index()
+                    .expr_item
+                    .get(expr)
+                    .is_some_and(|item| owners.contains(item)),
+                InputFact::Parameter(symbol)
+                | InputFact::Global(symbol)
+                | InputFact::GlobalProjections(symbol) => {
+                    match hir.symbols.get(*symbol).map(|s| &s.def) {
+                        // Resolving a direct callable path probes globals
+                        // before falling back to its immutable declaration.
+                        Some(etas_hir::SymbolDef::Item { item })
+                            if matches!(hir.items[*item], etas_hir::HirItem::Flow(_)) =>
+                        {
+                            owners.contains(item) || imported.contains(item)
                         }
+                        Some(etas_hir::SymbolDef::Param { owner, .. }) => owners.contains(owner),
+                        Some(etas_hir::SymbolDef::Local { binding, .. }) => hir
+                            .index()
+                            .stmt_item
+                            .get(binding)
+                            .is_some_and(|item| owners.contains(item)),
+                        _ => false,
                     }
-                    InputFact::HeapArgument(_) => true,
-                    _ => false,
-                })
+                }
+                InputFact::HeapArgument(_) => true,
+                _ => false,
+            })
     }
 
     pub(crate) fn merge_reads(&mut self, worker: Self) {
-        for (owner, reads) in worker.reads.into_inner() {
-            self.reads.get_mut().entry(owner).or_default().extend(reads);
+        let incoming = worker.readers.into_inner();
+        let readers = self.readers.get_mut();
+        if readers.is_empty() {
+            *readers = incoming;
+        } else {
+            readers.reserve(incoming.len());
+            for (fact, owners) in incoming {
+                readers
+                    .entry(fact)
+                    .and_modify(|existing| {
+                        for &owner in owners.iter() {
+                            existing.insert(owner);
+                        }
+                    })
+                    .or_insert(owners);
+            }
         }
+        for (owner, mut facts) in worker.reads.into_inner() {
+            let reads = self.reads.get_mut().entry(owner).or_default();
+            if reads.is_empty() {
+                *reads = facts;
+            } else {
+                // Discovery may already have recorded a subset of the reads.
+                facts.retain(|fact| !reads.contains(fact));
+                reads.extend(facts);
+            }
+        }
+        self.recipes.get_mut().extend(worker.recipes.into_inner());
     }
 
     pub(crate) fn produces_input(&self) {
@@ -141,184 +233,83 @@ impl RoundDependencies {
         self.current = item;
     }
 
-    pub(crate) fn invalidated(
+    pub(super) fn invalidated(
         &self,
-        old: &EffectAnalysisInput<'_>,
+        mut delta: EffectDelta,
         new: &EffectAnalysisInput<'_>,
         graph: &CallGraph<EffectUnit>,
         previous_dirty: &HashSet<HirItemId>,
-        changed_summaries: &HashSet<HirItemId>,
         components: &[etas_hir_analysis::interprocedural::ComponentConvergence<EffectUnit>],
     ) -> (HashSet<HirItemId>, bool) {
-        let mut changed = HashSet::new();
-        let mut dirty = self.revisit.borrow().clone();
-        macro_rules! changed_entries {
-            ($old:expr, $new:expr, |$binding:pat_param| $fact:expr) => {{
-                let before = &$old;
-                let after = &$new;
-                for (key, value) in after.iter() {
-                    if before.get(key) != Some(value) {
-                        let $binding = key;
-                        changed.insert($fact);
-                    }
-                }
-                for key in before.keys().filter(|key| !after.contains_key(*key)) {
-                    let $binding = key;
-                    changed.insert($fact);
-                }
-            }};
-        }
-        changed_entries!(old.parameter_effects, new.parameter_effects, |s| {
-            InputFact::Parameter(*s)
-        });
-        changed_entries!(old.captured_values, new.captured_values, |unit| {
-            InputFact::Capture(*unit)
-        });
-        dirty.extend(self.changed_frames.borrow().iter().copied());
-        changed_entries!(old.global_values.symbols, new.global_values.symbols, |s| {
-            InputFact::Global(*s)
-        });
-        changed_entries!(
-            old.global_values.symbol_projections,
-            new.global_values.symbol_projections,
-            |(s, _)| InputFact::GlobalProjections(*s)
-        );
-        changed_entries!(old.call_results.values, new.call_results.values, |id| {
-            InputFact::Value(*id)
-        });
-        changed_entries!(
-            old.call_results.heap_arguments,
-            new.call_results.heap_arguments,
-            |s| InputFact::HeapArgument(*s)
-        );
-        changed_entries!(
-            old.call_results.heap_argument_edges,
-            new.call_results.heap_argument_edges,
-            |(s, _)| InputFact::HeapArgument(*s)
-        );
-        changed_entries!(
-            old.call_results.heap_argument_projections,
-            new.call_results.heap_argument_projections,
-            |(s, _)| InputFact::HeapArgument(*s)
-        );
-        changed_entries!(
-            old.call_results.heap_states,
-            new.call_results.heap_states,
-            |(component, _)| InputFact::HeapState(*component)
-        );
-        changed_entries!(
-            old.call_results.value_projections,
-            new.call_results.value_projections,
-            |(id, _)| InputFact::ValueProjections(*id)
-        );
-        changed_entries!(old.parameter_projections, new.parameter_projections, |id| {
-            InputFact::Projection(*id)
-        });
-        changed_entries!(
-            old.external_parameter_projections,
-            new.external_parameter_projections,
-            |id| InputFact::ExternalProjection(*id)
-        );
-        // The next round restores recipes reachable from a retained projection.
-        // An unreferenced recipe has a sweep-local ID and must be interned again
-        // by its producers before a cached trace can refer to it.
-        let recipes = |input: &EffectAnalysisInput<'_>| {
-            input
-                .parameter_projections
-                .values()
-                .flat_map(|p| p.call_inputs.iter())
-                .map(|(id, value)| (*id, value.clone()))
-                .collect::<HashMap<_, _>>()
+        let readers = self.readers.borrow();
+        let readers_of = |fact| {
+            readers
+                .get(&fact)
+                .into_iter()
+                .flat_map(Readers::iter)
+                .copied()
         };
-        let old_recipes = recipes(old);
-        let new_recipes = recipes(new);
-        changed_entries!(old_recipes, new_recipes, |id| InputFact::CallInput(*id));
-        if old.method_evidence != new.method_evidence {
-            changed.insert(InputFact::MethodEvidence);
-        }
-        let mut topology = HashSet::new();
-        for (unit, captures) in new.captured_values.iter() {
-            let previous = old.captured_values.get(unit);
-            if previous == Some(captures) {
-                continue;
-            }
-            dirty.extend(unit.owner());
-            // Capture contents feed transfers; only captured callable values can
-            // add a call-graph edge. Empty frames do not merge components.
-            if captures.values.values().any(|sources| {
-                sources.iter().any(|source| {
+        let mut dirty = self.revisit.borrow().clone();
+        dirty.extend(self.changed_frames.borrow().iter().copied());
+        for &fact in &delta.facts {
+            dirty.extend(readers_of(fact));
+            if let InputFact::Capture(unit) = fact
+                && let Some(captures) = new.captured_values.get(&unit)
+            {
+                dirty.extend(unit.owner());
+                // Only a newly captured callable can change the graph.
+                if captures.values.values().flatten().any(|source| {
                     source
                         .captured_call_target()
-                        .is_some_and(|target| !graph.has_call(*unit, target))
-                })
-            }) {
-                topology.extend(unit.owner());
+                        .is_some_and(|target| !graph.has_call(unit, target))
+                }) {
+                    delta.topology.extend(unit.owner());
+                }
             }
         }
-        for (owner, targets) in new.spec_unit_targets.iter() {
-            if old.spec_unit_targets.get(owner) != Some(targets) {
-                topology.insert(*owner);
+        // A sweep-local recipe ID is reusable only if a retained projection
+        // restores the recipe on the next sweep.
+        if !self.recipes.borrow().is_empty() {
+            let retained = new
+                .parameter_projections
+                .values()
+                .flat_map(|p| p.call_inputs.keys().copied())
+                .collect::<HashSet<_>>();
+            for &id in self.recipes.borrow().difference(&retained) {
+                dirty.extend(readers_of(InputFact::CallInput(id)));
             }
         }
-        for (expr, targets) in new.spec_method_targets.iter() {
-            if old.spec_method_targets.get(expr) != Some(targets) {
-                topology.extend(new.hir.index().expr_item.get(expr));
-            }
-        }
-
-        let mut callers = HashMap::<HirItemId, Vec<HirItemId>>::new();
-        let mut notifications = HashSet::new();
-        let mut peers = HashMap::<HirItemId, Vec<HirItemId>>::new();
-        for (owner, reads) in self.reads.borrow().iter() {
-            if !changed.is_disjoint(reads) || reads.iter().any(|fact| matches!(fact, InputFact::CallInput(id) if !new_recipes.contains_key(id))) {
-                dirty.insert(*owner);
-            }
-            for fact in reads {
-                if let InputFact::Owner(dependency) | InputFact::BodyFacts(dependency) = fact {
-                    callers.entry(*dependency).or_default().push(*owner);
-                    if matches!(fact, InputFact::BodyFacts(_)) {
-                        // These readers consult in-sweep expression or handler facts in
-                        // addition to the public summary. Refresh both owners together.
-                        peers.entry(*dependency).or_default().push(*owner);
-                        peers.entry(*owner).or_default().push(*dependency);
-                    } else if changed_summaries.contains(dependency)
-                        && !previous_dirty.contains(owner)
-                    {
-                        notifications.insert(*owner);
+        let mut pending_summaries = false;
+        if !delta.summaries.is_empty() || !delta.topology.is_empty() {
+            let callers = |item| {
+                std::iter::once(EffectUnit::Item(item))
+                    .chain(self.nested.get(&item).into_iter().flatten().copied())
+                    .flat_map(|unit| graph.iter_dependents(unit))
+                    .filter_map(EffectUnit::owner)
+                    .chain(readers_of(InputFact::Owner(item)))
+            };
+            for owner in delta.summaries {
+                for caller in callers(owner) {
+                    if !previous_dirty.contains(&caller) {
+                        pending_summaries = true;
+                        dirty.insert(caller);
                     }
                 }
             }
-        }
-        for unit in graph.units() {
-            if let Some(owner) = unit.owner() {
-                let dependents = graph.dependents(unit);
-                if changed_summaries.contains(&owner) {
-                    notifications.extend(
-                        dependents
-                            .iter()
-                            .filter_map(|u| u.owner())
-                            .filter(|caller| !previous_dirty.contains(caller)),
-                    );
-                }
-                callers
-                    .entry(owner)
-                    .or_default()
-                    .extend(dependents.into_iter().filter_map(EffectUnit::owner));
-            }
-        }
-        let pending_summaries = !notifications.is_empty();
-        dirty.extend(notifications);
-        // New dispatch edges can merge previously separate components.
-        let mut pending: Vec<_> = topology.iter().copied().collect();
-        while let Some(item) = pending.pop() {
-            for caller in callers.get(&item).into_iter().flatten() {
-                if topology.insert(*caller) {
-                    pending.push(*caller);
+            // Newly discovered dispatch edges may merge formerly disjoint SCCs.
+            let mut pending: Vec<_> = delta.topology.iter().copied().collect();
+            while let Some(item) = pending.pop() {
+                for caller in callers(item).chain(readers_of(InputFact::BodyFacts(item))) {
+                    if delta.topology.insert(caller) {
+                        pending.push(caller);
+                    }
                 }
             }
+            dirty.extend(delta.topology);
         }
-        dirty.extend(topology);
-        Self::close_dependencies(&mut dirty, components, peers);
+        if !dirty.is_empty() {
+            self.close_dependencies(&mut dirty, components, HashMap::new());
+        }
         (dirty, pending_summaries)
     }
 
@@ -337,10 +328,6 @@ impl RoundDependencies {
         for (&item, reads) in self.reads.borrow().iter() {
             for read in reads {
                 match read {
-                    InputFact::BodyFacts(owner) => {
-                        peers.entry(*owner).or_default().push(item);
-                        peers.entry(item).or_default().push(*owner);
-                    }
                     // Retained value origins are keyed by producing expression.
                     // Removing an old origin must also invalidate its consumers,
                     // even if the new transfer produces no value at this site.
@@ -357,10 +344,11 @@ impl RoundDependencies {
                 }
             }
         }
-        Self::close_dependencies(dirty, components, peers);
+        self.close_dependencies(dirty, components, peers);
     }
 
     fn close_dependencies(
+        &self,
         dirty: &mut HashSet<HirItemId>,
         components: &[etas_hir_analysis::interprocedural::ComponentConvergence<EffectUnit>],
         mut peers: HashMap<HirItemId, Vec<HirItemId>>,
@@ -376,17 +364,50 @@ impl RoundDependencies {
             }
         }
         let mut pending: Vec<_> = dirty.iter().copied().collect();
+        let reads = self.reads.borrow();
+        let readers = self.readers.borrow();
         while let Some(owner) = pending.pop() {
-            for peer in peers.get(&owner).into_iter().flatten() {
-                if dirty.insert(*peer) {
-                    pending.push(*peer);
+            // Body facts are visible within a sweep. Both their producers
+            // and consumers have to restart when either side is invalidated.
+            let sources = reads.get(&owner).into_iter().flatten().filter_map(|fact| {
+                if let InputFact::BodyFacts(source) = fact {
+                    Some(source)
+                } else {
+                    None
+                }
+            });
+            let consumers = readers
+                .get(&InputFact::BodyFacts(owner))
+                .into_iter()
+                .flat_map(Readers::iter);
+            for &peer in peers
+                .get(&owner)
+                .into_iter()
+                .flatten()
+                .chain(sources)
+                .chain(consumers)
+            {
+                if dirty.insert(peer) {
+                    pending.push(peer);
                 }
             }
         }
     }
 
     pub(crate) fn retain(&mut self, dirty: &HashSet<HirItemId>) {
-        self.reads.get_mut().retain(|item, _| !dirty.contains(item));
+        for item in dirty {
+            for fact in self.reads.get_mut().remove(item).into_iter().flatten() {
+                let readers = self.readers.get_mut();
+                let owners = readers.get_mut(&fact).unwrap();
+                owners.remove(item);
+                if owners.first.is_none() {
+                    readers.remove(&fact);
+                    if let InputFact::CallInput(id) = fact {
+                        self.recipes.get_mut().remove(&id);
+                    }
+                }
+            }
+        }
         self.frame_readers.get_mut().retain(|_, readers| {
             readers.retain(|owner| !dirty.contains(owner));
             !readers.is_empty()

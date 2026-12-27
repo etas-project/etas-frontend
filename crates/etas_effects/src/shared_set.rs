@@ -18,6 +18,10 @@ impl<T> SharedSet<T> {
         self.0.as_deref().map_or(&[], Vec::as_slice)
     }
 
+    pub fn clear(&mut self) {
+        self.0 = None;
+    }
+
     pub fn first(&self) -> Option<&T> {
         self.values().first()
     }
@@ -41,9 +45,10 @@ impl<T: Ord> SharedSet<T> {
     }
 
     pub fn is_subset(&self, other: &Self) -> bool {
-        self.len() <= other.len()
-            && (std::ptr::eq(self.values(), other.values())
-                || self.iter().all(|v| other.contains(v)))
+        if self.len() == other.len() {
+            return self == other;
+        }
+        self.len() < other.len() && self.iter().all(|v| other.contains(v))
     }
 }
 
@@ -75,26 +80,55 @@ impl<T: Ord + Clone> SharedSet<T> {
         true
     }
 
-    pub fn retain(&mut self, keep: impl FnMut(&T) -> bool) {
-        if let Some(values) = &mut self.0 {
-            Arc::make_mut(values).retain(keep);
-            if values.is_empty() {
+    pub fn retain(&mut self, mut keep: impl FnMut(&T) -> bool) {
+        let Some(values) = &mut self.0 else {
+            return;
+        };
+        if let Some(unique) = Arc::get_mut(values) {
+            unique.retain(keep);
+            if unique.is_empty() {
                 self.0 = None;
             }
+            return;
+        }
+        // Predicates may have side effects. Visit each element exactly once,
+        // allocating a copy only after the first deletion.
+        if let Some(first) = values.iter().position(|value| !keep(value)) {
+            let mut retained = values[..first].to_vec();
+            retained.extend(
+                values[first + 1..]
+                    .iter()
+                    .filter(|value| keep(value))
+                    .cloned(),
+            );
+            self.0 = (!retained.is_empty()).then(|| Arc::new(retained));
         }
     }
 
     pub(crate) fn union_assign(&mut self, other: &Self) -> bool {
-        if other.is_subset(self) {
+        if other.is_empty() || other.is_subset(self) {
             return false;
         }
-        if self.is_subset(other) {
+        if self.is_empty() || (self.len() < other.len() && self.is_subset(other)) {
             self.clone_from(other);
             return true;
         }
+        if other.len() == 1 {
+            return self.insert(other.first().unwrap().clone());
+        }
         let mut merged = Vec::with_capacity(self.len() + other.len());
-        let mut left = std::mem::take(self).into_iter().peekable();
-        for right in other {
+        let values = self.0.take().unwrap();
+        match Arc::try_unwrap(values) {
+            Ok(unique) => other.merge_into(unique.into_iter(), &mut merged),
+            Err(shared) => other.merge_into(shared.iter().cloned(), &mut merged),
+        }
+        self.0 = Some(Arc::new(merged));
+        true
+    }
+
+    fn merge_into(&self, left: impl Iterator<Item = T>, merged: &mut Vec<T>) {
+        let mut left = left.peekable();
+        for right in self {
             while left.peek().is_some_and(|v| v < right) {
                 merged.push(left.next().unwrap());
             }
@@ -103,8 +137,14 @@ impl<T: Ord + Clone> SharedSet<T> {
             }
         }
         merged.extend(left);
-        self.0 = Some(Arc::new(merged));
-        true
+    }
+}
+
+impl<T: Ord + Clone> Extend<T> for SharedSet<T> {
+    fn extend<I: IntoIterator<Item = T>>(&mut self, iter: I) {
+        for value in iter {
+            self.insert(value);
+        }
     }
 }
 

@@ -357,7 +357,7 @@ impl EffectSemantics<'_> {
                 _ => continue,
             };
             if let (Some(environment), Some(owner)) = (environment, owner) {
-                let snapshot = self.callable_environment(environment)?;
+                let snapshot = self.shared_callable_environment(environment)?;
                 let (named, rows) = self.native_environment_generics(owner, &snapshot.generics)?;
                 let parameters =
                     self.native_environment_type_parameters(owner, &snapshot.generics)?;
