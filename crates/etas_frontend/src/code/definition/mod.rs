@@ -24,7 +24,7 @@ mod method_snapshots;
 pub(crate) use type_methods::{implementation_identity, type_method_identities};
 mod objects;
 pub(crate) use objects::{
-    DefinitionBaseImage, ExternalRestorationReceipt, NativeDefinitionImage, RestorationReceiptImage,
+    DefinitionBaseImage, ExternalRestorationReceipt, RestorationReceiptImage,
 };
 pub use objects::{RestoredRevisionReflection, RevisionReflectionImage};
 mod implementation_subjects;

@@ -801,7 +801,7 @@ impl DefinitionIdentityIndex {
         }
         let native_bindings = checked
             .symbols
-            .iter()
+            .import_aliases()
             .filter_map(|symbol| match &symbol.def {
                 etas_hir::SymbolDef::ImportAlias {
                     origin: etas_hir::ImportAliasOrigin::NativeBinding,
@@ -1074,7 +1074,7 @@ impl DefinitionIdentityIndex {
                 Some((part.source, import.local_name.clone()))
             })
             .collect::<std::collections::HashSet<_>>();
-        for symbol in checked.symbols.iter() {
+        for symbol in checked.symbols.import_aliases() {
             if let etas_hir::SymbolDef::ImportAlias { path, origin } = &symbol.def {
                 if *origin == etas_hir::ImportAliasOrigin::NativeBinding {
                     let native = checked.std_registry.lookup_qualified(path).ok_or_else(|| {

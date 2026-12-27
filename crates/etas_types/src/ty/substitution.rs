@@ -938,7 +938,7 @@ impl<'a> TypeSubstitutionEngine<'a> {
                     .map(|row| self.substitute_effect_row(row))
                     .transpose()?,
             }),
-            Type::Handler(handler) => Type::Handler(HandlerType {
+            Type::Handler(handler) => Type::Handler(Box::new(HandlerType {
                 handled: self.substitute_effect_row(handler.handled)?,
                 produced: match handler.produced {
                     HandlerProducedEffects::Infer => HandlerProducedEffects::Infer,
@@ -950,7 +950,7 @@ impl<'a> TypeSubstitutionEngine<'a> {
                     .result
                     .map(|result| self.substitute(result))
                     .transpose()?,
-            }),
+            })),
             Type::Task(mut task) => {
                 task.output = self.substitute(task.output)?;
                 task.effects = self.substitute_effect_row(task.effects)?;
@@ -1220,11 +1220,11 @@ mod tests {
             output: param,
             effects: Some(typed_row(param)),
         }));
-        let handler = interner.intern(Type::Handler(HandlerType {
+        let handler = interner.intern(Type::Handler(Box::new(HandlerType {
             handled: typed_row(param),
             produced: HandlerProducedEffects::Explicit(typed_row(param)),
             result: Some(function),
-        }));
+        })));
 
         let substitutions = HashMap::from([("T".to_owned(), concrete)]);
         let specialized = substitute_named_params(&mut interner, handler, &substitutions)
@@ -1301,11 +1301,11 @@ mod tests {
             output: param,
             effects: Some(open.clone()),
         }));
-        let handler = interner.intern(Type::Handler(HandlerType {
+        let handler = interner.intern(Type::Handler(Box::new(HandlerType {
             handled: open.clone(),
             produced: HandlerProducedEffects::Explicit(open),
             result: Some(function),
-        }));
+        })));
         let named = HashMap::from([("T".into(), concrete)]);
         let mut closed = typed_row(param);
         closed.effects.push(EffectRef {
@@ -1466,11 +1466,11 @@ mod tests {
             output: a,
             effects: Some(typed_row(a)),
         }));
-        let handler = source.intern(Type::Handler(HandlerType {
+        let handler = source.intern(Type::Handler(Box::new(HandlerType {
             handled: typed_row(a),
             produced: HandlerProducedEffects::Explicit(typed_row(a)),
             result: Some(function),
-        }));
+        })));
         let mut target = TypeInterner::new();
         target.intern(Type::Nominal(NominalTypeRef {
             read_only_erased_view: false,
@@ -1491,11 +1491,11 @@ mod tests {
             output: a2,
             effects: Some(typed_row(a2)),
         }));
-        let handler2 = target.intern(Type::Handler(HandlerType {
+        let handler2 = target.intern(Type::Handler(Box::new(HandlerType {
             handled: typed_row(a2),
             produced: HandlerProducedEffects::Explicit(typed_row(a2)),
             result: Some(function2),
-        }));
+        })));
         let source = source.into_store();
         let target = target.into_store();
         let declarations = HashMap::from([(a, a2)]);

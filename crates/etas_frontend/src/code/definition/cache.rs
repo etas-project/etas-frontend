@@ -163,6 +163,10 @@ impl DefinitionCatalog {
 }
 
 impl DefinitionCatalogCache {
+    pub(crate) fn has_entries(&self) -> bool {
+        self.entry.get().is_some()
+    }
+
     pub(crate) fn invalidated(reason: &'static str) -> Arc<Self> {
         Arc::new(Self {
             reason: Some(reason),

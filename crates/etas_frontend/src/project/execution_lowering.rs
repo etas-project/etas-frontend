@@ -386,6 +386,16 @@ impl<'revision> CheckedCompilation<'revision> {
             if Arc::strong_count(&data.type_store) == 1 {
                 Arc::make_mut(&mut data.type_store).retire_sdk_pages();
             }
+            // Checked reachability has discharged deferred targets and the
+            // descriptor and reflection phases have consumed callable proofs.
+            // Keep the item contracts, action signatures, suspension and
+            // handler facts queried by the instance validator.
+            if Arc::strong_count(&data.effects) == 1 {
+                let effects = Arc::make_mut(&mut data.effects);
+                effects.expr_effects = Default::default();
+                effects.metadata_callables = Default::default();
+                effects.metadata_call_targets = Default::default();
+            }
             data.hir.prepare_lowering()
         })?;
         data.semantic_dependencies = Default::default();
@@ -481,16 +491,27 @@ impl<'p> CheckedCompilationSession<'p> {
         bytes > 0 && (bytes >= self.budget.limit() / 16 || self.budget.available() == 0)
     }
 
-    pub fn release_pages(&mut self) {
+    /// Once the queue has copied the callable-to-item map, its original
+    /// catalog is pure cache. A lazy owner that has not opened the map yet
+    /// must keep its original revision available.
+    pub fn release_pages(&mut self, user_indexed: bool, sdk_indexed: bool) {
         if let std::borrow::Cow::Owned(project) = &mut self.project
             && let Some(data) = Arc::get_mut(project)
         {
+            if user_indexed && data.definition_catalog_cache.has_entries() {
+                data.definition_catalog_cache = Default::default();
+            }
             let linked = data
                 .standard_library
                 .as_mut()
                 .and_then(Arc::get_mut)
                 .and_then(|sdk| Arc::get_mut(&mut sdk.program))
-                .map(|owner| &mut owner.hir);
+                .map(|owner| {
+                    if sdk_indexed && owner.definition_catalog_cache.has_entries() {
+                        owner.definition_catalog_cache = Default::default();
+                    }
+                    &mut owner.hir
+                });
             let limit = (self.budget.limit() / 32).min(self.budget.available());
             data.hir.trim_body_pages(linked, limit);
         }

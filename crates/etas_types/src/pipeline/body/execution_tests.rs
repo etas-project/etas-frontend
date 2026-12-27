@@ -189,14 +189,14 @@ fn interrupted_lambda_and_handler_restore_their_local_collection_scopes() {
         let expected = match hir.exprs[expr] {
             HirExpr::Handler { .. } => {
                 ctx.interner
-                    .intern(crate::Type::Handler(crate::HandlerType {
+                    .intern(crate::Type::Handler(Box::new(crate::HandlerType {
                         handled: crate::EffectRowRef {
                             effects: Vec::new(),
                             tail: None,
                         },
                         produced: crate::HandlerProducedEffects::Infer,
                         result: Some(unit),
-                    }))
+                    })))
             }
             _ => ctx.interner.intern(crate::Type::Function(crate::FlowType {
                 input: Vec::new(),

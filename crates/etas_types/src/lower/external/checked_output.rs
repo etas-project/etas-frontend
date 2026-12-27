@@ -357,7 +357,7 @@ impl<'a> CheckedExternalTypeResolver<'a> {
                 handled,
                 produced,
                 result,
-            } => Ok(Type::Handler(HandlerType {
+            } => Ok(Type::Handler(Box::new(HandlerType {
                 handled: self.effect_row(handled)?,
                 produced: produced
                     .as_ref()
@@ -369,7 +369,7 @@ impl<'a> CheckedExternalTypeResolver<'a> {
                     .as_ref()
                     .map(|result| self.type_id(result))
                     .transpose()?,
-            })),
+            }))),
             crate::ExternalTypeInput::Trust { wrapper, inner } => Ok(Type::Trust {
                 wrapper: external_trust_wrapper(wrapper).ok_or_else(|| {
                     ExternalMetadataLoweringError {

@@ -257,13 +257,12 @@ impl HirProgram {
         let mut current = symbol;
         let mut visited = std::collections::HashSet::new();
         loop {
-            let symbol = self.symbols.get(current)?;
             let Some(target) = self.source_import_targets.get(&current) else {
-                return Some(current);
+                // IDs index a dense table. Local references and the last link
+                // of an alias chain only need the existence check, not the row.
+                return (current.index() < self.symbols.len()).then_some(current);
             };
-            if !matches!(symbol.def, crate::SymbolDef::ImportAlias { .. })
-                || !visited.insert(current)
-            {
+            if !self.symbols.is_import_alias(current) || !visited.insert(current) {
                 return None;
             }
             current = *target;

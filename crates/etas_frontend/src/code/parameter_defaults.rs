@@ -60,10 +60,9 @@ pub(crate) fn collect_units(
             ));
         };
         let scope = input
-            .scopes
-            .iter()
-            .find(|scope| scope.symbols.contains(&parameter))
-            .map(|scope| scope.id)
+            .hir
+            .view()
+            .parameter_default_scope(*owner, parameter)
             .ok_or_else(|| {
                 ProjectionError::Invalid("default unit has no definition scope".into())
             })?;

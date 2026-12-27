@@ -125,7 +125,7 @@ impl HirRevision {
         program.handler_arms.freeze_body(&budget)?;
         program.types.freeze_body(&budget)?;
         program.scopes.scopes.freeze_body(&budget)?;
-        program.symbols.symbols.freeze_body(&budget)?;
+        program.symbols.freeze_rows(&budget)?;
         program.source_map.symbol_sources.freeze();
         if let Some(index) = Arc::get_mut(&mut self.index) {
             index.expr_item.freeze();

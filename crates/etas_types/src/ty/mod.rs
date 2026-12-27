@@ -117,7 +117,8 @@ pub enum Type {
     Enum(EnumTypeRef),
     Function(FlowType),
     AgentContext(AgentContextRef),
-    Handler(HandlerType),
+    // Keep the two-row handler payload out of ordinary type slots.
+    Handler(Box<HandlerType>),
     Task(TaskType),
     SchedulerHandle,
     Continuation(ContinuationType),
@@ -147,6 +148,20 @@ pub enum Type {
     MemoryPlace(MemoryPlaceType),
     MemoryRegion(TypeId),
     ResourceHandle(ResourceHandleType),
+}
+
+impl Type {
+    pub(crate) fn as_effect_argument(&self) -> Option<&EffectRowRef> {
+        match self {
+            Self::Handler(handler)
+                if handler.result.is_none()
+                    && matches!(handler.produced, HandlerProducedEffects::Infer) =>
+            {
+                Some(&handler.handled)
+            }
+            _ => None,
+        }
+    }
 }
 
 #[derive(

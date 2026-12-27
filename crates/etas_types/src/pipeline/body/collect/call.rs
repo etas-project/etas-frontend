@@ -992,11 +992,11 @@ fn apply_type_var_substitution<E>(
             let result = handler
                 .result
                 .map(|result| apply_type_var_substitution(ctx, result, substitution));
-            ctx.ctx.interner.intern(Type::Handler(HandlerType {
+            ctx.ctx.interner.intern(Type::Handler(Box::new(HandlerType {
                 handled: handler.handled,
                 produced: handler.produced,
                 result,
-            }))
+            })))
         }
         Type::Task(mut task) => {
             task.output = apply_type_var_substitution(ctx, task.output, substitution);

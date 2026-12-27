@@ -241,6 +241,17 @@ impl<'hir> HirTreeView<'hir> {
         }
     }
 
+    /// Lookup uses the checked body index. A runtime image can omit that
+    /// directory, in which case the ordinary body-scope lookup still works.
+    pub fn parameter_default_scope(
+        &self,
+        item: HirItemId,
+        parameter: crate::SymbolId,
+    ) -> Option<ScopeId> {
+        let body = HirBodyRef::new(item, HirBodyKind::ParameterDefault { parameter });
+        self.scope_for_owner(HirOwner::Body(body))
+    }
+
     fn scope_for_owner(&self, owner: HirOwner) -> Option<ScopeId> {
         if let Some(scope) = self
             .index

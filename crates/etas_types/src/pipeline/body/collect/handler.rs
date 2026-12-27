@@ -310,14 +310,14 @@ pub(super) fn collect_handler_for_requests<E>(
             origin: crate::ConstraintOrigin { span },
         });
     }
-    let ty = ctx.ctx.interner.intern(Type::Handler(HandlerType {
+    let ty = ctx.ctx.interner.intern(Type::Handler(Box::new(HandlerType {
         handled: expected_handled.unwrap_or(EffectRowRef {
             effects: handled,
             tail: None,
         }),
         produced: expected_produced,
         result,
-    }));
+    })));
     Ok(CollectedHandler { ty, finishes })
 }
 

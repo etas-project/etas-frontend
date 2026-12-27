@@ -164,11 +164,11 @@ pub fn lower_type_ref(ctx: &mut TypePipelineContext<'_>, ty: HirTypeId) -> Optio
                 }
             };
             let result = result.and_then(|result| lower_type_ref(ctx, result));
-            ctx.interner.intern(Type::Handler(HandlerType {
+            ctx.interner.intern(Type::Handler(Box::new(HandlerType {
                 handled,
                 produced,
                 result,
-            }))
+            })))
         }
         HirType::Refined { base, .. } => lower_type_ref(ctx, base)?,
         HirType::Error { span } => ctx.unknown_type(span, "error type cannot be checked"),
@@ -272,11 +272,11 @@ pub fn lower_path_type(
                         effects: vec![],
                         tail: Some(symbol.name.to_string()),
                     });
-                return Some(ctx.interner.intern(Type::Handler(HandlerType {
+                return Some(ctx.interner.intern(Type::Handler(Box::new(HandlerType {
                     handled: row,
                     produced: HandlerProducedEffects::Infer,
                     result: None,
-                })));
+                }))));
             }
             lower_type_ref(ctx, *arg)
         })
@@ -613,11 +613,11 @@ fn apply_alias_type(
     let mut rows = std::collections::HashMap::new();
     let mut substitutions = std::collections::HashMap::new();
     for (name, argument) in params.into_iter().zip(args) {
-        if let Some(Type::Handler(HandlerType {
-            handled,
-            produced: HandlerProducedEffects::Infer,
-            result: None,
-        })) = ctx.interner.store().get(argument)
+        if let Some(handled) = ctx
+            .interner
+            .store()
+            .get(argument)
+            .and_then(Type::as_effect_argument)
         {
             rows.insert(name.clone(), handled.clone());
         }
@@ -847,11 +847,11 @@ pub(super) fn applied_or_constructor(
 ) -> TypeId {
     match (ctx.interner.store().get(base).cloned(), args.as_slice()) {
         (Some(Type::Task(_)), [output, row]) => {
-            if let Some(Type::Handler(HandlerType {
-                handled,
-                produced: HandlerProducedEffects::Infer,
-                result: None,
-            })) = ctx.interner.store().get(*row)
+            if let Some(handled) = ctx
+                .interner
+                .store()
+                .get(*row)
+                .and_then(Type::as_effect_argument)
             {
                 let effects = handled.clone();
                 return ctx.interner.intern(Type::Task(crate::TaskType {

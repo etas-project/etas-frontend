@@ -78,10 +78,8 @@ impl crate::CheckedProgramData {
         };
         let scope = self
             .hir
-            .scopes
-            .iter()
-            .find(|scope| scope.symbols.contains(&parameter))
-            .map(|scope| scope.id)
+            .view()
+            .parameter_default_scope(*owner, parameter)
             .ok_or_else(invalid)?;
         let unit = etas_effects::EffectUnit::ParameterDefault {
             owner: *owner,

@@ -47,6 +47,7 @@ impl HirTreeIndex {
         let mut builder = HirTreeIndexBuilder {
             program,
             index: HirTreeIndex::default(),
+            defaults: Vec::new(),
             diagnostics: Vec::new(),
         };
         builder.build();
@@ -58,9 +59,17 @@ impl HirTreeIndex {
     }
 }
 
+struct DefaultBody {
+    item: HirItemId,
+    parameter: crate::SymbolId,
+    expr: HirExprId,
+    scope: Option<ScopeId>,
+}
+
 struct HirTreeIndexBuilder<'hir> {
     program: &'hir HirProgram,
     index: HirTreeIndex,
+    defaults: Vec<DefaultBody>,
     diagnostics: Vec<HirTreeIndexDiagnostic>,
 }
 
@@ -146,7 +155,18 @@ impl HirTreeIndexBuilder<'_> {
     }
 
     fn index_scopes(&mut self) {
+        // Resolve a default's first declaring scope during the existing
+        // traversal. Do not scan the scope and symbol arenas once per item.
+        let defaults = &self.program.parameter_defaults;
+        let mut scopes = std::collections::HashMap::with_capacity(defaults.len());
         for scope in self.program.scopes.iter() {
+            if scopes.len() < defaults.len() {
+                for &id in &scope.symbols {
+                    if defaults.contains_key(&id) {
+                        scopes.entry(id).or_insert(scope.id);
+                    }
+                }
+            }
             if let Some(parent) = scope.parent {
                 if self.program.scopes.get(parent).is_none() {
                     self.diagnostics.push(HirTreeIndexDiagnostic::MissingScope {
@@ -163,6 +183,20 @@ impl HirTreeIndexBuilder<'_> {
             }
             self.index_scope_owner(scope);
         }
+        for (&parameter, &expr) in defaults {
+            if let Some(crate::SymbolDef::Param { owner, .. }) =
+                self.program.symbols.get(parameter).map(|s| &s.def)
+            {
+                self.defaults.push(DefaultBody {
+                    item: *owner,
+                    parameter,
+                    expr,
+                    scope: scopes.get(&parameter).copied(),
+                });
+            }
+        }
+        self.defaults
+            .sort_unstable_by_key(|d| (d.item, d.parameter));
     }
 
     fn index_item(&mut self, item_id: HirItemId) {
@@ -273,24 +307,17 @@ impl HirTreeIndexBuilder<'_> {
     }
 
     fn index_parameter_defaults(&mut self, item_id: HirItemId) {
-        let mut defaults = self
-            .program
-            .parameter_defaults
-            .iter()
-            .filter_map(|(parameter, expr)| {
-                matches!(self.program.symbols.get(*parameter).map(|symbol| &symbol.def),
-                Some(crate::SymbolDef::Param { owner, .. }) if *owner == item_id)
-                .then_some((*parameter, *expr))
-            })
-            .collect::<Vec<_>>();
-        defaults.sort_by_key(|(parameter, _)| *parameter);
-        for (parameter, expr) in defaults {
-            let scope = self
-                .program
-                .scopes
-                .iter()
-                .find(|scope| scope.symbols.contains(&parameter))
-                .map(|scope| scope.id);
+        let first = self.defaults.partition_point(|d| d.item < item_id);
+        for index in first..self.defaults.len() {
+            let DefaultBody {
+                item,
+                parameter,
+                expr,
+                scope,
+            } = self.defaults[index];
+            if item != item_id {
+                break;
+            }
             let body = HirBodyRef::new(item_id, HirBodyKind::ParameterDefault { parameter });
             self.insert_body(item_id, body, HirOwner::Item(item_id), scope);
             self.index_expr(expr, HirOwner::Body(body), item_id);

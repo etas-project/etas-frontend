@@ -5,6 +5,10 @@ use crate::{HirText, Symbol, SymbolData, SymbolId};
 pub struct SymbolTable {
     pub(crate) symbols: crate::ImageRows<Symbol>,
     members: crate::ImageMap<(SymbolId, HirText), SymbolIds>,
+    // Positional IDs into immutable symbol rows. Keep the source order of
+    // aliases for descriptor projection without traversing every local.
+    #[serde(skip)]
+    alias_slots: Option<Box<[usize]>>,
 }
 
 impl SymbolTable {
@@ -71,7 +75,46 @@ impl SymbolTable {
         })
     }
 
+    pub(crate) fn freeze_rows(&mut self, budget: &etas_utils::MemoryBudget) -> Result<(), String> {
+        if let crate::ImageRows::Editable(rows) = &self.symbols {
+            self.alias_slots = Some(
+                rows.iter()
+                    .enumerate()
+                    .filter_map(|(slot, symbol)| {
+                        matches!(symbol.def, crate::SymbolDef::ImportAlias { .. }).then_some(slot)
+                    })
+                    .collect(),
+            );
+        }
+        self.symbols.freeze_body(budget)
+    }
+
+    pub fn import_aliases(&self) -> Box<dyn Iterator<Item = &Symbol> + '_> {
+        if let Some(slots) = &self.alias_slots {
+            Box::new(
+                slots
+                    .iter()
+                    .map(|&i| self.symbols.get(i).expect("frozen alias slot")),
+            )
+        } else {
+            Box::new(
+                self.iter()
+                    .filter(|s| matches!(s.def, crate::SymbolDef::ImportAlias { .. })),
+            )
+        }
+    }
+
+    pub(crate) fn is_import_alias(&self, id: SymbolId) -> bool {
+        if let Some(slots) = &self.alias_slots {
+            slots.binary_search(&id.index()).is_ok()
+        } else {
+            self.get(id)
+                .is_some_and(|s| matches!(s.def, crate::SymbolDef::ImportAlias { .. }))
+        }
+    }
+
     pub fn alloc(&mut self, data: SymbolData) -> SymbolId {
+        self.alias_slots = None;
         let id = SymbolId(self.symbols.len().min(u32::MAX as usize) as u32);
         self.symbols.editable().push(Symbol {
             id,
@@ -92,6 +135,7 @@ impl SymbolTable {
     }
 
     pub fn get_mut(&mut self, id: SymbolId) -> Option<&mut Symbol> {
+        self.alias_slots = None;
         self.symbols.editable().get_mut(id.index())
     }
 

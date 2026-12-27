@@ -573,11 +573,11 @@ pub fn lower_external_type(
                 .map(|row| lower_external_effect_row(ctx, span, row))
                 .map(HandlerProducedEffects::Explicit)
                 .unwrap_or(HandlerProducedEffects::Infer);
-            ctx.interner.intern(Type::Handler(HandlerType {
+            ctx.interner.intern(Type::Handler(Box::new(HandlerType {
                 handled,
                 produced,
                 result,
-            }))
+            })))
         }
         crate::ExternalTypeInput::Trust { wrapper, inner } => {
             let inner = lower_external_type(ctx, span, inner);

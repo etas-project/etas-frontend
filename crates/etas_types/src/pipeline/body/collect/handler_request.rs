@@ -71,14 +71,17 @@ pub(super) fn collect_handle<E>(
         None => Some(body_ty),
     };
     let requests = ctx.state.action_requests.drain(start..).collect::<Vec<_>>();
-    let expected_handler = ctx.ctx.interner.intern(Type::Handler(crate::HandlerType {
-        handled: crate::EffectRowRef {
-            effects: Vec::new(),
-            tail: None,
-        },
-        produced: crate::HandlerProducedEffects::Infer,
-        result: Some(result_hint),
-    }));
+    let expected_handler = ctx
+        .ctx
+        .interner
+        .intern(Type::Handler(Box::new(crate::HandlerType {
+            handled: crate::EffectRowRef {
+                effects: Vec::new(),
+                tail: None,
+            },
+            produced: crate::HandlerProducedEffects::Infer,
+            result: Some(result_hint),
+        })));
     let handler_ty = if let HirExpr::Handler { handlers, span } = ctx.ctx.hir.exprs[handler].clone()
     {
         let collected = super::handler::collect_handler_for_requests(

@@ -90,20 +90,25 @@ pub struct DefinitionCatalog {
 
 /// An instance queue needs the declaration lookup, without pinning the
 /// checked program whose expression pages it consumes.
-pub struct DefinitionOwners(Arc<DefinitionCatalogData>);
+pub struct DefinitionOwners(BTreeMap<CallableId, HirItemId>);
 
 impl DefinitionOwners {
     pub fn item_owner(&self, callable: &CallableId) -> Option<HirItemId> {
-        self.0
-            .callables
-            .get(callable)
-            .map(|record| record.native.item)
+        self.0.get(callable).copied()
     }
 }
 
 impl DefinitionCatalog {
     pub fn into_owners(self) -> DefinitionOwners {
-        DefinitionOwners(self.data)
+        // Descriptors, exported declarations and type origins have already
+        // been checked. Keep every callable ID, including aliases, and its item.
+        DefinitionOwners(
+            self.data
+                .callables
+                .iter()
+                .map(|(key, record)| (key.clone(), record.native.item))
+                .collect(),
+        )
     }
 }
 

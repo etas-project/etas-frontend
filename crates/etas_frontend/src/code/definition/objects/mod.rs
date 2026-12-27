@@ -7,7 +7,7 @@ mod external;
 mod external_application;
 mod image;
 mod methods;
-pub(crate) use image::{DefinitionBaseImage, NativeDefinitionImage, RestorationReceiptImage};
+pub(crate) use image::{DefinitionBaseImage, RestorationReceiptImage};
 pub use image::{RestoredRevisionReflection, RevisionReflectionImage};
 mod reflect;
 mod restore_external;

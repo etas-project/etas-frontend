@@ -14,14 +14,11 @@ pub(crate) fn instantiate(
     if parameters.len() != arguments.len()
         || parameters.iter().zip(arguments).any(|(param, argument)| {
             param.kind == CallableGenericParamKind::Effect
-                && !matches!(
-                    interner.store().get(*argument),
-                    Some(crate::Type::Handler(crate::HandlerType {
-                        produced: crate::HandlerProducedEffects::Infer,
-                        result: None,
-                        ..
-                    }))
-                )
+                && interner
+                    .store()
+                    .get(*argument)
+                    .and_then(crate::Type::as_effect_argument)
+                    .is_none()
         })
     {
         return Err(ValidationRequest::Diagnostic {

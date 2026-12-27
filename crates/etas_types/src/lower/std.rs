@@ -608,11 +608,12 @@ fn lower_std_type_with_scope(
             let result = result
                 .as_ref()
                 .map(|ty| lower_std_type_with_scope(ctx, registry, ty, scope));
-            ctx.interner.intern(Type::Handler(crate::HandlerType {
-                handled,
-                produced,
-                result,
-            }))
+            ctx.interner
+                .intern(Type::Handler(Box::new(crate::HandlerType {
+                    handled,
+                    produced,
+                    result,
+                })))
         }
         StdType::Existential { bounds } => {
             let bounds = bounds
