@@ -288,7 +288,7 @@ fn repair<'a>(
             let boundaries = imports.keys().copied().collect::<BTreeSet<_>>();
             session.revision_imports = imports;
             let (mut part, edges) =
-                match run_effect_analysis(input.clone(), &slice, control, Some(session)) {
+                match run_effect_analysis(input.clone(), &slice, control, Some(session), false) {
                     Ok(result) => result,
                     Err(EffectPipelineError::Interrupted(e)) => {
                         return Err(EffectPipelineError::Interrupted(e));
@@ -421,6 +421,7 @@ pub(super) fn solve<'a>(
     units: &[EffectUnit],
     control: Option<&'a dyn etas_utils::PipelineExecutionControl>,
     mut session: Option<&mut EffectRoundSession>,
+    capture_summaries: bool,
 ) -> Result<ResultGraph, EffectPipelineError> {
     let snapshots = input.source_snapshots.clone();
     let mut result = None;
@@ -442,7 +443,13 @@ pub(super) fn solve<'a>(
     }
     let mut solved = match result {
         Some(r) => r,
-        None => run_effect_analysis(input, units, control, session.as_deref_mut())?,
+        None => run_effect_analysis(
+            input,
+            units,
+            control,
+            session.as_deref_mut(),
+            capture_summaries,
+        )?,
     };
     if let Some(session) = session
         && std::mem::take(&mut session.save_revision)

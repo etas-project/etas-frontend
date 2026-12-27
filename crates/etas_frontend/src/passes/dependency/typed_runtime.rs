@@ -78,6 +78,26 @@ impl Pass<ProjectContext> for CompleteTypedRuntimeReachabilityPass {
         facts.analysis_bodies = previous.analysis_bodies.clone();
         context.runtime_source_requirements = Some(facts.runtime_source_requirements.clone());
         context.reachability = Some(facts);
+        // This is the last traversal of the complete path table. The only
+        // remaining consumer, ResolveReflectionTargetsPass, validates the
+        // original path and resolution of every reflection expression.
+        if context.for_fir
+            && let Some(hir) = &context.hir
+            && let Some(paths) = context
+                .resolved_paths
+                .as_mut()
+                .and_then(std::sync::Arc::get_mut)
+        {
+            paths.module_names = Vec::new();
+            paths.import_targets = Vec::new();
+            paths.expr_paths.retain(|path| {
+                matches!(
+                    hir.hir.exprs.get(path.expr),
+                    Some(etas_hir::HirExpr::Reflect(_))
+                )
+            });
+            paths.expr_paths.shrink_to_fit();
+        }
         PassResult::changed(
             PreservedArtifacts::All,
             ArtifactSet::from([REACHABILITY_FACTS, RUNTIME_SOURCE_REQUIREMENTS]),

@@ -1,6 +1,7 @@
 //! Components become eligible when all imported summaries are immutable.
 //! A failed isolation check never releases dependents: the ordinary ordered
 //! sweep handles the rejected component and all remaining work.
+use crate::infer::semantics::publication::PublishedSummary;
 use etas_hir::{HirExpr, HirExprId, HirFlowBody, HirItem, HirItemId, HirRevision, HirStmt};
 use etas_hir_analysis::interprocedural::{
     CallGraph, ComponentSolutions, SummarySolver, SummaryStore,
@@ -11,11 +12,11 @@ use std::sync::Arc;
 use std::time::Instant;
 
 use super::EffectAnalysisInput;
+use crate::EffectUnit;
 use crate::infer::semantics::{
     engine::{EffectIndexes, EffectSemantics},
     type_queries::EffectTypeQueries,
 };
-use crate::{EffectSummary, EffectUnit};
 
 #[derive(Clone, Default)]
 struct Work {
@@ -233,6 +234,9 @@ impl WorkIndex {
 #[derive(Default)]
 pub(super) struct Stats {
     pub candidates: usize,
+    pub peak_wave_units: usize,
+    pub peak_wave_imports: usize,
+    pub shared_imports: usize,
     pub cost: usize,
     pub dependency: usize,
     pub semantics: usize,
@@ -244,7 +248,7 @@ pub(super) struct Stats {
     pub serial_ns: u64,
 }
 
-type Batch = ComponentSolutions<EffectUnit, EffectSummary>;
+type Batch = ComponentSolutions<EffectUnit, PublishedSummary>;
 
 pub(super) fn solve<'a>(
     input: &EffectAnalysisInput<'a>,
@@ -340,8 +344,7 @@ pub(super) fn solve<'a>(
                     .iter()
                     .flat_map(|&unit| graph.iter_dependencies(unit))
                     .all(|unit| {
-                        component_of[&unit] == id
-                            || semantics.inputs.unit_effects.contains_key(&unit)
+                        component_of[&unit] == id || semantics.published.contains_key(&unit)
                     })
             });
             stats.dependency += before - ready.len();
@@ -403,9 +406,11 @@ pub(super) fn solve<'a>(
             scheduled += weight;
         }
         chunks.retain(|chunk| !chunk.is_empty());
+        let wave_units = chunks.iter().flatten().map(|c| c.len()).sum();
+        stats.peak_wave_units = stats.peak_wave_units.max(wave_units);
         let profiling = semantics.callable_summaries.get_mut().metrics.enabled;
         let units = &semantics.analysis_units;
-        let published = &semantics.inputs.unit_effects;
+        let published = &semantics.published;
         let batches = executor.limited(jobs).try_map(chunks, control, |chunk| {
             let _fingerprints = crate::infer::domain::TraceFingerprintScope::enter();
             let checkpoint = || control.map_or(Ok(()), |control| control.checkpoint());
@@ -429,13 +434,11 @@ pub(super) fn solve<'a>(
                     {
                         imports.insert(dependency, summary.clone());
                         imported.extend(dependency.owner());
-                        worker
-                            .inputs
-                            .unit_effects
-                            .insert(dependency, summary.clone());
+                        worker.published.insert(dependency, summary.clone());
                     }
                 }
             }
+            let shared_imports = worker.published.len();
             let started = Instant::now();
             let result = SummarySolver::default().solve_ready(
                 &mut worker,
@@ -451,12 +454,13 @@ pub(super) fn solve<'a>(
             }
             // Only summary reads may cross the batch boundary. Do not expose
             // imported summaries as newly computed body facts.
-            for &item in &imported {
-                worker.inputs.unit_effects.remove(&EffectUnit::Item(item));
-            }
+            worker
+                .published
+                .retain(|unit, _| !published.contains_key(unit));
             let valid = result.diagnostics.is_empty() && worker.independent(&owners, &imported);
             Ok((
                 ns,
+                shared_imports,
                 chunk.len(),
                 std::mem::take(&mut worker.callable_summaries.get_mut().metrics),
                 valid.then(|| (worker.take_transfers(), result)),
@@ -466,7 +470,10 @@ pub(super) fn solve<'a>(
         if !serial && nanos > 0 {
             grain = (1_000_000 * work as u128 / nanos).clamp(512, 4608) as usize;
         }
-        for (_, count, metrics, batch) in batches {
+        let wave_imports: usize = batches.iter().map(|(_, imports, ..)| *imports).sum();
+        stats.peak_wave_imports = stats.peak_wave_imports.max(wave_imports);
+        stats.shared_imports += wave_imports;
+        for (_, _, count, metrics, batch) in batches {
             semantics
                 .callable_summaries
                 .get_mut()

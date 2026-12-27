@@ -8,7 +8,7 @@ use crate::passes::artifacts::{
 };
 use crate::{MODULE_PART_UNIT_KIND, ProjectContext};
 
-use super::common::{current_module_part, failed_pass_result, parsed_program_for_part};
+use super::common::{current_module_part, failed_pass_result};
 
 pub struct NormalizeModuleImportsPass;
 
@@ -33,7 +33,6 @@ impl Pass<ProjectContext> for NormalizeModuleImportsPass {
             Ok(part_id) => part_id,
             Err(failure) => return failed_pass_result(failure),
         };
-        let parsed = parsed_program_for_part(context, part_id);
         let lowering = context
             .hir_lowering
             .as_mut()
@@ -44,7 +43,7 @@ impl Pass<ProjectContext> for NormalizeModuleImportsPass {
             .expect("module part should have a HIR module index");
         lowering
             .lowering
-            .normalize_part(module_index, &parsed.value);
+            .normalize_part(module_index, &lowering.programs[&part_id].value);
         lowering.normalized_parts.insert(part_id);
         PassResult::changed(
             PreservedArtifacts::All,
@@ -82,16 +81,13 @@ impl Pass<ProjectContext> for LowerModuleItemsPass {
             Ok(part_id) => part_id,
             Err(failure) => return failed_pass_result(failure),
         };
-        let parsed = parsed_program_for_part(context, part_id);
-        let part_items = context
+        let part = context
             .modules
             .as_ref()
             .expect("module index should exist")
             .parts
             .get(part_id)
-            .expect("module part should exist")
-            .items
-            .clone();
+            .expect("module part should exist");
         let lowering = context
             .hir_lowering
             .as_mut()
@@ -106,8 +102,12 @@ impl Pass<ProjectContext> for LowerModuleItemsPass {
             .module_part_to_module_index
             .get(&part_id)
             .expect("module part should have a HIR module index");
+        let parsed = lowering
+            .programs
+            .remove(&part_id)
+            .expect("module part program");
         let item_ids = lowering.lowering.lower_part(module_index, &parsed.value);
-        for (ast_item, hir_item) in part_items.into_iter().zip(item_ids) {
+        for (ast_item, hir_item) in part.items.iter().cloned().zip(item_ids) {
             lowering
                 .item_bindings
                 .hir_to_ast

@@ -7,8 +7,9 @@ use std::sync::Arc;
 use etas_hir::HirItemId;
 
 use super::{EffectAnalysisInput, dependencies::InputFact};
+use crate::EffectUnit;
+use crate::infer::semantics::publication::PublishedSummary;
 use crate::infer::semantics::{engine::EffectSemantics, state::LatentEnv};
-use crate::{EffectSummary, EffectUnit};
 
 #[derive(Default)]
 pub(super) struct EffectDelta {
@@ -71,11 +72,11 @@ impl EffectDelta {
     pub fn publish(
         input: &mut EffectAnalysisInput<'_>,
         semantics: &EffectSemantics<'_>,
-        old_summaries: HashMap<EffectUnit, EffectSummary>,
+        old_summaries: HashMap<EffectUnit, PublishedSummary>,
     ) -> Self {
         let mut delta = Self::default();
         for (unit, old) in old_summaries {
-            if semantics.inputs.unit_effects.get(&unit) != Some(&old) {
+            if semantics.published.get(&unit) != Some(&old) {
                 delta.summaries.extend(unit.owner());
             }
         }

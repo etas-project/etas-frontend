@@ -155,10 +155,16 @@ fn external_signature_input(
                     return Ok(input);
                 }
                 if Some(metadata.package) == standard
-                    && let Some(bytes) = context
+                    && let Some(fallback) = context
                         .standard_library_interface()
                         .and_then(|library| library.signature_fallback.as_ref())
                 {
+                    let _read = etas_utils::compiler_memory::stage("sdk.portable_signatures");
+                    let bytes = fallback
+                        .0
+                        .read()
+                        .map_err(crate::code::descriptor::ProjectionError::Invalid)?;
+                    etas_utils::compiler_memory::count("sdk.portable_signature_bytes", bytes.len());
                     let mut input: etas_types::ExternalPublicMetadataInput =
                         ciborium::de::from_reader(bytes.as_slice()).map_err(|error| {
                             crate::code::descriptor::ProjectionError::Invalid(error.to_string())

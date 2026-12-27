@@ -201,9 +201,16 @@ pub enum HirNodeRef {
 pub struct SourceMapBuilder {
     source_map: SourceMap,
     syntax_node_ids: HashMap<SyntaxNodeKey, SyntaxNodeId>,
+    forward_only: bool,
 }
 
 impl SourceMapBuilder {
+    pub(crate) fn retain_forward_origins_only(&mut self) {
+        self.forward_only = true;
+        self.source_map.syntax_nodes = Default::default();
+        self.source_map.syntax_to_hir = Default::default();
+    }
+
     pub fn mark_collection_literal(&mut self, expr: HirExprId, span: Span) {
         self.source_map.mark_collection_literal(expr, span);
     }
@@ -236,49 +243,49 @@ impl SourceMapBuilder {
 
     pub fn map_item(&mut self, id: HirItemId, span: Span) {
         let origin = self.direct_origin(SyntaxNodeKind::Item, span);
-        self.record(origin.clone(), HirNodeRef::Item(id));
+        self.record(&origin, HirNodeRef::Item(id));
         self.source_map.item_sources.insert(id, origin);
     }
 
     pub fn map_expr(&mut self, id: HirExprId, span: Span) {
         let origin = self.direct_origin(SyntaxNodeKind::Expr, span);
-        self.record(origin.clone(), HirNodeRef::Expr(id));
+        self.record(&origin, HirNodeRef::Expr(id));
         self.source_map.expr_sources.insert(id, origin);
     }
 
     pub fn map_handler_arm(&mut self, id: HirHandlerArmId, span: Span) {
         let origin = self.direct_origin(SyntaxNodeKind::HandlerArm, span);
-        self.record(origin.clone(), HirNodeRef::HandlerArm(id));
+        self.record(&origin, HirNodeRef::HandlerArm(id));
         self.source_map.handler_arm_sources.insert(id, origin);
     }
 
     pub fn map_stmt(&mut self, id: HirStmtId, span: Span) {
         let origin = self.direct_origin(SyntaxNodeKind::Stmt, span);
-        self.record(origin.clone(), HirNodeRef::Stmt(id));
+        self.record(&origin, HirNodeRef::Stmt(id));
         self.source_map.stmt_sources.insert(id, origin);
     }
 
     pub fn map_pat(&mut self, id: HirPatId, span: Span) {
         let origin = self.direct_origin(SyntaxNodeKind::Pattern, span);
-        self.record(origin.clone(), HirNodeRef::Pat(id));
+        self.record(&origin, HirNodeRef::Pat(id));
         self.source_map.pat_sources.insert(id, origin);
     }
 
     pub fn map_type(&mut self, id: HirTypeId, span: Span) {
         let origin = self.direct_origin(SyntaxNodeKind::Type, span);
-        self.record(origin.clone(), HirNodeRef::Type(id));
+        self.record(&origin, HirNodeRef::Type(id));
         self.source_map.type_sources.insert(id, origin);
     }
 
     pub fn map_block(&mut self, id: HirBlockId, span: Span) {
         let origin = self.direct_origin(SyntaxNodeKind::Block, span);
-        self.record(origin.clone(), HirNodeRef::Block(id));
+        self.record(&origin, HirNodeRef::Block(id));
         self.source_map.block_sources.insert(id, origin);
     }
 
     pub fn map_symbol(&mut self, id: SymbolId, span: Span) {
         let origin = self.direct_origin(SyntaxNodeKind::Symbol, span);
-        self.record(origin.clone(), HirNodeRef::Symbol(id));
+        self.record(&origin, HirNodeRef::Symbol(id));
         self.source_map.symbol_sources.insert(id, origin);
     }
 
@@ -288,15 +295,10 @@ impl SourceMapBuilder {
 
     fn syntax_ref(&mut self, kind: SyntaxNodeKind, span: Span) -> SyntaxNodeRef {
         let key = SyntaxNodeKey { kind, span };
-        if let Some(id) = self.syntax_node_ids.get(&key).copied() {
-            return *self
-                .source_map
-                .syntax_nodes
-                .get(&id)
-                .expect("syntax node id should have a source ref");
-        }
-
-        let id = SyntaxNodeId(self.source_map.syntax_nodes.len().min(u32::MAX as usize) as u32);
+        // IDs are allocated in first-use order, independently of whether
+        // consumers need the inverse syntax index.
+        let next = SyntaxNodeId(self.syntax_node_ids.len().min(u32::MAX as usize) as u32);
+        let id = *self.syntax_node_ids.entry(key).or_insert(next);
         let source = SyntaxNodeRef {
             id,
             span,
@@ -304,13 +306,16 @@ impl SourceMapBuilder {
             parent: None,
             child_index: 0,
         };
-        self.syntax_node_ids.insert(key, id);
-        self.source_map.syntax_nodes.insert(id, source);
+        if !self.forward_only && id == next {
+            self.source_map.syntax_nodes.insert(id, source);
+        }
         source
     }
 
-    fn record(&mut self, origin: HirOrigin, node: HirNodeRef) {
-        if let Some(source) = origin.primary_syntax() {
+    fn record(&mut self, origin: &HirOrigin, node: HirNodeRef) {
+        if !self.forward_only
+            && let Some(source) = origin.primary_syntax()
+        {
             self.source_map
                 .syntax_to_hir
                 .entry(source.id)

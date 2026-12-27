@@ -17,6 +17,7 @@ pub(super) type SpecTargets =
 /// A transfer snapshot has no references to the type store or projector.
 /// Each sweep binds the current inputs and reuses only facts of clean owners.
 pub(crate) struct Transfers {
+    published: HashMap<EffectUnit, super::publication::PublishedSummary>,
     pub(crate) inputs: crate::EffectMaterializationInputs,
     pure_exprs: super::pure_sites::PureSites<HirExprId>,
     pure_stmts: super::pure_sites::PureSites<etas_hir::HirStmtId>,
@@ -34,6 +35,7 @@ impl EffectSemantics<'_> {
     pub(crate) fn take_transfers(&mut self) -> Transfers {
         use std::mem::take;
         Transfers {
+            published: take(&mut self.published),
             inputs: take(&mut self.inputs),
             recipes: Some(take(self.parameter_projection_index.get_mut())),
             pure_exprs: take(&mut self.pure_exprs),
@@ -115,8 +117,8 @@ impl EffectSemantics<'_> {
         macro_rules! merge {
             ($($field:ident),+ $(,)?) => {$(self.inputs.$field.extend(worker.inputs.$field);)+};
         }
+        self.published.extend(worker.published);
         merge!(
-            unit_effects,
             expr_effects,
             stmt_effects,
             native_call_targets,
@@ -145,6 +147,7 @@ impl EffectSemantics<'_> {
     pub(crate) fn snapshot(&mut self) -> Transfers {
         // Only the fields needed by output projection remain live.
         Transfers {
+            published: self.published.clone(),
             inputs: self.inputs.clone(),
             // A new typed round starts from its original projection seeds.
             recipes: None,
@@ -181,7 +184,10 @@ impl EffectSemantics<'_> {
 
     pub(super) fn unit_summary(&self, unit: &EffectUnit) -> Option<&EffectSummary> {
         self.read_unit(*unit);
-        self.inputs.unit_effects.get(unit)
+        self.published
+            .get(unit)
+            .map(|summary| &**summary)
+            .or_else(|| self.inputs.unit_effects.get(unit))
     }
 
     pub(super) fn read_expr_owner(&self, expr: HirExprId) {
@@ -203,7 +209,7 @@ impl EffectSemantics<'_> {
         &mut self,
         mut old: Transfers,
         dirty: &HashSet<HirItemId>,
-    ) -> HashMap<EffectUnit, EffectSummary> {
+    ) -> HashMap<EffectUnit, super::publication::PublishedSummary> {
         let index = self.hir.index();
         let filter = !dirty.is_empty();
         let clean_expr =
@@ -244,14 +250,13 @@ impl EffectSemantics<'_> {
         let invalidated_summaries = if filter {
             self.inputs.stmt_effects.retain(|key, _| clean_stmt(key));
             let (clean, stale) = old
-                .inputs
-                .unit_effects
+                .published
                 .into_iter()
                 .partition(|(unit, _)| clean_unit(unit));
-            self.inputs.unit_effects = clean;
+            self.published = clean;
             stale
         } else {
-            self.inputs.unit_effects = old.inputs.unit_effects;
+            self.published = old.published;
             HashMap::new()
         };
         self.inputs.handler_action_effects = old.inputs.handler_action_effects;

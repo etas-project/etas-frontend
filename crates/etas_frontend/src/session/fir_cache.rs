@@ -194,7 +194,7 @@ pub(super) fn revision_environment(
     registry: &etas_std::StdRegistry,
 ) -> Option<Fingerprint> {
     let identity = (
-        "etas.frontend.fir-entry.v7",
+        "etas.frontend.fir-entry.v8",
         crate::artifact::FRONTEND_COMPILER_VERSION,
         frontend_std_version(registry),
         input.options.canonical_options_fingerprint(),
@@ -318,28 +318,56 @@ impl EntryCache {
         })
     }
 
-    /// Deltas still refer to the original signature base here. Capture them
-    /// before the Effect pass retires the type workspace and links the SDK.
-    pub(crate) fn capture(mut self, context: &ProjectContext, effects: Option<EffectUpdate>) {
+    /// Encode syntax while the parse trees are still available. Staging a
+    /// layer here does not publish it. Only the final checked revision can
+    /// hand the complete snapshot back to the driver.
+    pub(crate) fn capture_sources(&mut self, parsed: &[ParsedSource]) {
+        let old = std::mem::take(&mut self.snapshot.sources);
+        let fingerprints = std::mem::take(&mut self.sources);
+        let mut reused = std::mem::take(&mut self.reused_sources);
+        if self.writer.is_none() {
+            return;
+        }
+        let start = self.timings.start();
+        let mut sources = old.update(PARSE_BUDGET);
+        for source in parsed {
+            let id = source.source_file.id;
+            if let Some(&digest) = fingerprints.get(&id) {
+                sources.record(id.0, digest, reused.remove(&id), &source.parse);
+            }
+        }
+        self.snapshot.sources = sources.finish(&self.timings.profile, "parse");
+        self.timings.encode_ns += elapsed(start);
+    }
+
+    /// Typed reachability has converged. These deltas still refer to the
+    /// original signature base, not to subsequent Effect refinements.
+    pub(crate) fn capture_types(&mut self, outputs: &HashMap<UnitId, Arc<BodyTypeOutput>>) {
+        let old = std::mem::take(&mut self.snapshot.bodies);
+        let fingerprints = std::mem::take(&mut self.fingerprints);
+        let mut reused = std::mem::take(&mut self.reused_bodies);
+        self.previous = HashMap::new();
+        if self.writer.is_none() {
+            return;
+        }
+        let start = self.timings.start();
+        let mut bodies = old.update(TYPE_BUDGET);
+        let mut ordered = outputs.iter().collect::<Vec<_>>();
+        ordered.sort_unstable_by_key(|(unit, _)| **unit);
+        for (unit, body) in ordered {
+            if let Some(&digest) = fingerprints.get(unit) {
+                bodies.record(unit.0, digest, reused.remove(unit), body);
+            }
+        }
+        self.snapshot.bodies = bodies.finish(&self.timings.profile, "type");
+        self.timings.encode_ns += elapsed(start);
+    }
+
+    pub(crate) fn finish(mut self, effects: Option<EffectUpdate>) {
         let Some(writer) = self.writer.take() else {
             return;
         };
         let start = self.timings.start();
-        let mut sources = self.snapshot.sources.update(PARSE_BUDGET);
-        for source in &context.parsed_sources {
-            let id = source.source_file.id;
-            if let Some(&digest) = self.sources.get(&id) {
-                sources.record(id.0, digest, self.reused_sources.remove(&id), &source.parse);
-            }
-        }
-        let mut bodies = self.snapshot.bodies.update(TYPE_BUDGET);
-        let mut ordered = context.type_body_outputs.iter().collect::<Vec<_>>();
-        ordered.sort_unstable_by_key(|(unit, _)| **unit);
-        for (unit, body) in ordered {
-            if let Some(&digest) = self.fingerprints.get(unit) {
-                bodies.record(unit.0, digest, self.reused_bodies.remove(unit), body);
-            }
-        }
         let profile = &self.timings.profile;
         let (effects, slots, positions) = effects
             .and_then(|update| {
@@ -380,8 +408,8 @@ impl EntryCache {
             .unwrap_or_default();
         let _ = writer.set(FirSnapshot {
             key: self.key,
-            sources: sources.finish(profile, "parse"),
-            bodies: bodies.finish(profile, "type"),
+            sources: self.snapshot.sources,
+            bodies: self.snapshot.bodies,
             slots,
             positions,
             effects,

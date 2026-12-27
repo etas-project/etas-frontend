@@ -1,11 +1,12 @@
 use super::callable_summary::CacheClear;
 use super::engine::EffectSemantics;
 use super::shared::*;
+use crate::infer::semantics::publication::PublishedSummary;
 
 impl InterproceduralSemantics for EffectSemantics<'_> {
     type Unit = EffectUnit;
     type Domain = EffectState;
-    type Summary = EffectSummary;
+    type Summary = PublishedSummary;
 
     fn select_unit(&mut self, unit: EffectUnit) {
         self.dependencies.select_unit(unit);
@@ -19,10 +20,16 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
     fn end_component(
         &mut self,
         units: &[EffectUnit],
-        summaries: &mut etas_hir_analysis::interprocedural::SummaryStore<EffectUnit, EffectSummary>,
+        summaries: &mut etas_hir_analysis::interprocedural::SummaryStore<
+            EffectUnit,
+            PublishedSummary,
+        >,
     ) {
         for unit in units {
-            if let Some(summary) = summaries.get_mut(*unit) {
+            if let Some(published) = summaries.get_mut(*unit) {
+                // Release the provisional alias before closing recursive traces.
+                self.published.remove(unit);
+                let summary = published.edit();
                 self.trace_equations.close_summary(summary);
                 // Publish each solved component as immutable subgraphs. Direct
                 // calls must share them just as first-class callable queries do.
@@ -35,7 +42,7 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
                         exit.prefix = std::mem::take(&mut exit.prefix).shared();
                     }
                 }
-                self.inputs.unit_effects.insert(*unit, summary.clone());
+                self.published.insert(*unit, published.clone());
             }
         }
         if !self.trace_equations.has_active_component() {
@@ -165,7 +172,7 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
         self.callable_summaries
             .get_mut()
             .invalidate(CacheClear::Unit);
-        summary
+        summary.into()
     }
 
     fn stabilize_summary(
@@ -182,12 +189,13 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
                 self.source_snapshots.record_exit_inputs(exits);
             }
         }
-        self.trace_equations.summarize(context.unit, &mut summary);
-        self.snapshots.canonicalize_rows(&mut summary);
-        self.inputs
-            .unit_effects
-            .insert(context.unit, summary.clone());
-        summary.stabilize_for_fixpoint(current);
+        self.published.remove(&context.unit);
+        self.trace_equations.summarize(context.unit, summary.edit());
+        self.snapshots.canonicalize_rows(summary.edit());
+        summary
+            .edit()
+            .stabilize_for_fixpoint(current.map(|value| &**value));
+        self.published.insert(context.unit, summary.clone());
         summary
     }
 
@@ -393,7 +401,9 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
                             vec![etas_code::descriptor::ValueProjectionStep::CallResult],
                         ) {
                             Ok(projection) => projection,
-                            Err(error) => return self.incomplete_summary(span, error.to_string()),
+                            Err(error) => {
+                                return self.incomplete_summary(span, error.to_string()).into();
+                            }
                         };
                         summary.exits.as_mut().unwrap().value_projections.insert(
                             vec![etas_code::descriptor::ValueProjectionStep::Field(
@@ -404,9 +414,8 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
                             ),
                         );
                     }
-                    self.inputs
-                        .unit_effects
-                        .insert(context.unit, summary.clone());
+                    let summary = PublishedSummary::from(summary);
+                    self.published.insert(context.unit, summary.clone());
                     self.callable_summaries
                         .get_mut()
                         .invalidate(CacheClear::Unit);
@@ -427,12 +436,13 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
                                     span,
                                     "bound bodyless tool requires checked effect metadata",
                                 )
-                            });
+                            })
+                            .into();
                     }
                     let mut summary = EffectSummary::local();
                     summary.support =
                         InterpreterSupport::Rejected(FrontendRejectionReason::EscapedEffect);
-                    return summary;
+                    return summary.into();
                 }
                 self.summary_for_item_signature(item, span)
                     .unwrap_or_else(|| {
@@ -447,6 +457,7 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
                 "external effect unit is not materialized",
             ),
         }
+        .into()
     }
 
     fn missing_summary(&mut self, context: UnitContext<Self::Unit>) -> Self::Summary {
@@ -454,6 +465,7 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
             DiagnosticAnchor::Unit(context.unit),
             "effect unit body is missing",
         )
+        .into()
     }
 
     fn call_target(
@@ -1184,7 +1196,7 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
                         context,
                         site,
                         EffectUnit::Item(item),
-                        &summary,
+                        &PublishedSummary(summary),
                         state,
                     );
                 }

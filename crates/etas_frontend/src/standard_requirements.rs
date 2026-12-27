@@ -135,6 +135,14 @@ impl CheckedProgramData {
 }
 
 impl StandardLibraryRequirements {
+    /// Keep open-ended reflection, actions and definition operations on
+    /// the complete catalog even if a model step is present in the same unit.
+    pub fn has_closed_agent_roots(&self, program: &CheckedProgramData) -> bool {
+        self.catalog_reason == Some(StandardLibraryCatalogReason::AgentOrTool)
+            && program.types.definition_operations.is_empty()
+            && program.types.action_calls.is_empty()
+    }
+
     pub fn requires_execution(&self) -> bool {
         self.catalog_reason.is_some()
             || !self.executable_roots.is_empty()

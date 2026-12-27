@@ -15,6 +15,7 @@ pub fn run_effect_analysis<'a>(
     units: &[EffectUnit],
     control: Option<&'a dyn etas_utils::PipelineExecutionControl>,
     mut session: Option<&mut crate::pipeline::EffectRoundSession>,
+    capture_summaries: bool,
 ) -> Result<(EffectAnalysisOutput, CallGraph<EffectUnit>), EffectPipelineError> {
     let _fingerprints = crate::infer::domain::TraceFingerprintScope::enter();
     let mut dirty = HashSet::new();
@@ -32,7 +33,17 @@ pub fn run_effect_analysis<'a>(
     });
     let imports = session
         .as_deref_mut()
-        .map(|s| std::mem::take(&mut s.revision_imports))
+        .map(|s| {
+            std::mem::take(&mut s.revision_imports)
+                .into_iter()
+                .map(|(unit, summary)| {
+                    (
+                        unit,
+                        crate::infer::semantics::publication::PublishedSummary::from(summary),
+                    )
+                })
+                .collect::<std::collections::HashMap<_, _>>()
+        })
         .unwrap_or_default();
     let mut output = None;
     let mut query_cache = Default::default();
@@ -89,7 +100,7 @@ pub fn run_effect_analysis<'a>(
             for (&unit, summary) in &imports {
                 call_graph.add_unit(unit);
                 summaries.insert(unit, summary.clone());
-                semantics.inputs.unit_effects.insert(unit, summary.clone());
+                semantics.published.insert(unit, summary.clone());
                 convergence.push(ComponentConvergence {
                     units: vec![unit],
                     status: etas_utils::ConvergenceStatus::Converged,
@@ -130,6 +141,13 @@ pub fn run_effect_analysis<'a>(
                         session.current.parallel_solve_ns +=
                             phase.elapsed().as_nanos() as u64 - stats.serial_ns;
                         session.current.serial_solve_ns += stats.serial_ns;
+                        session.current.peak_wave_units =
+                            session.current.peak_wave_units.max(stats.peak_wave_units);
+                        session.current.peak_wave_imports = session
+                            .current
+                            .peak_wave_imports
+                            .max(stats.peak_wave_imports);
+                        session.current.shared_imports += stats.shared_imports;
                         session.current.parallel_candidates += stats.candidates;
                         session.current.parallel_rejected_cost += stats.cost;
                         session.current.parallel_rejected_dependency += stats.dependency;
@@ -151,6 +169,10 @@ pub fn run_effect_analysis<'a>(
             session.current.serial_solve_ns += phase.elapsed().as_nanos() as u64;
             session.current.sweeps += 1;
             for component in &result.convergence {
+                session.current.max_component_units = session
+                    .current
+                    .max_component_units
+                    .max(component.units.len());
                 if component.units.iter().all(|u| imports.contains_key(u)) {
                     continue;
                 }
@@ -260,6 +282,7 @@ pub fn run_effect_analysis<'a>(
             let materialized = output_from_result(
                 semantics,
                 result,
+                capture_summaries,
                 session.as_deref_mut().map(|s| &mut s.current),
             );
             if let Some(session) = session.as_deref_mut() {

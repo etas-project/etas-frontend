@@ -217,6 +217,8 @@ pub(crate) struct EffectSemantics<'a> {
         std::sync::Arc<crate::infer::memory_provenance::MemoryProvenanceQuery<'a>>,
     pub(crate) type_symbols: std::sync::Arc<TypeSymbolIndex>,
     pub(crate) registry: &'a EffectRegistry,
+    pub(crate) published:
+        std::collections::HashMap<EffectUnit, super::publication::PublishedSummary>,
     pub(crate) inputs: EffectMaterializationInputs,
     pub(super) snapshots: crate::infer::domain::SummarySnapshots,
     pub(super) pure_exprs: super::pure_sites::PureSites<HirExprId>,
@@ -412,6 +414,7 @@ impl<'a> EffectSemantics<'a> {
             memory_provenance,
             type_symbols: indexes.type_symbols.clone(),
             registry,
+            published: Default::default(),
             inputs: EffectMaterializationInputs::default(),
             snapshots: Default::default(),
             pure_exprs: Default::default(),

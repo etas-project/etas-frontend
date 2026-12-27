@@ -84,6 +84,40 @@ pub struct SourceModuleOrigin {
     module: Vec<String>,
 }
 
+pub(crate) type ModuleOrigins = HashMap<HirModuleId, SourceModuleOrigin>;
+
+/// Source identity proven by parsing. The module owner is validated later
+/// against the checked HIR and package environment, after lowering the bodies.
+pub(crate) struct SourceDeclaration {
+    pub source: etas_core::SourceId,
+    pub source_file: std::sync::Arc<etas_core::SourceFile>,
+    pub program_source: etas_core::SourceId,
+    declared_module: Option<crate::ModulePath>,
+    matches_cached_declaration: bool,
+}
+
+impl SourceDeclaration {
+    pub(crate) fn capture(parsed: &[crate::ParsedSource]) -> Vec<Self> {
+        parsed
+            .iter()
+            .map(|source| {
+                let program = &source.parse.value;
+                let declared_module = program
+                    .module
+                    .as_ref()
+                    .map(|module| crate::ModulePath::from_ast(&module.path));
+                Self {
+                    source: source.source,
+                    source_file: source.source_file.clone(),
+                    program_source: program.span.source,
+                    matches_cached_declaration: source.declared_module == declared_module,
+                    declared_module,
+                }
+            })
+            .collect()
+    }
+}
+
 impl SourceModuleOrigin {
     pub fn new(package: PackageKey, module: Vec<String>) -> Result<Self, ProjectionError> {
         if module
@@ -208,13 +242,13 @@ impl DefinitionOrigins {
         checked: &CheckedProgramData,
     ) -> Result<HashMap<HirModuleId, SourceModuleOrigin>, ProjectionError> {
         if let Some(origins) = checked.definition_sources.installed_origins() {
-            return Ok(origins.clone());
+            return origins.clone().map_err(ProjectionError::Invalid);
         }
         Self::source_modules_from_inputs(
             &checked.hir,
             &checked.module_index,
             checked.definition_sources.source_set(),
-            checked.definition_sources.parsed_sources(),
+            &SourceDeclaration::capture(checked.definition_sources.parsed_sources()),
             &checked.definition_environment,
             standard_package_key(&checked.std_registry)?,
         )
@@ -224,7 +258,7 @@ impl DefinitionOrigins {
         hir: &etas_hir::HirProgram,
         index: &crate::ModuleIndex,
         sources: &crate::SourceSet,
-        parsed: &[crate::ParsedSource],
+        parsed: &[SourceDeclaration],
         validated: &crate::ValidatedExternalEnvironment,
         standard_package: PackageKey,
     ) -> Result<HashMap<HirModuleId, SourceModuleOrigin>, ProjectionError> {
@@ -282,13 +316,7 @@ impl DefinitionOrigins {
                         "parsed module source differs from the checked source file".into(),
                     ));
                 }
-                let ast_module = parsed
-                    .parse
-                    .value
-                    .module
-                    .as_ref()
-                    .map(|module| crate::ModulePath::from_ast(&module.path));
-                if parsed.declared_module != ast_module {
+                if !parsed.matches_cached_declaration {
                     return Err(ProjectionError::Invalid(
                         "cached module declaration differs from the parsed source".into(),
                     ));
@@ -1696,7 +1724,7 @@ mod source_identity_tests {
                 &checked.hir,
                 &checked.module_index,
                 sources,
-                parsed,
+                &crate::code::identity::SourceDeclaration::capture(parsed),
                 &checked.definition_environment,
                 standard_package_key(&checked.std_registry).unwrap(),
             )

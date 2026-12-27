@@ -296,8 +296,7 @@ impl Key {
         };
         let concrete = types
             .store
-            .local_types()
-            .iter()
+            .iter_local_types()
             .filter(|ty| private || !matches!(ty, etas_types::Type::Var(_)))
             .collect::<Vec<_>>();
         let layout = (
@@ -370,12 +369,15 @@ impl Key {
             {
                 &parse.parse.tokens
             } else {
-                let file = &context
-                    .parsed_sources
+                // One-shot checks have retired the ASTs. Reconstruct only the
+                // token boundaries needed by this file's relocation proof.
+                let file = context
+                    .sources
+                    .as_ref()?
+                    .files
                     .iter()
-                    .find(|p| p.source == source.id)?
-                    .source_file;
-                tokens = etas_syntax::lex(file);
+                    .find(|f| f.id == source.id)?;
+                tokens = etas_syntax::lex(&file.to_core_source_file());
                 &tokens
             };
             let mut spans = holes.remove(&source.id).unwrap_or_default();

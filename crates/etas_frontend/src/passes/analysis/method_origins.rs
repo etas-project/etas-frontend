@@ -7,12 +7,12 @@ use etas_utils::{
 };
 
 use super::effect_check::residual_identity::{
-    CheckedResidualIdentities, CheckedResidualIdentityInput,
+    CheckedResidualIdentities, CheckedResidualIdentityInput, ModuleDeclarations,
 };
 use crate::{
     ProjectContext,
     passes::artifacts::{
-        BOUND_METHOD_ORIGINS, HIR_OUTPUT, MODULE_INDEX, PARSED_SOURCE_SET,
+        BOUND_METHOD_ORIGINS, DEFINITION_SOURCES, HIR_OUTPUT, MODULE_INDEX,
         PREPARED_EFFECT_REGISTRY, RESOLVED_IMPORTS, SIGNATURE_FACTS, SOURCE_SET, TYPE_ENVIRONMENT,
         VALIDATED_EXTERNAL_ENVIRONMENT,
     },
@@ -26,7 +26,7 @@ impl Pass<ProjectContext> for BindMethodOriginsPass {
             .requires(ArtifactSet::from([
                 HIR_OUTPUT,
                 MODULE_INDEX,
-                PARSED_SOURCE_SET,
+                DEFINITION_SOURCES,
                 PREPARED_EFFECT_REGISTRY,
                 RESOLVED_IMPORTS,
                 SIGNATURE_FACTS,
@@ -102,7 +102,7 @@ impl Pass<ProjectContext> for BindMethodOriginsPass {
                 imports,
                 modules,
                 sources,
-                parsed: &context.parsed_sources,
+                declarations: ModuleDeclarations::for_project(context),
                 environment,
                 overlay: context
                     .candidate

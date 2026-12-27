@@ -1,9 +1,14 @@
 use crate::{
     ProjectContext,
-    code::definition::{DefinitionSourceCaptureInput, DefinitionSources},
+    code::{
+        definition::{DefinitionSourceCaptureInput, DefinitionSources},
+        descriptor::ProjectionError,
+        identity::{DefinitionOrigins, SourceDeclaration, standard_package_key},
+    },
     passes::artifacts::{
-        CALLABLE_OUTPUT_FACTS, DEFINITION_SOURCES, HIR_OUTPUT, MODULE_CATALOG, PARSED_SOURCE_SET,
-        RESOLVED_IMPORTS, global_with_diagnostics,
+        CALLABLE_OUTPUT_FACTS, DEFINITION_SOURCES, HIR_OUTPUT, MODULE_CATALOG, MODULE_INDEX,
+        PARSED_SOURCE_SET, RESOLVED_IMPORTS, SOURCE_SET, VALIDATED_EXTERNAL_ENVIRONMENT,
+        global_with_diagnostics,
     },
 };
 use etas_core::{Diagnostic, SourceId, Span, TextRange, TextSize, TypeDiagnosticCode};
@@ -21,6 +26,9 @@ impl Pass<ProjectContext> for RetainDefinitionSourcesPass {
             .requires(ArtifactSet::from([
                 HIR_OUTPUT,
                 PARSED_SOURCE_SET,
+                MODULE_INDEX,
+                SOURCE_SET,
+                VALIDATED_EXTERNAL_ENVIRONMENT,
                 CALLABLE_OUTPUT_FACTS,
                 MODULE_CATALOG,
                 RESOLVED_IMPORTS,
@@ -60,7 +68,15 @@ impl Pass<ProjectContext> for RetainDefinitionSourcesPass {
                 "definition source retention requires HIR, type facts, AST body bindings, and source set",
             );
         };
+        let declarations;
+        let declarations = if let Some(declarations) = context.fir_source_declarations.as_deref() {
+            declarations
+        } else {
+            declarations = SourceDeclaration::capture(&context.parsed_sources);
+            &declarations
+        };
         match DefinitionSources::capture(DefinitionSourceCaptureInput {
+            declarations,
             parsed: &context.parsed_sources,
             sources,
             hir: &hir.hir,
@@ -83,7 +99,40 @@ impl Pass<ProjectContext> for RetainDefinitionSourcesPass {
                     .as_ref()
             }),
         }) {
-            Ok(archive) => context.definition_sources = Some(Arc::new(archive)),
+            Ok(mut archive) => {
+                // Freeze all module parts as one revision. The body checker,
+                // method identity and residual projections need the checked
+                // origins and source spans, not the parser's expression trees.
+                // Candidate overlays can carry edits absent from source text.
+                if context.fir_source_declarations.is_some()
+                    && let (Some(modules), Some(environment)) =
+                        (&context.modules, &context.validated_external_environment)
+                {
+                    let origins = standard_package_key(&context.std_registry).and_then(|package| {
+                        DefinitionOrigins::source_modules_from_inputs(
+                            &hir.hir,
+                            modules,
+                            sources,
+                            declarations,
+                            environment,
+                            package,
+                        )
+                    });
+                    match origins {
+                        Ok(origins) => archive.release_parsed_sources(Ok(origins)),
+                        Err(ProjectionError::Invalid(reason)) => {
+                            archive.release_parsed_sources(Err(reason))
+                        }
+                        // Leave other errors for their original consumer to
+                        // report with the original projection error variant.
+                        Err(_) => {}
+                    }
+                    if archive.installed_origins().is_some() {
+                        context.fir_source_declarations = None;
+                    }
+                }
+                context.definition_sources = Some(Arc::new(archive));
+            }
             Err(error) => {
                 // Programmatic settings have no source span. Register their exact
                 // representation as a virtual diagnostic source, never an Etas input.

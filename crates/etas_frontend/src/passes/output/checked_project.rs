@@ -152,6 +152,7 @@ impl Pass<ProjectContext> for BuildCheckedProjectPass {
                 Ok(residual) => residual,
                 Err(reason) => return PassResult::failed(reason),
             };
+            let freeze = etas_utils::compiler_memory::stage("frontend.freeze_application");
             let mut data = CheckedProgramData {
                 entry_interfaces: crate::project::EntryInterfaces::lower(
                     &hir.hir,
@@ -341,39 +342,23 @@ impl Pass<ProjectContext> for BuildCheckedProjectPass {
                 }
                 data.type_store = std::sync::Arc::new(types.into_store());
             }
-            // Ordinary plans are bound to their owners' checked revisions only
-            // now that every contract fact has been finalized. A candidate
-            // binds to its frozen-contract revision when it is emitted.
-            if let Some(load) = &context.deferred_standard_library
-                && data.requires_executable_standard_library()
-            {
-                match load(&data) {
-                    Ok(library) => data.standard_library = Some(library),
-                    Err(reason) => return PassResult::failed(reason),
-                }
+            drop(freeze);
+            if context.for_fir && !context.collect_body_artifacts {
+                let _release = etas_utils::compiler_memory::stage("frontend.release_workspaces");
+                context.type_environment = None;
+                context.hir_lowering = None;
+                context.optimization_legality = None;
+                context.parsed_source_reuse.clear();
+                context.standard_method_loader = None;
+                context.residual_plans = None;
+                context.residual_support = None;
+                context.residual_identities = None;
+                context.effect_revision = None;
             }
-            if context.for_fir
-                && let Some(library) = data
-                    .standard_library
-                    .as_mut()
-                    .and_then(std::sync::Arc::get_mut)
-                && let Some(program) = std::sync::Arc::get_mut(&mut library.program)
-            {
-                program.release_inference_for_fir(false);
+            if let Err(reason) = link_library(context, &mut data) {
+                return PassResult::failed(reason);
             }
-            if let Some(library) = data.standard_library.clone() {
-                data.toolchain_base = Some(
-                    library
-                        .program
-                        .toolchain_base
-                        .clone()
-                        .unwrap_or_else(|| library.program.clone()),
-                );
-                data.standard_library = match library.link_for_execution(&mut data) {
-                    Ok(library) => Some(library),
-                    Err(reason) => return PassResult::failed(reason),
-                };
-            }
+            let binding = etas_utils::compiler_memory::stage("frontend.bind_residual");
             if context.candidate.is_none() && !residual.is_empty() {
                 data.residual = std::sync::Arc::new(residual);
                 let binding = match data.residual.bind_ordinary(&data) {
@@ -392,6 +377,8 @@ impl Pass<ProjectContext> for BuildCheckedProjectPass {
             } else {
                 data.residual = std::sync::Arc::new(residual);
             }
+            drop(binding);
+            let _publish = etas_utils::compiler_memory::stage("frontend.publish");
             if data.compile_options.standard_library_mode
                 == crate::StandardLibraryMode::SourceBootstrap
             {
@@ -413,6 +400,49 @@ impl Pass<ProjectContext> for BuildCheckedProjectPass {
         }
         PassResult::changed(PreservedArtifacts::All, ArtifactSet::one(CHECKED_PROJECT))
     }
+}
+
+/// Neither the unlinked application nor a partially relocated library is
+/// published. Only the final checked owner may escape this pass.
+fn link_library(context: &ProjectContext, data: &mut CheckedProgramData) -> Result<(), String> {
+    // Ordinary plans are bound to their owners' checked revisions only
+    // now that every contract fact has been finalized. A candidate
+    // binds to its frozen-contract revision when it is emitted.
+    if let Some(load) = &context.deferred_standard_library
+        && data.requires_executable_standard_library()
+    {
+        let _load = etas_utils::compiler_memory::stage("sdk.decode");
+        match load(data) {
+            Ok(library) => data.standard_library = Some(library),
+            Err(reason) => return Err(reason),
+        }
+    }
+    if context.for_fir
+        && let Some(library) = data
+            .standard_library
+            .as_mut()
+            .and_then(std::sync::Arc::get_mut)
+        && let Some(program) = std::sync::Arc::get_mut(&mut library.program)
+    {
+        program.release_inference_for_fir(false);
+    }
+    if let Some(library) = data.standard_library.clone() {
+        let _link = etas_utils::compiler_memory::stage("sdk.link");
+        if !context.for_fir {
+            data.toolchain_base = Some(
+                library
+                    .program
+                    .toolchain_base
+                    .clone()
+                    .unwrap_or_else(|| library.program.clone()),
+            );
+        }
+        data.standard_library = match library.link_for_execution(data) {
+            Ok(library) => Some(library),
+            Err(reason) => return Err(reason),
+        };
+    }
+    Ok(())
 }
 
 fn has_blocking_static_diagnostics(diagnostics: &[Diagnostic]) -> bool {

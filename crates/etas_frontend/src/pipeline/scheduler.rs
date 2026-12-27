@@ -128,8 +128,11 @@ pub(crate) fn run_controlled_context_pipeline(
 ) -> FrontendPipelineRun {
     let mut manager =
         PassManager::with_config(PipelineConfig::default().with_timing(collect_timing));
-    if let Some(control) = control {
-        manager.set_execution_control(control);
+    if context.for_fir {
+        manager.set_history(etas_utils::PassHistory::Aggregate);
+    }
+    if let Some(execution) = control {
+        manager.set_execution_control(execution);
     }
     let memory = memory_probe.map(crate::session::MemoryInstrumentation::new);
     if let Some(hook) = &memory {
@@ -138,6 +141,20 @@ pub(crate) fn run_controlled_context_pipeline(
     // Standalone checks own the same request scope as compiler-driven checks.
     let result = etas_utils::CompilerExecutor::for_request(8)
         .scope(|| manager.run_pipeline(&mut pipeline, &mut context));
+    if etas_utils::compiler_memory::enabled() {
+        use etas_utils::compiler_memory::count;
+        count("pipeline.max_live_artifacts", manager.max_live_artifacts());
+        count(
+            "pipeline.live_artifacts",
+            manager.available_artifacts().len(),
+        );
+        count(
+            "pipeline.live_artifact_estimate",
+            etas_core::memory::MemoryFootprint::of(manager.available_artifacts()).estimated_bytes()
+                as usize,
+        );
+        count("pipeline.history_records", result.records.len());
+    }
     let control = result.control.clone();
     let records = result.records;
     let reused_artifacts = context.reused_cache_artifacts.clone();

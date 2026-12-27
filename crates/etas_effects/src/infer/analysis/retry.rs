@@ -1,6 +1,7 @@
 //! A closed local task row continues the same fixpoint. Type requests,
 //! parameter equations, signature and representation changes take the
 //! general retry path with the original external seeds.
+use crate::infer::semantics::publication::PublishedSummary;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -9,10 +10,10 @@ use etas_hir_analysis::interprocedural::SummarySolverResult;
 use etas_types::pipeline::finalize::task_rows::TaskRowChanges;
 
 use super::EffectAnalysisInput;
+use crate::EffectUnit;
 use crate::infer::semantics::{engine::EffectSemantics, incremental::Transfers};
-use crate::{EffectSummary, EffectUnit};
 
-type Solved = SummarySolverResult<EffectUnit, EffectSummary>;
+type Solved = SummarySolverResult<EffectUnit, PublishedSummary>;
 
 /// A local task row only closes an effect variable. Reuse immutable
 /// definition inputs, and retain equations disjoint from the changed

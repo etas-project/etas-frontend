@@ -26,8 +26,64 @@ pub struct TaskRowChanges {
 }
 
 impl TaskRowChanges {
+    fn expression(&self, facts: &crate::TypeFacts, id: HirExprId) -> Option<TypeId> {
+        self.expressions
+            .get(&id)
+            .map(|&(_, next)| next)
+            .or_else(|| facts.expr_types.get(&id).copied())
+    }
+
     pub fn is_empty(&self) -> bool {
         self.expressions.is_empty() && self.locals.is_empty() && self.bindings.is_empty()
+    }
+}
+
+/// Private until all argument and owner checks succeed. Project facts are
+/// ordinarily unique here. Only an independently retained caller snapshot
+/// requires copy-on-write at publication.
+#[derive(Default)]
+struct CallEdits {
+    bindings: HashMap<HirExprId, crate::GenericInstantiationFact>,
+    signatures: HashMap<HirExprId, CallableSignature>,
+    receivers: HashMap<HirExprId, TypeId>,
+    callables: HashMap<HirExprId, TypeId>,
+}
+
+impl CallEdits {
+    fn publish(self, facts: &mut crate::TypeFacts, changes: &TaskRowChanges) {
+        for (&id, &(_, ty)) in &changes.expressions {
+            facts.expr_types.insert(id, ty);
+        }
+        for (&id, &(_, ty)) in &changes.locals {
+            if let Some(SymbolTypeFact::Local { ty: slot, .. }) = facts.symbol_types.get_mut(&id) {
+                *slot = ty;
+            }
+        }
+        for (call, signature) in self.signatures {
+            if let Some(action) = facts.action_calls.get_mut(&call) {
+                action.signature = signature;
+            } else if let Some(method) = facts.checked_method_calls.get_mut(&call) {
+                method.signature = signature;
+                if let Some(&receiver) = self.receivers.get(&call) {
+                    method.receiver_type = receiver;
+                }
+                let fact = &self.bindings[&call];
+                method
+                    .instantiation
+                    .effect_row_bindings
+                    .clone_from(&fact.effect_row_bindings);
+                method
+                    .instantiation
+                    .deferred_effect_row_obligations
+                    .clone_from(&fact.deferred_effect_row_obligations);
+            } else if let Some(native) = facts.std_intrinsic_calls.get_mut(&call) {
+                native.signature = signature;
+                native.callable_type = self.callables[&call];
+            }
+        }
+        for (call, binding) in self.bindings {
+            facts.generic_instantiations.insert(call, binding);
+        }
     }
 }
 
@@ -85,11 +141,10 @@ pub fn refine_task_value_rows_with_changes(
     }) {
         return Ok(changes);
     }
-    let declarations = &output.facts;
-    let known = &declarations.known_std_types;
-    let mut next = output.clone();
-    let mut interner = crate::TypeInterner::from_store(next.store.as_ref().clone());
-    let facts = Arc::make_mut(&mut next.facts);
+    let facts = output.facts.as_ref();
+    let known = &facts.known_std_types;
+    let mut interner = crate::TypeInterner::from_checked_store(&output.store);
+    let mut edits = CallEdits::default();
     let solved = solved
         .iter()
         .map(|value| (value.call, &value.bindings))
@@ -103,14 +158,16 @@ pub fn refine_task_value_rows_with_changes(
     loop {
         let mut changed = false;
         for call in &calls {
-            let Some(&old) = facts.expr_types.get(call) else {
+            let Some(old) = changes.expression(facts, *call) else {
                 continue;
             };
-            if !value_row(interner.store(), declarations, old).is_some_and(|row| row.tail.is_some())
-            {
+            if !value_row(interner.store(), facts, old).is_some_and(|row| row.tail.is_some()) {
                 continue;
             }
-            let fact = &facts.generic_instantiations[call];
+            let fact = edits
+                .bindings
+                .get(call)
+                .unwrap_or(&facts.generic_instantiations[call]);
             let mut rows = fact
                 .effect_row_bindings
                 .iter()
@@ -124,13 +181,11 @@ pub fn refine_task_value_rows_with_changes(
                 .with_effect_arguments(&rows)
                 .substitute(old)
                 .map_err(|error| error.to_string())?;
-            if value_row(interner.store(), declarations, ty).is_some_and(|row| row.tail.is_none())
+            if value_row(interner.store(), facts, ty).is_some_and(|row| row.tail.is_none())
                 && ty != old
             {
-                changes.payload_abi_changed |=
-                    !value_refines(interner.store(), declarations, old, ty);
+                changes.payload_abi_changed |= !value_refines(interner.store(), facts, old, ty);
                 changes.expressions.insert(*call, (old, ty));
-                facts.expr_types.insert(*call, ty);
                 changed = true;
             }
         }
@@ -146,22 +201,20 @@ pub fn refine_task_value_rows_with_changes(
                 else {
                     continue;
                 };
-                let Some(&ty) = facts.expr_types.get(&source) else {
+                let Some(ty) = changes.expression(facts, source) else {
                     continue;
                 };
-                if !value_row(interner.store(), declarations, ty)
-                    .is_some_and(|row| row.tail.is_none())
-                {
+                if !value_row(interner.store(), facts, ty).is_some_and(|row| row.tail.is_none()) {
                     continue;
                 }
                 if let Some(SymbolTypeFact::Local {
                     ty: old,
                     mutable: false,
-                }) = facts.symbol_types.get_mut(&symbol.id)
-                    && value_refines(interner.store(), declarations, *old, ty)
+                }) = facts.symbol_types.get(&symbol.id)
+                    && !changes.locals.contains_key(&symbol.id)
+                    && value_refines(interner.store(), facts, *old, ty)
                 {
                     changes.locals.insert(symbol.id, (*old, ty));
-                    *old = ty;
                     local_change = true;
                 }
             }
@@ -173,12 +226,12 @@ pub fn refine_task_value_rows_with_changes(
                 let Some(SymbolTypeFact::Local { ty, .. }) = facts.symbol_types.get(&symbol) else {
                     continue;
                 };
-                let Some(old) = facts.expr_types.get_mut(&expr) else {
+                let ty = changes.locals.get(&symbol).map_or(*ty, |&(_, next)| next);
+                let Some(old) = changes.expression(facts, expr) else {
                     continue;
                 };
-                if value_refines(interner.store(), declarations, *old, *ty) {
-                    changes.expressions.insert(expr, (*old, *ty));
-                    *old = *ty;
+                if value_refines(interner.store(), facts, old, ty) {
+                    changes.expressions.insert(expr, (old, ty));
                     local_change = true;
                 }
             }
@@ -188,7 +241,7 @@ pub fn refine_task_value_rows_with_changes(
             changed = true;
         }
         for &call in &calls {
-            let Some((mut signature, args)) = call_signature(hir, facts, call) else {
+            let Some((mut signature, args)) = call_signature(hir, facts, &edits, call) else {
                 continue;
             };
             // A producer may already have its final row before this pass.
@@ -196,11 +249,9 @@ pub fn refine_task_value_rows_with_changes(
             // solved from that closed Task value.
             let receiver = facts.checked_method_calls.get(&call).and_then(|method| {
                 let slot = method.receiver.value_slot()? as usize;
-                let actual = *facts.expr_types.get(args.get(slot)?)?;
+                let actual = changes.expression(facts, *args.get(slot)?)?;
                 if crate::source_execution::task(interner.store(), known, actual).is_some()
-                    || value_row(interner.store(), declarations, actual)?
-                        .tail
-                        .is_some()
+                    || value_row(interner.store(), facts, actual)?.tail.is_some()
                 {
                     return None;
                 }
@@ -215,8 +266,8 @@ pub fn refine_task_value_rows_with_changes(
             });
             if receiver.is_none()
                 && !args.iter().any(|expr| {
-                    facts.expr_types.get(expr).is_some_and(|ty| {
-                        crate::source_execution::task(interner.store(), known, *ty)
+                    changes.expression(facts, *expr).is_some_and(|ty| {
+                        crate::source_execution::task(interner.store(), known, ty)
                             .is_some_and(|task| task.effects.tail.is_none())
                     })
                 })
@@ -229,7 +280,7 @@ pub fn refine_task_value_rows_with_changes(
                 .copied()
                 .zip(
                     args.iter()
-                        .filter_map(|expr| facts.expr_types.get(expr).copied()),
+                        .filter_map(|expr| changes.expression(facts, *expr)),
                 )
                 .collect::<Vec<_>>();
             if pairs.len() != signature.params.len() {
@@ -254,7 +305,10 @@ pub fn refine_task_value_rows_with_changes(
             if params.is_empty() {
                 continue;
             }
-            let fact = &facts.generic_instantiations[&call];
+            let fact = edits
+                .bindings
+                .get(&call)
+                .unwrap_or(&facts.generic_instantiations[&call]);
             let names = fact.type_bindings.iter().cloned().collect();
             let mut rows = fact
                 .effect_row_bindings
@@ -287,7 +341,7 @@ pub fn refine_task_value_rows_with_changes(
             if rows.is_empty() {
                 continue;
             }
-            let fact = facts.generic_instantiations.get_mut(&call).unwrap();
+            let mut fact = fact.clone();
             let mut binding_change = false;
             for name in &params {
                 let Some(row) = rows.get(name) else { continue };
@@ -312,6 +366,7 @@ pub fn refine_task_value_rows_with_changes(
             if !binding_change {
                 continue;
             }
+            edits.bindings.insert(call, fact);
             changes.bindings.insert(call);
             let mut engine =
                 crate::TypeSubstitutionEngine::materializing(&mut interner, &names, None)
@@ -344,30 +399,35 @@ pub fn refine_task_value_rows_with_changes(
                     }
                     changes.payload_abi_changed |= old.params.len() != signature.params.len()
                         || abi(old).zip(abi(&signature)).any(|(old, new)| {
-                            old != new && !value_refines(interner.store(), declarations, old, new)
+                            old != new && !value_refines(interner.store(), facts, old, new)
                         });
                 }
             };
-            if let Some(action) = facts.action_calls.get_mut(&call) {
-                record_signature(&action.signature);
-                action.signature = signature;
-            } else if let Some(method) = facts.checked_method_calls.get_mut(&call) {
-                record_signature(&method.signature);
-                method.signature = signature;
+            if let Some(old) = edits
+                .signatures
+                .get(&call)
+                .or_else(|| facts.action_calls.get(&call).map(|f| &f.signature))
+                .or_else(|| facts.checked_method_calls.get(&call).map(|f| &f.signature))
+                .or_else(|| facts.std_intrinsic_calls.get(&call).map(|f| &f.signature))
+            {
+                record_signature(old);
                 if let Some((_, actual, _)) = receiver {
-                    method.receiver_type = actual;
+                    edits.receivers.insert(call, actual);
                 }
-                method.instantiation.effect_row_bindings = fact.effect_row_bindings.clone();
-                method.instantiation.deferred_effect_row_obligations =
-                    fact.deferred_effect_row_obligations.clone();
-            } else if let Some(native) = facts.std_intrinsic_calls.get_mut(&call) {
-                record_signature(&native.signature);
-                native.signature = signature;
-                native.callable_type = interner.intern(Type::Function(crate::FlowType {
-                    input: native.signature.params.clone(),
-                    output: native.signature.output,
-                    effects: native.signature.effects.clone(),
-                }));
+                if facts.std_intrinsic_calls.contains_key(&call)
+                    && !facts.action_calls.contains_key(&call)
+                    && !facts.checked_method_calls.contains_key(&call)
+                {
+                    edits.callables.insert(
+                        call,
+                        interner.intern(Type::Function(crate::FlowType {
+                            input: signature.params.clone(),
+                            output: signature.output,
+                            effects: signature.effects.clone(),
+                        })),
+                    );
+                }
+                edits.signatures.insert(call, signature);
             }
             changed = true;
         }
@@ -376,8 +436,8 @@ pub fn refine_task_value_rows_with_changes(
         }
     }
     if !changes.is_empty() {
-        next.store = Arc::new(interner.into_store());
-        *output = next;
+        edits.publish(Arc::make_mut(&mut output.facts), &changes);
+        output.store = Arc::new(interner.into_store());
     }
     Ok(changes)
 }
@@ -427,13 +487,16 @@ fn value_refines(
 fn call_signature(
     hir: &HirProgram,
     facts: &crate::TypeFacts,
+    edits: &CallEdits,
     call: HirExprId,
 ) -> Option<(CallableSignature, Vec<HirExprId>)> {
+    let current =
+        |original: &CallableSignature| edits.signatures.get(&call).unwrap_or(original).clone();
     if let Some(method) = facts.checked_method_calls.get(&call) {
         let args = (0..method.signature.params.len())
             .map(|slot| crate::method::argument_expression(hir, call, method, slot as u32))
             .collect::<Option<Vec<_>>>()?;
-        return Some((method.signature.clone(), args));
+        return Some((current(&method.signature), args));
     }
     let args = match hir.exprs.get(call)? {
         HirExpr::Call { args, .. } | HirExpr::Perform { args, .. } => args,
@@ -447,13 +510,13 @@ fn call_signature(
         })
         .collect::<Option<Vec<_>>>()?;
     let signature = if let Some(action) = facts.action_calls.get(&call) {
-        action.signature.clone()
+        current(&action.signature)
     } else if let Some(native) = facts.std_intrinsic_calls.get(&call) {
         // The checked payload ABI may already contain a closed producer row
         // while its generic obligation still refers to the original argument.
         // Infer that binder from the declaration, before effect analysis can
         // reconstruct an equivalent row with a different registry spelling.
-        flow_signature(hir, facts, call).unwrap_or_else(|| native.signature.clone())
+        flow_signature(hir, facts, call).unwrap_or_else(|| current(&native.signature))
     } else if let HirExpr::Perform { action, .. } = hir.exprs.get(call)? {
         let ResolveResult::Resolved(symbol) = action.action_symbol else {
             return None;

@@ -1,16 +1,18 @@
+use crate::infer::semantics::publication::PublishedSummary;
 use etas_hir_analysis::interprocedural::{CallGraph, SummarySolverResult};
 use etas_utils::ConvergenceStatus;
 
 use crate::EffectPipelineError;
 use crate::diagnostic_anchor::{DiagnosticAnchor, materialize_effect_diagnostic};
 use crate::facts::{EffectAnalysisOutput, EffectComponentConvergence, EffectConvergenceStatus};
-use crate::infer::domain::{EffectSummary, FrontendRejectionReason, InterpreterSupport};
+use crate::infer::domain::{FrontendRejectionReason, InterpreterSupport};
 use crate::infer::semantics::engine::EffectSemantics;
 use crate::infer::unit::EffectUnit;
 
 pub fn output_from_result(
     mut semantics: EffectSemantics<'_>,
-    result: SummarySolverResult<EffectUnit, EffectSummary>,
+    result: SummarySolverResult<EffectUnit, PublishedSummary>,
+    capture_summaries: bool,
     round: Option<&mut crate::pipeline::EffectRound>,
 ) -> Result<(EffectAnalysisOutput, CallGraph<EffectUnit>), EffectPipelineError> {
     let SummarySolverResult {
@@ -19,12 +21,38 @@ pub fn output_from_result(
         diagnostics: solver_diagnostics,
         call_graph,
     } = result;
-    for (unit, summary) in summary_store.iter() {
-        semantics.inputs.unit_effects.insert(*unit, summary.clone());
+    // The solver owns the final rows. Materialization can move each one
+    // after dropping the read-only publication handles. Keep raw rows beside
+    // a corrected result only when the caller asks to capture the analysis.
+    let mut additional = 0;
+    let mut bytes = semantics
+        .callable_summaries
+        .get_mut()
+        .metrics
+        .enabled
+        .then_some(&mut additional);
+    let mut summaries = std::collections::BTreeMap::new();
+    for (unit, row) in summary_store.into_summaries() {
+        semantics.published.remove(&unit);
+        let summary = row.into_owned(bytes.as_deref_mut());
+        if capture_summaries {
+            summaries.insert(
+                unit,
+                PublishedSummary::copy_for_output(&summary, bytes.as_deref_mut()),
+            );
+        }
+        semantics.inputs.unit_effects.insert(unit, summary);
+    }
+    for (unit, row) in std::mem::take(&mut semantics.published) {
+        semantics
+            .inputs
+            .unit_effects
+            .insert(unit, row.into_owned(bytes.as_deref_mut()));
     }
     semantics.materialize_captured_callable_analyses()?;
     semantics.materialize_metadata_callable_analyses()?;
     if let Some(round) = round {
+        round.summary_duplicate_bytes += additional;
         semantics.callable_summaries.get_mut().publish(round);
     }
     let hir = semantics.hir;
@@ -54,7 +82,7 @@ pub fn output_from_result(
         })
         .collect::<Result<Vec<_>, _>>()?;
     let (mut inputs, mut diagnostics) = semantics.into_parts()?;
-    let summaries = summary_store.into_summaries();
+
     let unresolved_deferred = inputs
         .deferred_first_class_calls
         .iter()

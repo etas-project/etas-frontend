@@ -1,4 +1,7 @@
 use std::collections::HashMap;
+#[path = "fact_edits.rs"]
+mod fact_edits;
+use fact_edits::FactTarget;
 
 use crate::{
     CallableSignature, CallableSpecSatisfactionFact, CheckedIndexKind, CheckedSliceKind,
@@ -44,6 +47,7 @@ struct TypeIdRemapper<'a, 'b> {
     target: &'b mut TypeInterner,
     ids: HashMap<TypeId, TypeId>,
     base_len: usize,
+    changes: usize,
     error: Option<String>,
 }
 
@@ -55,11 +59,18 @@ impl<'a, 'b> TypeIdRemapper<'a, 'b> {
             target,
             ids: HashMap::new(),
             base_len: 0,
+            changes: 0,
             error: None,
         }
     }
 
     fn ty(&mut self, ty: TypeId) -> TypeId {
+        let result = self.map_id(ty);
+        self.changes += usize::from(result != ty);
+        result
+    }
+
+    fn map_id(&mut self, ty: TypeId) -> TypeId {
         if (ty.0 as usize) < self.base_len {
             return ty;
         }
@@ -574,12 +585,38 @@ pub(crate) fn substitute_facts(
         target,
         ids: HashMap::new(),
         base_len: 0,
+        changes: 0,
         error: None,
     };
     remap_facts(facts, &mut remapper);
     match remapper.error {
         Some(error) => Err(error),
         None => Ok(()),
+    }
+}
+
+pub(super) fn substitute_captures(
+    facts: &mut std::sync::Arc<crate::TypeFacts>,
+    target: &mut TypeInterner,
+    substitutions: &crate::Substitution,
+) -> Result<(), String> {
+    let mut remapper = TypeIdRemapper {
+        source: None,
+        substitutions: Some(substitutions),
+        target,
+        ids: HashMap::new(),
+        base_len: 0,
+        changes: 0,
+        error: None,
+    };
+    let mut patch = FactTarget::Checked(facts, Vec::new());
+    visit_facts(&mut patch, &mut remapper);
+    match remapper.error {
+        Some(error) => Err(error),
+        None => {
+            patch.finish()(facts);
+            Ok(())
+        }
     }
 }
 
@@ -599,84 +636,92 @@ pub(crate) fn project_signature_facts(
 }
 
 fn remap_facts(facts: &mut crate::TypeFacts, remapper: &mut TypeIdRemapper<'_, '_>) {
-    let mut methods = facts.methods.entries().cloned().collect::<Vec<_>>();
-    if !methods.is_empty() {
-        for method in &mut methods {
-            method
-                .try_map_types(|ty| Ok::<_, std::convert::Infallible>(remapper.ty(ty)))
+    visit_facts(&mut FactTarget::Owned(facts), remapper);
+}
+
+fn visit_facts(facts: &mut FactTarget<'_>, remapper: &mut TypeIdRemapper<'_, '_>) {
+    macro_rules! rows {
+        ($mode:ident $($field:ident).+, $apply:expr) => {
+            facts.$mode(|f| &f.$($field).+, |f| &mut f.$($field).+, remapper, $apply)
+        };
+    }
+
+    rows!(field methods, |table, remapper| {
+        // Importing a body always needs indexes in the destination store.
+        // A checked substitution keeps the original index until its first
+        // changed declaration. From that row onward retain the mapped values
+        // directly instead of building an additional replacement table.
+        let mut methods = Vec::new();
+        for (index, entry) in table.entries().enumerate() {
+            let before = remapper.changes;
+            let mut method = entry.clone();
+            method.try_map_types(|ty| Ok::<_, std::convert::Infallible>(remapper.ty(ty)))
                 .unwrap_or_else(|never| match never {});
+            if methods.is_empty() {
+                if remapper.source.is_none() && before == remapper.changes {
+                    continue;
+                }
+                methods.reserve(table.entries().size_hint().0);
+                methods.extend(table.entries().take(index).cloned());
+            }
+            methods.push(method);
         }
-        facts.methods = std::sync::Arc::new(
-            facts
-                .methods
-                .with_remapped_types(remapper.target.store(), methods),
-        );
-    }
-    for fact in facts.checked_method_calls.values_mut().chain(
-        facts
-            .bound_method_values
-            .values_mut()
-            .map(|value| &mut value.method),
-    ) {
+        if !methods.is_empty() {
+            *table = std::sync::Arc::new(table.with_remapped_types(remapper.target.store(), methods));
+        }
+    });
+    rows!(map checked_method_calls, |fact, remapper| {
         fact.try_map_types(|ty| Ok::<_, std::convert::Infallible>(remapper.ty(ty)))
             .unwrap_or_else(|never| match never {});
-    }
-    for fact in facts.existential_packs.values_mut() {
+    });
+    rows!(map bound_method_values, |value, remapper| {
+        value.method.try_map_types(|ty| Ok::<_, std::convert::Infallible>(remapper.ty(ty)))
+            .unwrap_or_else(|never| match never {});
+    });
+    rows!(map existential_packs, |fact, remapper| {
         fact.try_map_types(|ty| Ok::<_, std::convert::Infallible>(remapper.ty(ty)))
             .unwrap_or_else(|never| match never {});
-    }
-    for (_, target) in facts.external_type_aliases.values_mut() {
+    });
+    rows!(map external_type_aliases, |(_, target), remapper| {
         *target = remapper.ty(*target);
-    }
-    for target in facts.external_type_declarations.values_mut() {
+    });
+    rows!(map external_type_declarations, |target, remapper| {
         *target = remapper.ty(*target);
-    }
-    for method in facts.type_impl_methods.values_mut() {
+    });
+    rows!(map type_impl_methods, |method, remapper| {
         method.self_type = remapper.ty(method.self_type);
         crate::facts::methods::map_parameters(&mut method.owner_params, &mut |ty| {
             Ok::<_, std::convert::Infallible>(remapper.ty(ty))
         })
         .unwrap_or_else(|never| match never {});
-    }
-    facts.type_generics = std::mem::take(&mut facts.type_generics)
-        .into_iter()
-        .map(|(ty, mut parameters)| {
-            for parameter in &mut parameters {
-                parameter.subject = remapper.ty(parameter.subject);
-                for bound in &mut parameter.bounds {
-                    for argument in &mut bound.args {
-                        *argument = remapper.ty(*argument);
-                    }
-                }
-            }
-            (remapper.ty(ty), parameters)
-        })
-        .collect();
-    facts.reflection_type_identities = std::mem::take(&mut facts.reflection_type_identities)
-        .into_iter()
-        .map(|(ty, identity)| (remapper.ty(ty), identity))
-        .collect();
-    for method in facts.std_intrinsic_calls.values_mut() {
+    });
+    rows!(keyed type_generics, |parameters, remapper| {
+        for parameter in parameters {
+            remapper.generic_parameter(parameter);
+        }
+    });
+    rows!(keyed reflection_type_identities, |_, _| {});
+    rows!(map std_intrinsic_calls, |method, remapper| {
         method.callable_type = remapper.ty(method.callable_type);
         remapper.callable(&mut method.signature);
-    }
-    for fact in facts.library_flow_calls.values_mut() {
+    });
+    rows!(map library_flow_calls, |fact, remapper| {
         fact.callable_type = remapper.ty(fact.callable_type);
         remapper.callable(&mut fact.signature);
-    }
-    for fact in facts.definition_operations.values_mut() {
+    });
+    rows!(map definition_operations, |fact, remapper| {
         fact.contract_type = remapper.ty(fact.contract_type);
-    }
-    for fact in facts.action_calls.values_mut() {
+    });
+    rows!(map action_calls, |fact, remapper| {
         remapper.callable(&mut fact.signature);
-    }
-    for method in facts.agent_methods.values_mut() {
+    });
+    rows!(map agent_methods, |method, remapper| {
         method.context_type = remapper.ty(method.context_type);
         method.component = remapper.ty(method.component);
         method.callable_type = remapper.ty(method.callable_type);
         remapper.callable(&mut method.callable);
-    }
-    for fact in facts.handler_actions.values_mut() {
+    });
+    rows!(map handler_actions, |fact, remapper| {
         fact.output = remapper.ty(fact.output);
         for ty in &mut fact.params {
             *ty = remapper.ty(*ty);
@@ -684,20 +729,20 @@ fn remap_facts(facts: &mut crate::TypeFacts, remapper: &mut TypeIdRemapper<'_, '
         for arg in &mut fact.selectors {
             *arg = remapper.effect_arg(arg.clone());
         }
-    }
-    for fact in facts.continuation_bindings.values_mut() {
+    });
+    rows!(map continuation_bindings, |fact, remapper| {
         fact.action_output = remapper.ty(fact.action_output);
         fact.answer = fact.answer.map(|answer| remapper.ty(answer));
         fact.residual_effects = fact
             .residual_effects
             .take()
             .map(|row| remapper.effect_row(row));
-    }
-    for fact in facts.task_owners.values_mut() {
+    });
+    rows!(map task_owners, |fact, remapper| {
         fact.output = remapper.ty(fact.output);
         fact.effects = remapper.effect_row(fact.effects.clone());
-    }
-    for fact in facts.deferred_handler_instantiations.values_mut() {
+    });
+    rows!(map deferred_handler_instantiations, |fact, remapper| {
         if let Some(overload) = &mut fact.overload {
             for ty in overload
                 .params
@@ -720,17 +765,17 @@ fn remap_facts(facts: &mut crate::TypeFacts, remapper: &mut TypeIdRemapper<'_, '
             parameter.candidate = remapper.ty(parameter.candidate);
             parameter.rigid = remapper.ty(parameter.rigid);
         }
-    }
-    for fact in facts.agent_inferences.values_mut() {
+    });
+    rows!(map agent_inferences, |fact, remapper| {
         fact.output = remapper.ty(fact.output);
         fact.schema = remapper.ty(fact.schema);
-    }
-    for fact in facts.agent_controllers.values_mut() {
+    });
+    rows!(map agent_controllers, |fact, remapper| {
         fact.context = remapper.ty(fact.context);
         remapper.callable(&mut fact.step.signature);
         remapper.callable(&mut fact.invoke.signature);
-    }
-    for fact in facts.reflections.values_mut() {
+    });
+    rows!(map reflections, |fact, remapper| {
         fact.descriptor_type = remapper.ty(fact.descriptor_type);
         if let Some(spec) = &mut fact.selected_spec {
             for arg in &mut spec.args {
@@ -749,36 +794,33 @@ fn remap_facts(facts: &mut crate::TypeFacts, remapper: &mut TypeIdRemapper<'_, '
                 *signature = remapper.ty(*signature);
             }
         }
-    }
-    facts.agent_components = std::mem::take(&mut facts.agent_components)
-        .into_iter()
-        .map(|(ty, symbol)| (remapper.ty(ty), symbol))
-        .collect();
-    for ty in facts.expr_types.values_mut() {
+    });
+    rows!(keyed agent_components, |_, _| {});
+    rows!(map expr_types, |ty, remapper| {
         *ty = remapper.ty(*ty);
-    }
-    for ty in facts.expr_memory_places.values_mut() {
+    });
+    rows!(map expr_memory_places, |ty, remapper| {
         *ty = remapper.ty(*ty);
-    }
-    for ty in facts.stmt_types.values_mut() {
+    });
+    rows!(map stmt_types, |ty, remapper| {
         *ty = remapper.ty(*ty);
-    }
-    for ty in facts.pattern_types.values_mut() {
+    });
+    rows!(map pattern_types, |ty, remapper| {
         *ty = remapper.ty(*ty);
-    }
-    for ty in facts.type_refs.values_mut() {
+    });
+    rows!(map type_refs, |ty, remapper| {
         *ty = remapper.ty(*ty);
-    }
-    for fact in facts.symbol_types.values_mut() {
+    });
+    rows!(map symbol_types, |fact, remapper| {
         remapper.symbol_fact(fact);
-    }
-    for signature in facts.action_signatures.values_mut() {
+    });
+    rows!(map action_signatures, |signature, remapper| {
         remapper.action_signature(signature);
-    }
-    for signature in facts.qualified_action_signatures.values_mut() {
+    });
+    rows!(map qualified_action_signatures, |signature, remapper| {
         remapper.action_signature(signature);
-    }
-    for fact in facts.generic_instantiations.values_mut() {
+    });
+    rows!(map generic_instantiations, |fact, remapper| {
         for (_, ty) in &mut fact.type_bindings {
             *ty = remapper.ty(*ty);
         }
@@ -792,68 +834,63 @@ fn remap_facts(facts: &mut crate::TypeFacts, remapper: &mut TypeIdRemapper<'_, '
                 equation.actual = remapper.effect_row(equation.actual.clone());
             }
         }
-    }
-    for roots in facts.body_type_dependencies.values_mut() {
+    });
+    rows!(map body_type_dependencies, |roots, remapper| {
         *roots = roots.iter().map(|ty| remapper.ty(*ty)).collect();
-    }
-    facts.known_std_types.result_enum = facts.known_std_types.result_enum.map(|ty| remapper.ty(ty));
-    facts.known_std_types.option_enum = facts.known_std_types.option_enum.map(|ty| remapper.ty(ty));
-    facts.known_std_types.source_slice =
-        facts.known_std_types.source_slice.map(|ty| remapper.ty(ty));
-    facts.known_std_types.source_iterator = facts
-        .known_std_types
+    });
+    rows!(field known_std_types, |std, remapper| {
+    std.result_enum = std.result_enum.map(|ty| remapper.ty(ty));
+    std.option_enum = std.option_enum.map(|ty| remapper.ty(ty));
+    std.source_slice =
+        std.source_slice.map(|ty| remapper.ty(ty));
+    std.source_iterator = std
         .source_iterator
         .map(|ty| remapper.ty(ty));
-    facts.known_std_types.trust_wrappers =
-        std::mem::take(&mut facts.known_std_types.trust_wrappers)
+    std.trust_wrappers =
+        std::mem::take(&mut std.trust_wrappers)
             .into_iter()
             .map(|(ty, wrapper)| (remapper.ty(ty), wrapper))
             .collect();
-    facts.known_std_types.storage_resources =
-        std::mem::take(&mut facts.known_std_types.storage_resources)
+    std.storage_resources =
+        std::mem::take(&mut std.storage_resources)
             .into_iter()
             .map(|ty| remapper.ty(ty))
             .collect();
-    facts.known_std_types.directory_list_limit_error = facts
-        .known_std_types
+    std.directory_list_limit_error = std
         .directory_list_limit_error
         .map(|ty| remapper.ty(ty));
-    facts.known_std_types.file_read_limit_error = facts
-        .known_std_types
+    std.file_read_limit_error = std
         .file_read_limit_error
         .map(|ty| remapper.ty(ty));
-    facts.known_std_types.filesystem_io_error = facts
-        .known_std_types
+    std.filesystem_io_error = std
         .filesystem_io_error
         .map(|ty| remapper.ty(ty));
-    facts.known_std_types.index_error = facts.known_std_types.index_error.map(|ty| remapper.ty(ty));
-    facts.known_std_types.budget_exceeded = facts
-        .known_std_types
+    std.index_error = std.index_error.map(|ty| remapper.ty(ty));
+    std.budget_exceeded = std
         .budget_exceeded
         .map(|ty| remapper.ty(ty));
-    facts.known_std_types.execution.remap(|ty| remapper.ty(ty));
-    facts.known_std_types.text_error = facts.known_std_types.text_error.map(|ty| remapper.ty(ty));
-    facts.known_std_types.message = facts.known_std_types.message.map(|ty| remapper.ty(ty));
-    for ty in facts.known_std_types.runtime_types.values_mut() {
+    std.execution.remap(|ty| remapper.ty(ty));
+    std.text_error = std.text_error.map(|ty| remapper.ty(ty));
+    std.message = std.message.map(|ty| remapper.ty(ty));
+    for ty in std.runtime_types.values_mut() {
         *ty = remapper.ty(*ty);
     }
-    for ty in facts.known_std_types.runtime_values.values_mut() {
+    for ty in std.runtime_values.values_mut() {
         *ty = remapper.ty(*ty);
     }
-    facts.known_std_types.json_value = facts.known_std_types.json_value.map(|ty| remapper.ty(ty));
-    facts.known_std_types.priority_queue = facts
-        .known_std_types
+    std.json_value = std.json_value.map(|ty| remapper.ty(ty));
+    std.priority_queue = std
         .priority_queue
         .map(|ty| remapper.ty(ty));
-    facts.known_std_types.ordered_map = facts.known_std_types.ordered_map.map(|ty| remapper.ty(ty));
-    facts.known_std_types.ordered_set = facts.known_std_types.ordered_set.map(|ty| remapper.ty(ty));
-    facts.known_std_types.intrinsic_only_constructors =
-        std::mem::take(&mut facts.known_std_types.intrinsic_only_constructors)
+    std.ordered_map = std.ordered_map.map(|ty| remapper.ty(ty));
+    std.ordered_set = std.ordered_set.map(|ty| remapper.ty(ty));
+    std.intrinsic_only_constructors =
+        std::mem::take(&mut std.intrinsic_only_constructors)
             .into_iter()
             .map(|ty| remapper.ty(ty))
             .collect();
-    facts.known_std_types.projected_fields =
-        std::mem::take(&mut facts.known_std_types.projected_fields)
+    std.projected_fields =
+        std::mem::take(&mut std.projected_fields)
             .into_iter()
             .map(|(ty, fields)| {
                 (
@@ -868,11 +905,11 @@ fn remap_facts(facts: &mut crate::TypeFacts, remapper: &mut TypeIdRemapper<'_, '
                 )
             })
             .collect();
-    facts.known_std_types.opaque_values = std::mem::take(&mut facts.known_std_types.opaque_values)
+    std.opaque_values = std::mem::take(&mut std.opaque_values)
         .into_iter()
         .map(|ty| remapper.ty(ty))
         .collect();
-    let code = &mut facts.known_std_types.code;
+    let code = &mut std.code;
     code.agent_definition = code.agent_definition.map(|ty| remapper.ty(ty));
     code.callable_definition = code.callable_definition.map(|ty| remapper.ty(ty));
     code.syntax_block = code.syntax_block.map(|ty| remapper.ty(ty));
@@ -894,45 +931,41 @@ fn remap_facts(facts: &mut crate::TypeFacts, remapper: &mut TypeIdRemapper<'_, '
     ] {
         *ty = ty.map(|ty| remapper.ty(ty));
     }
-    facts.known_std_types.iterables = std::mem::take(&mut facts.known_std_types.iterables)
+    std.iterables = std::mem::take(&mut std.iterables)
         .into_iter()
         .map(|(constructor, fact)| (remapper.ty(constructor), fact))
         .collect();
-    facts.known_std_types.support_constraints = facts
-        .known_std_types
+    std.support_constraints = std
         .support_constraints
         .iter()
         .map(|ty| remapper.ty(*ty))
         .collect();
-    facts.enum_layouts = std::mem::take(&mut facts.enum_layouts)
-        .into_iter()
-        .map(|(ty, mut layout)| {
-            for variant in &mut layout.variants {
-                variant.fields = variant
-                    .fields
-                    .iter()
-                    .map(|field| remapper.ty(*field))
-                    .collect();
-            }
-            (remapper.ty(ty), layout)
-        })
-        .collect();
-    for fact in facts.resource_handles.values_mut() {
+    });
+    rows!(keyed enum_layouts, |layout, remapper| {
+    for variant in &mut layout.variants {
+        variant.fields = variant
+            .fields
+            .iter()
+            .map(|field| remapper.ty(*field))
+            .collect();
+    }
+        });
+    rows!(map resource_handles, |fact, remapper| {
         remapper.resource_handle_fact(fact);
-    }
-    for signature in facts.item_signatures.values_mut() {
+    });
+    rows!(map item_signatures, |signature, remapper| {
         remapper.item_signature(signature);
-    }
-    for signature in facts.std_callable_signatures.values_mut() {
+    });
+    rows!(map std_callable_signatures, |signature, remapper| {
         remapper.callable(signature);
-    }
-    for signature in facts.library_callable_signatures.values_mut() {
+    });
+    rows!(map library_callable_signatures, |signature, remapper| {
         remapper.callable(signature);
-    }
-    for signature in facts.spec_signatures.values_mut() {
+    });
+    rows!(map spec_signatures, |signature, remapper| {
         remapper.spec_signature(signature);
-    }
-    for signature in facts.external_specs.signatures.values_mut() {
+    });
+    rows!(map external_specs.signatures, |signature, remapper| {
         for method in &mut signature.methods {
             if let Some(callable) = &mut method.signature {
                 remapper.callable(callable);
@@ -951,8 +984,8 @@ fn remap_facts(facts: &mut crate::TypeFacts, remapper: &mut TypeIdRemapper<'_, '
                 *ty = remapper.ty(*ty);
             }
         }
-    }
-    for implementation in &mut facts.external_specs.impls {
+    });
+    rows!(list external_specs.impls, |implementation, remapper| {
         for parameter in &mut implementation.generic_params {
             remapper.generic_parameter(parameter);
         }
@@ -960,8 +993,8 @@ fn remap_facts(facts: &mut crate::TypeFacts, remapper: &mut TypeIdRemapper<'_, '
         for ty in &mut implementation.args {
             *ty = remapper.ty(*ty);
         }
-    }
-    for signature in facts.canonical_specs.signatures.values_mut() {
+    });
+    rows!(map canonical_specs.signatures, |signature, remapper| {
         for bound in signature
             .param_bounds
             .iter_mut()
@@ -972,8 +1005,8 @@ fn remap_facts(facts: &mut crate::TypeFacts, remapper: &mut TypeIdRemapper<'_, '
                 *ty = remapper.ty(*ty);
             }
         }
-    }
-    for implementation in &mut facts.canonical_specs.impls {
+    });
+    rows!(list canonical_specs.impls, |implementation, remapper| {
         for parameter in &mut implementation.generic_params {
             remapper.generic_parameter(parameter);
         }
@@ -981,8 +1014,8 @@ fn remap_facts(facts: &mut crate::TypeFacts, remapper: &mut TypeIdRemapper<'_, '
         for ty in &mut implementation.args {
             *ty = remapper.ty(*ty);
         }
-    }
-    for method in &mut facts.external_methods {
+    });
+    rows!(list external_methods, |method, remapper| {
         method.self_type = remapper.ty(method.self_type);
         for implementation in &mut method.implementations {
             for ty in &mut implementation.args {
@@ -998,11 +1031,11 @@ fn remap_facts(facts: &mut crate::TypeFacts, remapper: &mut TypeIdRemapper<'_, '
             }
         }
         remapper.callable(&mut method.signature);
-    }
-    for implementation in &mut facts.spec_impls {
+    });
+    rows!(list spec_impls, |implementation, remapper| {
         remapper.spec_impl(implementation);
-    }
-    for implementation in &mut facts.std_spec_impls {
+    });
+    rows!(list std_spec_impls, |implementation, remapper| {
         for parameter in &mut implementation.generic_params {
             remapper.generic_parameter(parameter);
         }
@@ -1010,8 +1043,8 @@ fn remap_facts(facts: &mut crate::TypeFacts, remapper: &mut TypeIdRemapper<'_, '
         for arg in &mut implementation.args {
             *arg = remapper.ty(*arg);
         }
-    }
-    for implementation in &mut facts.checked_spec_impls {
+    });
+    rows!(list checked_spec_impls, |implementation, remapper| {
         for parameter in &mut implementation.generic_params {
             remapper.generic_parameter(parameter);
         }
@@ -1019,45 +1052,47 @@ fn remap_facts(facts: &mut crate::TypeFacts, remapper: &mut TypeIdRemapper<'_, '
         for arg in &mut implementation.args {
             *arg = remapper.ty(*arg);
         }
-    }
-    for fact in &mut facts.type_spec_satisfactions {
+    });
+    rows!(list type_spec_satisfactions, |fact, remapper| {
         remapper.type_spec_satisfaction(fact);
-    }
-    for fact in &mut facts.callable_spec_satisfactions {
+    });
+    rows!(list callable_spec_satisfactions, |fact, remapper| {
         remapper.callable_spec_satisfaction(fact);
-    }
-    for fact in &mut facts.trace_spec_conformances {
+    });
+    rows!(list trace_spec_conformances, |fact, remapper| {
         remapper.trace_spec_conformance(fact);
-    }
-    for fact in &mut facts.external_callable_spec_satisfactions {
+    });
+    rows!(list external_callable_spec_satisfactions, |fact, remapper| {
         remapper.external_callable_spec_satisfaction(fact);
-    }
-    for fact in &mut facts.external_trace_spec_conformances {
+    });
+    rows!(list external_trace_spec_conformances, |fact, remapper| {
         remapper.external_trace_spec_conformance(fact);
-    }
-    for bounds in facts.type_param_bounds.values_mut() {
+    });
+    rows!(map type_param_bounds, |bounds, remapper| {
         for bound in bounds {
             for arg in &mut bound.args {
                 *arg = remapper.ty(*arg);
             }
         }
-    }
-    for kind in facts.index_facts.values_mut() {
+    });
+    rows!(map index_facts, |kind, remapper| {
         remapper.index_kind(kind);
-    }
-    for fact in facts.field_projections.values_mut().flatten() {
+    });
+    rows!(map field_projections, |projections, remapper| {
+        for fact in projections {
         fact.receiver = remapper.ty(fact.receiver);
         fact.output = remapper.ty(fact.output);
-    }
-    for kind in facts.slice_facts.values_mut() {
+        }
+    });
+    rows!(map slice_facts, |kind, remapper| {
         remapper.slice_kind(kind);
-    }
-    for ty in facts.checked_index_errors.values_mut() {
+    });
+    rows!(map checked_index_errors, |ty, remapper| {
         *ty = remapper.ty(*ty);
-    }
-    for fact in facts.try_facts.values_mut() {
+    });
+    rows!(map try_facts, |fact, remapper| {
         remapper.try_fact(fact);
-    }
+    });
 }
 
 #[cfg(test)]

@@ -560,7 +560,7 @@ impl DefinitionCatalog {
                 })
                 .or_insert(Some(identity));
         }
-        for (ty, _) in self.checked.type_store.iter() {
+        for ty in (0..self.checked.type_store.len() as u32).map(etas_types::TypeId) {
             let identity = self
                 .checked
                 .type_store

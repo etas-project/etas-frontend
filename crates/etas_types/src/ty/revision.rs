@@ -38,7 +38,7 @@ impl RevisionTypeMap {
         let base = store.base_len() as u32;
         let mut forward = Vec::new();
         let mut inverse = Vec::new();
-        for (i, ty) in store.local_types().iter().enumerate() {
+        for (i, ty) in store.iter_local_types().enumerate() {
             if let Type::Var(var) = ty {
                 if var.0 != base + i as u32 {
                     return None;

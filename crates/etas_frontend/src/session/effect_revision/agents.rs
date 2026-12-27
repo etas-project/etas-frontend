@@ -30,7 +30,12 @@ struct Step {
 
 impl Refinements {
     pub fn record(&mut self, before: usize, types: &TypeOutput) {
-        let derived = types.store.local_types()[before - types.store.base_len()..].to_vec();
+        let derived = types
+            .store
+            .iter_local_types()
+            .skip(before - types.store.base_len())
+            .cloned()
+            .collect::<Vec<_>>();
         self.0.push(Step {
             before,
             derived,

@@ -9,7 +9,10 @@ use etas_types::TypeId;
 
 use crate::code::{
     descriptor::{DefinitionDescriptorProjector, DescriptorInput, ProjectionError},
-    identity::{DefinitionIdentityIndex, DefinitionOrigins, standard_package_key},
+    identity::{
+        DefinitionIdentityIndex, DefinitionOrigins, ModuleOrigins, SourceDeclaration,
+        standard_package_key,
+    },
 };
 use etas_effects::ResidualIdentityError;
 
@@ -30,6 +33,29 @@ fn descriptor_error(error: etas_code::descriptor::DescriptorError) -> ResidualId
 }
 
 #[derive(Clone, Copy)]
+pub(in crate::passes::analysis) enum ModuleDeclarations<'a> {
+    Frozen(&'a Result<ModuleOrigins, String>),
+    Lowered(&'a [SourceDeclaration]),
+    Parsed(&'a [crate::ParsedSource]),
+}
+
+impl<'a> ModuleDeclarations<'a> {
+    pub(in crate::passes::analysis) fn for_project(context: &'a crate::ProjectContext) -> Self {
+        match context
+            .definition_sources
+            .as_ref()
+            .and_then(|s| s.installed_origins())
+        {
+            Some(origins) => Self::Frozen(origins),
+            None => match context.fir_source_declarations.as_deref() {
+                Some(declarations) => Self::Lowered(declarations),
+                None => Self::Parsed(&context.parsed_sources),
+            },
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
 pub(in crate::passes::analysis) struct CheckedResidualIdentityInput<'a> {
     pub hir: &'a etas_hir::HirRevision,
     pub types: &'a etas_types::TypeOutput,
@@ -38,7 +64,7 @@ pub(in crate::passes::analysis) struct CheckedResidualIdentityInput<'a> {
     pub imports: &'a crate::ResolvedImports,
     pub modules: &'a crate::ModuleIndex,
     pub sources: &'a crate::SourceSet,
-    pub parsed: &'a [crate::ParsedSource],
+    pub declarations: ModuleDeclarations<'a>,
     pub environment: &'a crate::ValidatedExternalEnvironment,
     pub overlay: Option<&'a crate::code::draft::DefaultBodyOverlay>,
     pub control: Option<&'a dyn etas_utils::PipelineExecutionControl>,
@@ -55,7 +81,7 @@ pub(in crate::passes::analysis) struct CheckedResidualIdentities<'a> {
     imports: &'a crate::ResolvedImports,
     modules: &'a crate::ModuleIndex,
     sources: &'a crate::SourceSet,
-    parsed: &'a [crate::ParsedSource],
+    declarations: ModuleDeclarations<'a>,
     environment: &'a crate::ValidatedExternalEnvironment,
     overlay: Option<&'a crate::code::draft::DefaultBodyOverlay>,
     control: Option<&'a dyn etas_utils::PipelineExecutionControl>,
@@ -80,7 +106,7 @@ impl<'a> CheckedResidualIdentities<'a> {
             imports,
             modules,
             sources,
-            parsed,
+            declarations,
             environment,
             overlay,
             control,
@@ -95,7 +121,7 @@ impl<'a> CheckedResidualIdentities<'a> {
             imports,
             modules,
             sources,
-            parsed,
+            declarations,
             environment,
             overlay,
             control,
@@ -142,18 +168,32 @@ impl<'a> CheckedResidualIdentities<'a> {
                         .origins_for_hir(self.hir)
                         .map_err(projection_error)?
                 } else {
-                    DefinitionOrigins {
-                        source_modules: DefinitionOrigins::source_modules_from_inputs(
+                    let standard_package =
+                        standard_package_key(self.std_registry).map_err(projection_error)?;
+                    let from_declarations = |declarations: &[SourceDeclaration]| {
+                        DefinitionOrigins::source_modules_from_inputs(
                             self.hir,
                             self.modules,
                             self.sources,
-                            self.parsed,
+                            declarations,
                             self.environment,
-                            standard_package_key(self.std_registry).map_err(projection_error)?,
+                            standard_package,
                         )
+                    };
+                    DefinitionOrigins {
+                        source_modules: match self.declarations {
+                            ModuleDeclarations::Frozen(origins) => {
+                                origins.clone().map_err(ProjectionError::Invalid)
+                            }
+                            ModuleDeclarations::Lowered(declarations) => {
+                                from_declarations(declarations)
+                            }
+                            ModuleDeclarations::Parsed(parsed) => {
+                                from_declarations(&SourceDeclaration::capture(parsed))
+                            }
+                        }
                         .map_err(projection_error)?,
-                        standard_package: standard_package_key(self.std_registry)
-                            .map_err(projection_error)?,
+                        standard_package,
                         external_definitions:
                             DefinitionOrigins::external_definitions_from_environment(
                                 self.environment,
@@ -428,7 +468,7 @@ flow use_both() -> unit ![Gate::tick] { both(() => { perform Gate::tick(); retur
             imports: &checked.resolved_imports,
             modules: &checked.module_index,
             sources: checked.definition_sources.source_set(),
-            parsed: checked.definition_sources.parsed_sources(),
+            declarations: ModuleDeclarations::Parsed(checked.definition_sources.parsed_sources()),
             environment: &checked.definition_environment,
             overlay: None,
             control: None,
@@ -656,7 +696,7 @@ flow use_both() -> unit ![Gate::tick] { both(() => { perform Gate::tick(); retur
             imports: &checked.resolved_imports,
             modules: &checked.module_index,
             sources: checked.definition_sources.source_set(),
-            parsed: checked.definition_sources.parsed_sources(),
+            declarations: ModuleDeclarations::Parsed(checked.definition_sources.parsed_sources()),
             environment: &checked.definition_environment,
             overlay: None,
             control: None,

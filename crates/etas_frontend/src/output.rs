@@ -1853,7 +1853,7 @@ impl CheckedProgramData {
                 crate::code::identity::DefinitionOrigins::checked_source_modules(self)
             && let Some(archive) = Arc::get_mut(&mut self.definition_sources)
         {
-            archive.release_parsed_sources(origins);
+            archive.release_parsed_sources(Ok(origins));
         }
     }
 
@@ -2067,6 +2067,24 @@ impl etas_core::memory::RetainedSize for StandardLibraryContracts {
     }
 }
 
+/// A portable import may be needed if the resolved package slot differs
+/// from the one used during SDK installation. The driver retains the binding
+/// to that SDK and authenticates the bytes on demand.
+pub trait PortableSignatureSource:
+    std::fmt::Debug + Send + Sync + etas_core::memory::RetainedSize
+{
+    fn read(&self) -> Result<Vec<u8>, String>;
+}
+
+#[derive(Clone, Debug)]
+pub struct SignatureFallback(pub Arc<dyn PortableSignatureSource>);
+
+impl etas_core::memory::RetainedSize for SignatureFallback {
+    fn visit_retained<'a>(&'a self, visitor: &mut etas_core::memory::MemoryVisitor<'a>) {
+        visitor.visit_shared_arc(&self.0);
+    }
+}
+
 /// Published standard-library declarations used by consumers during checking.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, etas_core::RetainedSize)]
 pub struct StandardLibraryInterface {
@@ -2078,7 +2096,7 @@ pub struct StandardLibraryInterface {
     pub prepared_external: Option<Arc<etas_types::PreparedExternalSignatures>>,
     /// Portable normalized signatures, decoded only for a different package slot.
     #[serde(skip)]
-    pub signature_fallback: Option<Arc<Vec<u8>>>,
+    pub signature_fallback: Option<SignatureFallback>,
     #[serde(skip)]
     pub validation: StandardLibraryValidation,
     pub descriptors: Arc<etas_code::descriptor::DefinitionDescriptorSet>,

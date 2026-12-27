@@ -18,13 +18,13 @@ impl TypeOutput {
         limit: usize,
         analyze: impl FnOnce(&Self) -> R,
     ) -> Result<R, crate::TypeSubstitutionError> {
-        let original = self.store.clone();
-        let first = original.len();
-        Arc::make_mut(&mut self.store).begin_specializations(limit);
-        let result = analyze(self);
+        let first = self.store.len();
+        let mut trial = self.clone();
+        Arc::make_mut(&mut trial.store).begin_specializations(limit);
+        let result = analyze(&trial);
         // Keep the old checked snapshot if there were no derived types or if
         // preparing their runtime representations fails.
-        let active = std::mem::replace(&mut self.store, original);
+        let active = trial.store;
         let end = active.len();
         if end > first {
             let mut store = Arc::unwrap_or_clone(active);

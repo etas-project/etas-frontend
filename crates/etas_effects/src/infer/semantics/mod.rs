@@ -58,3 +58,5 @@ mod transfer;
 pub(crate) mod type_queries;
 
 pub(crate) mod incremental;
+
+pub(crate) mod publication;

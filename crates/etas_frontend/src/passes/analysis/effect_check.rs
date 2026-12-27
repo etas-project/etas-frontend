@@ -26,8 +26,8 @@ use crate::ProjectContext;
 use crate::incremental::CheckScope;
 use crate::library_hir::{ArchivedEffectTypes, LibraryEffectAnalysisMode, PreparedLibraryEffects};
 use crate::passes::artifacts::{
-    ANALYSIS_REACHABILITY_FACTS, EFFECT_OUTPUT, HIR_OUTPUT, MODULE_CATALOG, MODULE_INDEX,
-    PARSED_SOURCE_SET, PREPARED_EFFECT_REGISTRY, PROJECT_ENTRY, RESOLVED_IMPORTS, SIGNATURE_FACTS,
+    ANALYSIS_REACHABILITY_FACTS, DEFINITION_SOURCES, EFFECT_OUTPUT, HIR_OUTPUT, MODULE_CATALOG,
+    MODULE_INDEX, PREPARED_EFFECT_REGISTRY, PROJECT_ENTRY, RESOLVED_IMPORTS, SIGNATURE_FACTS,
     SOURCE_SET, TYPE_ENVIRONMENT, TYPE_OUTPUT, VALIDATED_EXTERNAL_ENVIRONMENT,
     VERIFIED_RESIDUAL_PLANS, global_with_diagnostics,
 };
@@ -209,7 +209,7 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                 PROJECT_ENTRY,
                 ANALYSIS_REACHABILITY_FACTS,
                 SOURCE_SET,
-                PARSED_SOURCE_SET,
+                DEFINITION_SOURCES,
             ]))
             .produces(global_with_diagnostics([
                 TYPE_OUTPUT,
@@ -226,13 +226,17 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
     ) -> PassResult {
         // Typed reachability can repeat type finalization. Once it has
         // converged, only incremental clients need the per-body deltas.
-        let cache = context.fir_cache.take();
+        let mut cache = context.fir_cache.take();
         let revision = context.effect_revision.take();
         if !context.collect_body_artifacts {
-            if cache.as_ref().is_none_or(|c| c.writer.is_none()) {
-                context.type_body_outputs.clear();
+            if let Some(cache) = &mut cache {
+                cache.capture_types(&context.type_body_outputs);
             }
+            context.type_body_outputs = Default::default();
             context.type_environment = None;
+            if context.for_fir {
+                context.signature_types = None;
+            }
         }
         // A source-library bundle requires valid declarations and types before
         // whole-library effect/provenance analysis can produce usable facts.
@@ -553,8 +557,7 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                             save.elapsed().as_nanos() as u64;
                     }
                     if let Some(cache) = cache {
-                        cache.capture(context, record);
-                        context.type_body_outputs.clear();
+                        cache.finish(record);
                     }
                     if let Some(LibraryEffectAnalysisMode::Capture(capture)) = &library_analysis {
                         let effects = prepared
@@ -793,7 +796,7 @@ impl RunEffectPipelinePass {
                 standard_library_mode: context.input.options.standard_library_mode,
                 modules,
                 sources: source_set,
-                parsed: &context.parsed_sources,
+                declarations: residual_identity::ModuleDeclarations::for_project(context),
                 environment: validated_environment,
                 overlay: context
                     .candidate

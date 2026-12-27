@@ -47,6 +47,16 @@ pub struct EffectRound {
     /// Previously verified components skipped in the first sweep of a retry.
     pub reused_from_previous_round: usize,
     pub parallel_components: usize,
+    /// Largest SCC observed during a solve, in units.
+    pub max_component_units: usize,
+    /// Largest ready wave (all worker batches), in units.
+    pub peak_wave_units: usize,
+    /// Maximum number of immutable dependencies imported by one wave.
+    pub peak_wave_imports: usize,
+    /// Dependencies shared with worker batches across this round.
+    pub shared_imports: usize,
+    /// Additional summary bytes for held retry/capture outputs, excluding shared graphs.
+    pub summary_duplicate_bytes: u64,
     pub changed_facts: usize,
     pub invalidated_owners: usize,
     pub invalidations: Vec<OwnerInvalidation>,

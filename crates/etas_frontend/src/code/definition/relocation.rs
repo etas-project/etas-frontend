@@ -212,7 +212,7 @@ pub(super) fn native_type_declarations<'a>(
     store: &'a etas_types::TypeStore,
     identities: &'a DefinitionIdentityIndex,
 ) -> impl Iterator<Item = (TypeId, &'a etas_code::DefinitionKey)> + 'a {
-    store.iter().filter_map(|(ty, _)| {
+    (0..store.len() as u32).map(TypeId).filter_map(|ty| {
         let declaration = identities.types.get(&ty)?;
         declaration
             .alias
@@ -226,7 +226,7 @@ fn agent_context_types(
     identities: &DefinitionIdentityIndex,
 ) -> Result<BTreeMap<etas_code::MethodId, TypeId>, ProjectionError> {
     let mut contexts = BTreeMap::new();
-    for (ty, value) in store.iter() {
+    for (ty, value) in store.agent_contexts() {
         let (method, native) = match value {
             etas_types::Type::AgentContext(etas_types::AgentContextRef::Source(symbol)) => (
                 identities

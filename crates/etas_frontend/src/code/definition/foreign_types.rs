@@ -41,14 +41,14 @@ enum SourceIdentities {
 
 #[derive(etas_core::RetainedSize)]
 pub(crate) struct ForeignOwner {
-    pub(crate) program: crate::CheckedProgram,
+    pub(crate) program: Option<crate::CheckedProgram>,
     identities: SourceIdentities,
 }
 
 impl ForeignOwner {
     fn live(catalog: &Arc<DefinitionCatalog>) -> Arc<Self> {
         Arc::new(Self {
-            program: catalog.checked_program().clone(),
+            program: Some(catalog.checked_program().clone()),
             identities: SourceIdentities::Live(catalog.clone()),
         })
     }
@@ -58,7 +58,7 @@ impl ForeignOwner {
         identities: ForeignIdentities,
     ) -> Arc<Self> {
         Arc::new(Self {
-            program,
+            program: Some(program),
             identities: SourceIdentities::Archived(identities),
         })
     }
@@ -139,6 +139,66 @@ impl std::fmt::Debug for ForeignTypeBindings {
 }
 
 impl ForeignTypeBindings {
+    /// Keep the checked proof for exactly the slots this revision uses.
+    /// Method bodies and marker-spec signatures still need their original
+    /// owner. A type or effect identity alone needs neither HIR nor a catalog.
+    pub(crate) fn freeze_for_fir(&mut self) -> Result<(), String> {
+        if self.is_empty() {
+            return Ok(());
+        }
+        let mut proofs = HashMap::<_, (Option<crate::CheckedProgram>, ForeignIdentities)>::new();
+        let mut record = |owner: &Arc<ForeignOwner>, slot: ForeignSlot<'_>| -> Result<(), String> {
+            let (program, identities) = proofs.entry(Arc::as_ptr(owner)).or_default();
+            if matches!(slot, ForeignSlot::Method | ForeignSlot::Spec(_)) {
+                *program = Some(
+                    owner
+                        .program
+                        .as_ref()
+                        .ok_or("missing checked foreign declaration")?
+                        .clone(),
+                );
+            }
+            owner
+                .record(slot, identities)
+                .ok_or_else(|| "missing checked foreign identity".to_string())
+        };
+        for b in self.bindings.values() {
+            record(&b.owner, ForeignSlot::Type(b.source))?;
+        }
+        for b in self.effects.values() {
+            record(&b.owner, ForeignSlot::Effect(b.source))?;
+        }
+        for b in self.specs.values() {
+            record(&b.owner, ForeignSlot::Spec(&b.source))?;
+        }
+        for b in self.methods.values() {
+            record(&b.owner, ForeignSlot::Method)?;
+        }
+        let frozen: HashMap<_, _> = proofs
+            .into_iter()
+            .map(|(key, (program, identities))| {
+                (
+                    key,
+                    Arc::new(ForeignOwner {
+                        program,
+                        identities: SourceIdentities::Archived(identities),
+                    }),
+                )
+            })
+            .collect();
+        for owner in self
+            .bindings
+            .values_mut()
+            .map(|b| &mut b.owner)
+            .chain(self.effects.values_mut().map(|b| &mut b.owner))
+            .chain(self.specs.values_mut().map(|b| &mut b.owner))
+            .chain(self.methods.values_mut().map(|b| &mut b.owner))
+        {
+            *owner = frozen[&Arc::as_ptr(owner)].clone();
+        }
+        Ok(())
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.bindings.is_empty()
             && self.specs.is_empty()
@@ -325,7 +385,11 @@ impl ForeignTypeBindings {
         &etas_types::method::MethodSignatureFact,
     )> {
         let binding = self.methods.get(identity)?;
-        Some((&binding.owner.program, binding.item, &binding.declaration))
+        Some((
+            binding.owner.program.as_ref()?,
+            binding.item,
+            &binding.declaration,
+        ))
     }
 
     pub(crate) fn methods(&self) -> impl Iterator<Item = &etas_code::MethodId> {
@@ -390,7 +454,9 @@ impl ForeignTypeBindings {
         if binding.owner.spec_identity(&binding.source) != Some(identity) {
             return false;
         }
-        let checked = &binding.owner.program;
+        let Some(checked) = binding.owner.program.as_ref() else {
+            return false;
+        };
         match &binding.source {
             CheckedSpecRef::Source(symbol) => checked
                 .types

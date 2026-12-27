@@ -53,6 +53,7 @@ pub struct ProjectContext {
     pub(crate) reused_cache_artifacts: Vec<CacheArtifactKey>,
     pub sources: Option<std::sync::Arc<SourceSet>>,
     pub parsed_sources: Vec<crate::ParsedSource>,
+    pub(crate) fir_source_declarations: Option<Vec<crate::code::identity::SourceDeclaration>>,
     pub reused_parsed_sources: usize,
     pub(crate) admitted_std_library_sources:
         Option<Arc<crate::passes::AdmittedStandardLibrarySources>>,
@@ -215,6 +216,7 @@ impl ProjectContext {
             reused_cache_artifacts: Vec::new(),
             sources: None,
             parsed_sources: Vec::new(),
+            fir_source_declarations: None,
             reused_parsed_sources: 0,
             admitted_std_library_sources: None,
             checked_std_library_implementations: None,
@@ -494,6 +496,7 @@ impl ProjectContext {
 
 pub(crate) struct ProjectHirLoweringState {
     pub lowering: etas_hir::HirProjectLowering,
+    pub programs: HashMap<ModulePartId, Arc<etas_syntax::Parse<etas_syntax::ast::Program>>>,
     pub module_part_to_module_index: HashMap<ModulePartId, usize>,
     pub normalized_parts: std::collections::HashSet<ModulePartId>,
     pub lowered_parts: std::collections::HashSet<ModulePartId>,

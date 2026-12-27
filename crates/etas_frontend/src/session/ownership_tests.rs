@@ -474,8 +474,13 @@ fn fir_handoff_retires_syntax_and_solver_indexes_without_changing_reachability()
     let fir = session.check_entry_for_fir(input, false).unwrap().output;
     assert!(full.hir.is_some() && full.effects.is_some());
     assert!(fir.hir.is_none() && fir.effects.is_none());
+    assert_eq!(full.diagnostics, fir.diagnostics);
     let full = full.checked.unwrap();
     let fir = fir.checked.unwrap();
+    let original = full.definition_sources.source(SourceId(0)).unwrap();
+    let restored = fir.definition_sources.source(SourceId(0)).unwrap();
+    assert_eq!(original.program.value, restored.program.value);
+    assert_eq!(original.program.tokens, restored.program.tokens);
     assert!(!full.hir.source_map.syntax_nodes.is_empty());
     assert!(!full.effects.stmt_effects.is_empty());
     assert!(fir.hir.source_map.syntax_nodes.is_empty());
@@ -544,7 +549,8 @@ fn fir_entry_cache_rechecks_only_the_edited_body_across_sessions() {
         next.pipeline_records
             .iter()
             .filter(|record| record.pass == "TypeCheckBodyPass")
-            .count(),
+            .map(|record| record.occurrences as usize)
+            .sum::<usize>(),
         1
     );
     assert!(next.output.type_body_outputs.is_empty());
@@ -662,7 +668,8 @@ fn fir_entry_cache_reuses_impl_methods_when_typed_reachability_expands() {
                 .pipeline_records
                 .iter()
                 .filter(|record| record.pass == "TypeCheckBodyPass")
-                .count(),
+                .map(|record| record.occurrences as usize)
+                .sum::<usize>(),
             expected
         );
         let cold = FrontendSession::new()

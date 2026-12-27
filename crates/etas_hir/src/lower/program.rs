@@ -258,6 +258,13 @@ impl HirProjectLowering {
         Ok(self)
     }
 
+    /// A one-shot backend needs origin spans and stable syntax IDs but
+    /// never queries syntax nodes for the list of HIR nodes they produced.
+    pub fn with_forward_origins_only(mut self) -> Self {
+        self.ctx.source_map.retain_forward_origins_only();
+        self
+    }
+
     pub fn with_source_standard_types(mut self, enabled: bool) -> Self {
         self.ctx.hir.source_standard_types = enabled;
         self

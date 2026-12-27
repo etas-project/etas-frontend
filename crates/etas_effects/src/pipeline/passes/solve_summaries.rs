@@ -84,6 +84,10 @@ impl<'a> Pass<EffectPipelineContext<'a>> for SolveSummariesPass {
             units,
             manager.execution_control(),
             context.session.as_deref_mut(),
+            matches!(
+                context.analysis_mode,
+                crate::pipeline::EffectAnalysisMode::Capture
+            ),
         );
         if let Some(session) = context.session.as_deref_mut() {
             session.metrics().read_source_identity = source_snapshots.read_source_identity();

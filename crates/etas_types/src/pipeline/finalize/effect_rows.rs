@@ -56,15 +56,13 @@ pub fn materialize_try_captures(
     if substitutions.is_empty() {
         return Ok(false);
     }
-    let mut facts = output.facts.as_ref().clone();
-    let mut interner = crate::TypeInterner::from_store(output.store.as_ref().clone());
-    super::remap::substitute_facts(&mut facts, &mut interner, &substitutions).map_err(|_| {
-        EffectRowMaterializationError {
+    let mut interner = crate::TypeInterner::from_checked_store(&output.store);
+    super::remap::substitute_captures(&mut output.facts, &mut interner, &substitutions).map_err(
+        |_| EffectRowMaterializationError {
             call: captures[0].expression,
             reason: "captured Error could not complete its dependent checked types",
-        }
-    })?;
-    output.facts = Arc::new(facts);
+        },
+    )?;
     output.store = Arc::new(interner.into_store());
     Ok(true)
 }
@@ -143,7 +141,7 @@ pub fn materialize_effect_row_instantiations(
     if patches.is_empty() {
         return Ok(());
     }
-    let mut interner = crate::TypeInterner::from_store(output.store.as_ref().clone());
+    let mut interner = crate::TypeInterner::from_checked_store(&output.store);
     let mut source_types = HashMap::new();
     let mut method_calls = HashMap::new();
     let mut std_calls = HashMap::new();
@@ -301,7 +299,7 @@ pub fn materialize_lambda_effect_rows(
         })
         .collect::<Vec<_>>();
     calls.sort_by_key(|(call, _)| **call);
-    let mut methods = Vec::with_capacity(calls.len());
+    let mut methods = Vec::new();
     let mut intrinsic_calls = Vec::new();
     for (call, fact) in calls {
         let error = |reason| EffectRowMaterializationError {
@@ -313,28 +311,37 @@ pub fn materialize_lambda_effect_rows(
             .methods
             .declaration(&fact.target, &fact.evidence)
             .ok_or_else(|| error("completed lambda row has no checked method declaration"))?;
-        let mut method = fact.clone();
-        method.signature = crate::method::instantiate::signature(&mut interner, declaration, fact)
+        let signature = crate::method::instantiate::signature(&mut interner, declaration, fact)
             .map_err(|_| error("completed lambda row could not rederive its checked method ABI"))?;
         if let Some(intrinsic) = output.facts.std_intrinsic_calls.get(call) {
-            let mut intrinsic = intrinsic.clone();
-            intrinsic.signature = method.signature.clone();
-            intrinsic.callable_type = interner.intern(crate::Type::Function(crate::FlowType {
-                input: method.signature.params.clone(),
-                output: method.signature.output,
-                effects: method.signature.effects.clone(),
+            let callable_type = interner.intern(crate::Type::Function(crate::FlowType {
+                input: signature.params.clone(),
+                output: signature.output,
+                effects: signature.effects.clone(),
             }));
-            intrinsic_calls.push((*call, intrinsic));
+            if callable_type != intrinsic.callable_type || signature != intrinsic.signature {
+                intrinsic_calls.push((*call, callable_type, signature.clone()));
+            }
         }
-        methods.push((*call, method));
+        if signature != fact.signature
+            || output.facts.expr_types.get(call) != Some(&signature.output)
+        {
+            methods.push((*call, signature));
+        }
     }
     output.store = Arc::new(interner.into_store());
-    let facts = Arc::make_mut(&mut output.facts);
-    for (call, method) in methods {
-        facts.expr_types.insert(call, method.signature.output);
-        facts.checked_method_calls.insert(call, method);
+    if !methods.is_empty() || !intrinsic_calls.is_empty() {
+        let facts = Arc::make_mut(&mut output.facts);
+        for (call, signature) in methods {
+            facts.expr_types.insert(call, signature.output);
+            facts.checked_method_calls.get_mut(&call).unwrap().signature = signature;
+        }
+        for (call, callable_type, signature) in intrinsic_calls {
+            let intrinsic = facts.std_intrinsic_calls.get_mut(&call).unwrap();
+            intrinsic.callable_type = callable_type;
+            intrinsic.signature = signature;
+        }
     }
-    facts.std_intrinsic_calls.extend(intrinsic_calls);
     Ok(true)
 }
 

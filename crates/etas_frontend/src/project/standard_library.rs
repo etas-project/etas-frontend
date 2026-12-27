@@ -227,6 +227,7 @@ impl StandardLibrary {
     ) -> Result<Arc<Self>, String> {
         let _link = self.profile.span("std.consumer.link", "std");
         loop {
+            let _round = etas_utils::compiler_memory::stage("sdk.link_round");
             let before = (
                 consumer.type_store.len(),
                 consumer.native_instantiations.instances().len(),

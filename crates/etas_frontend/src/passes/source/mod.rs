@@ -105,7 +105,7 @@ impl Pass<ProjectContext> for ParseSourceFilePass {
             )));
         };
         let source = source_file.to_core_source_file();
-        let parsed = match manager.execution_control() {
+        let mut parsed = match manager.execution_control() {
             None => etas_syntax::parse_program(source.clone()),
             Some(control) => {
                 match etas_syntax::parse_program_bounded(&source, Default::default(), &|| {
@@ -131,6 +131,11 @@ impl Pass<ProjectContext> for ParseSourceFilePass {
                 }
             }
         };
+        // The one-shot backend reconstructs token positions on demand for
+        // incremental relocation. The source ID is part of the cache proof.
+        if context.for_fir && context.candidate.is_none() {
+            parsed.tokens.tokens = Vec::new();
+        }
         let parsed = ParsedSource::from_parse(source, std::sync::Arc::new(parsed));
         context
             .diagnostics

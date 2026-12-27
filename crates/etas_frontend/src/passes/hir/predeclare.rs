@@ -168,8 +168,27 @@ impl Pass<ProjectContext> for PredeclareProjectSymbolsPass {
                 expose(import.from_part, name, target, true);
             }
         }
+        // Each part releases its own reference when lowered. Files shared
+        // by multiple parts stay alive until the last consumer has run.
+        let programs = modules
+            .parts
+            .iter()
+            .map(|(part_id, part)| (part_id, parsed_by_source[&part.source].parse.clone()))
+            .collect();
+        if context.for_fir && context.candidate.is_none() {
+            if let Some(cache) = &mut context.fir_cache {
+                cache.capture_sources(&context.parsed_sources);
+            }
+            context.fir_source_declarations = Some(
+                crate::code::identity::SourceDeclaration::capture(&context.parsed_sources),
+            );
+            context.parsed_sources = Vec::new();
+            context.parsed_source_reuse = Default::default();
+            lowering = lowering.with_forward_origins_only();
+        }
         context.hir_lowering = Some(ProjectHirLoweringState {
             lowering,
+            programs,
             module_part_to_module_index,
             normalized_parts: Default::default(),
             lowered_parts: Default::default(),

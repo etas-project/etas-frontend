@@ -124,7 +124,7 @@ impl LinkImage {
         }
         let base = if is_sdk { sdk.as_ref() } else { caller };
         let origins = program.foreign_type_bindings.origins(|owner, slot| {
-            let id = self.record(&owner.program, caller, sdk, known, archive)?;
+            let id = self.record(owner.program.as_ref()?, caller, sdk, known, archive)?;
             owner.record(slot, &mut self.nodes[id].identities)?;
             Some(id)
         })?;
@@ -273,8 +273,13 @@ impl LinkImage {
             revisions.push(ForeignOwner::restored(Arc::new(program), node.identities));
         }
         Some((
-            revisions.get(self.caller)?.program.as_ref().clone(),
-            revisions.get(self.library)?.program.clone(),
+            revisions
+                .get(self.caller)?
+                .program
+                .as_ref()?
+                .as_ref()
+                .clone(),
+            revisions.get(self.library)?.program.clone()?,
         ))
     }
 }

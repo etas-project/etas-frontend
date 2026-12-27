@@ -50,8 +50,8 @@ pub struct CheckedApplicationStats {
 }
 
 /// Compiler-session view. Returned dictionaries contain IDs and operands only.
-pub struct ExecutionLoweringInputs {
-    program: CheckedProgram,
+pub struct ExecutionLoweringInputs<P = CheckedProgram> {
+    program: P,
     handlers: HandlerContexts,
     owners: BTreeMap<HirItemId, CheckedApplicationIndex>,
     lookups: AtomicUsize,
@@ -62,6 +62,10 @@ impl CheckedProgramData {
     pub fn execution_lowering_inputs(
         self: &std::sync::Arc<Self>,
     ) -> Result<ExecutionLoweringInputs, String> {
+        self.lowering_inputs(self.clone())
+    }
+
+    fn lowering_inputs<P>(&self, program: P) -> Result<ExecutionLoweringInputs<P>, String> {
         let mut owners = BTreeMap::<_, CheckedApplicationIndex>::new();
         for instance in self.native_instantiations.instances() {
             let signature = signature(&self.types, instance.owner);
@@ -104,7 +108,7 @@ impl CheckedProgramData {
             });
         }
         Ok(ExecutionLoweringInputs {
-            program: self.clone(),
+            program,
             handlers: HandlerContexts::for_checked(
                 &self.types,
                 &self.type_store,
@@ -133,7 +137,7 @@ fn ordered(
     bindings
 }
 
-impl ExecutionLoweringInputs {
+impl<P: std::borrow::Borrow<CheckedProgram>> ExecutionLoweringInputs<P> {
     pub fn application_stats(&self) -> CheckedApplicationStats {
         CheckedApplicationStats {
             lookups: self.lookups.load(Ordering::Relaxed),
@@ -163,6 +167,7 @@ impl ExecutionLoweringInputs {
             .get_or_init(|| {
                 self.validations.fetch_add(1, Ordering::Relaxed);
                 self.program
+                    .borrow()
                     .checked_callable_application_with_owner_bindings(
                         owner,
                         &key.types,
@@ -185,9 +190,14 @@ impl ExecutionLoweringInputs {
         if let Some(index) = self.owners.get(&owner) {
             return &index.bindings;
         }
-        if signature(&self.program.types, owner)
+        if signature(&self.program.borrow().types, owner)
             .is_none_or(|signature| signature.generic_params.is_empty())
-            && owner_parameters(&self.program.hir, &self.program.types, owner).is_empty()
+            && owner_parameters(
+                &self.program.borrow().hir,
+                &self.program.borrow().types,
+                owner,
+            )
+            .is_empty()
         {
             static EMPTY: CheckedExecutionBindings = CheckedExecutionBindings {
                 types: Vec::new(),
@@ -211,7 +221,7 @@ impl ExecutionLoweringInputs {
         site: HirExprId,
         key: Option<CheckedExecutionBindings>,
     ) -> Result<Vec<CheckedExecutionBindings>, String> {
-        let program = &self.program;
+        let program = self.program.borrow();
         let owner = *program
             .hir
             .index()
@@ -270,5 +280,62 @@ impl ExecutionLoweringInputs {
         result.sort_unstable();
         result.dedup();
         Ok(result)
+    }
+}
+
+/// Read-only access to one linked revision, after the compiler has validated
+/// the target. A directory lookup cannot outlive the checked owner.
+pub struct CheckedCompilation<'revision> {
+    inputs: ExecutionLoweringInputs<&'revision CheckedProgram>,
+}
+
+impl<'revision> CheckedCompilation<'revision> {
+    pub fn program(&self) -> &'revision CheckedProgram {
+        self.inputs.program
+    }
+
+    /// Called only after freezing tool identities and reflection. Shared
+    /// projects, IDE snapshots and interpreter inputs remain unchanged.
+    pub fn release_workspaces(project: &mut CheckedProgram) -> Result<(), String> {
+        use std::sync::Arc;
+        if Arc::strong_count(project) != 1 {
+            return Ok(());
+        }
+        let data = Arc::make_mut(project);
+        data.prepare_for_fir();
+        data.semantic_dependencies = Default::default();
+        data.cpu_parallel = Default::default();
+        if !data.foreign_type_bindings.is_empty() {
+            Arc::make_mut(&mut data.foreign_type_bindings).freeze_for_fir()?;
+        }
+        if let Some(sdk) = data.standard_library.as_mut().and_then(Arc::get_mut) {
+            Self::release_workspaces(&mut sdk.program)?;
+        }
+        Ok(())
+    }
+}
+
+impl<'revision> std::ops::Deref for CheckedCompilation<'revision> {
+    type Target = ExecutionLoweringInputs<&'revision CheckedProgram>;
+    fn deref(&self) -> &Self::Target {
+        &self.inputs
+    }
+}
+
+impl CheckedProgramData {
+    pub fn checked_compilation(
+        self: &std::sync::Arc<Self>,
+    ) -> Result<CheckedCompilation<'_>, String> {
+        if self.methods_in_prepared_layouts() {
+            return Err(
+                "compiler requires checked method evidence, found prepared execution layouts"
+                    .into(),
+            );
+        }
+        self.compiler_effects()?;
+        self.compiler_item_summaries()?;
+        Ok(CheckedCompilation {
+            inputs: self.lowering_inputs(self)?,
+        })
     }
 }

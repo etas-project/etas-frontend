@@ -30,25 +30,6 @@ pub(super) fn failed_pass_result(failure: PassFailure) -> PassResult {
     }
 }
 
-pub(super) fn parsed_program_for_part(
-    context: &ProjectContext,
-    part_id: ModulePartId,
-) -> std::sync::Arc<etas_syntax::Parse<etas_syntax::ast::Program>> {
-    let part = context
-        .modules
-        .as_ref()
-        .expect("module index should exist")
-        .parts
-        .get(part_id)
-        .expect("module part should exist");
-    let parsed_by_source = parsed_by_source(context);
-    parsed_by_source
-        .get(&part.source)
-        .expect("module part source should be parsed")
-        .parse
-        .clone()
-}
-
 pub(super) fn parsed_by_source(
     context: &ProjectContext,
 ) -> HashMap<etas_core::SourceId, &ParsedSource> {

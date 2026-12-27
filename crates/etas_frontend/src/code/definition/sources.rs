@@ -8,6 +8,7 @@ use etas_hir::{HirItem, HirItemId, HirProgram, SymbolId, Visibility};
 use etas_syntax::{Parse, ast};
 
 use super::ReflectionOptions;
+use crate::code::identity::{ModuleOrigins, SourceDeclaration};
 use crate::{
     AstBodyRef, HirBodyBindings, HirItemBindings, ModuleCatalog, ModuleExportTarget, ParsedSource,
     SourceKind, SourceSet,
@@ -43,8 +44,10 @@ pub struct DefinitionSources {
     source_set: Arc<SourceSet>,
     parsed_sources: ParsedArchive,
     files: HashMap<SourceId, LazySourceUnit>,
-    installed_origins:
-        Option<HashMap<etas_hir::HirModuleId, crate::code::identity::SourceModuleOrigin>>,
+    // A standalone source need not have a package identity. Preserve that
+    // result for consumers requiring one without forcing all files to parse
+    // again, or introducing an error into checks that don't project it.
+    installed_origins: Option<Result<ModuleOrigins, String>>,
     parse_stats: Option<Arc<SourceParseStats>>,
     bodies: HashMap<HirItemId, AstBodyRef>,
     exposure: HashMap<HirItemId, BodyExposure>,
@@ -87,6 +90,7 @@ pub(crate) struct ReflectionConfigurationError {
 
 pub(crate) struct DefinitionSourceCaptureInput<'a> {
     pub parsed: &'a [ParsedSource],
+    pub declarations: &'a [SourceDeclaration],
     pub sources: &'a Arc<SourceSet>,
     pub hir: &'a HirProgram,
     pub bodies: &'a HirBodyBindings,
@@ -174,7 +178,7 @@ impl DefinitionSources {
         sources: Arc<SourceSet>,
         bodies: HashMap<HirItemId, AstBodyRef>,
         exposure: HashMap<HirItemId, BodyExposure>,
-        origins: HashMap<etas_hir::HirModuleId, crate::code::identity::SourceModuleOrigin>,
+        origins: ModuleOrigins,
         profile: etas_utils::ProfileHandle,
     ) -> Self {
         profile.counter("std.installed.source_parse_count", 0);
@@ -186,7 +190,7 @@ impl DefinitionSources {
                 .collect(),
             source_set: sources,
             parsed_sources: ParsedArchive::default(),
-            installed_origins: Some(origins),
+            installed_origins: Some(Ok(origins)),
             parse_stats: Some(Arc::new(SourceParseStats {
                 count: 0.into(),
                 profile,
@@ -201,10 +205,7 @@ impl DefinitionSources {
     /// Retain module identity when returning a source-backed archive to
     /// the same lazy state as an installed SDK. Overlays may carry syntax
     /// that cannot be reconstructed by parsing the source file alone.
-    pub(crate) fn release_parsed_sources(
-        &mut self,
-        origins: HashMap<etas_hir::HirModuleId, crate::code::identity::SourceModuleOrigin>,
-    ) {
+    pub(crate) fn release_parsed_sources(&mut self, origins: Result<ModuleOrigins, String>) {
         if !self.revisions.is_empty() || !self.overlaid_bodies.is_empty() {
             return;
         }
@@ -215,9 +216,7 @@ impl DefinitionSources {
         }
     }
 
-    pub(crate) fn installed_origins(
-        &self,
-    ) -> Option<&HashMap<etas_hir::HirModuleId, crate::code::identity::SourceModuleOrigin>> {
+    pub(crate) fn installed_origins(&self) -> Option<&Result<ModuleOrigins, String>> {
         self.installed_origins.as_ref()
     }
 
@@ -268,6 +267,7 @@ impl DefinitionSources {
     ) -> Result<Self, ReflectionConfigurationError> {
         let DefinitionSourceCaptureInput {
             parsed,
+            declarations,
             sources: source_set,
             hir,
             bodies: bindings,
@@ -288,7 +288,7 @@ impl DefinitionSources {
             .iter()
             .map(|source| (source.id, source))
             .collect::<HashMap<_, _>>();
-        for source in parsed {
+        for source in declarations {
             let file = source_files.get(&source.source).ok_or_else(|| {
                 error(
                     "<source archive>".into(),
@@ -296,7 +296,7 @@ impl DefinitionSources {
                 )
             })?;
             if source.source_file.id != source.source
-                || source.parse.value.span.source != source.source
+                || source.program_source != source.source
                 || source.source_file.text() != file.text.as_ref()
             {
                 return Err(error(
@@ -304,17 +304,7 @@ impl DefinitionSources {
                     "parsed AST and immutable source content disagree",
                 ));
             }
-            if files
-                .insert(
-                    source.source,
-                    DefinitionSourceUnit {
-                        file: source.source_file.clone(),
-                        program: source.parse.clone(),
-                        kind: file.kind.clone(),
-                    },
-                )
-                .is_some()
-            {
+            if files.insert(source.source, *file).is_some() {
                 return Err(error(
                     "<source archive>".into(),
                     "duplicate source identity",
@@ -529,25 +519,43 @@ impl DefinitionSources {
         }
         Ok(Self {
             source_set: source_set.clone(),
-            parsed_sources: original
-                .filter(|archive| {
-                    archive.parsed_sources().len() == parsed.len()
-                        && archive
-                            .parsed_sources()
-                            .iter()
-                            .zip(parsed)
-                            .all(|(before, after)| {
-                                before.source == after.source
-                                    && Arc::ptr_eq(&before.parse, &after.parse)
-                            })
-                })
-                .map(|archive| archive.parsed_sources().clone())
-                .map(|parsed| ParsedArchive(OnceLock::from(parsed)))
-                .unwrap_or_else(|| ParsedArchive(OnceLock::from(Arc::from(parsed.to_vec())))),
-            files: files
-                .into_iter()
-                .map(|(id, unit)| (id, LazySourceUnit(OnceLock::from(unit))))
-                .collect(),
+            parsed_sources: if parsed.is_empty() {
+                ParsedArchive::default()
+            } else {
+                original
+                    .filter(|archive| {
+                        archive.parsed_sources().len() == parsed.len()
+                            && archive
+                                .parsed_sources()
+                                .iter()
+                                .zip(parsed)
+                                .all(|(before, after)| {
+                                    before.source == after.source
+                                        && Arc::ptr_eq(&before.parse, &after.parse)
+                                })
+                    })
+                    .map(|archive| archive.parsed_sources().clone())
+                    .map(|parsed| ParsedArchive(OnceLock::from(parsed)))
+                    .unwrap_or_else(|| ParsedArchive(OnceLock::from(Arc::from(parsed.to_vec()))))
+            },
+            files: if parsed.is_empty() {
+                files
+                    .into_keys()
+                    .map(|id| (id, LazySourceUnit::default()))
+                    .collect()
+            } else {
+                parsed
+                    .iter()
+                    .map(|source| {
+                        let unit = DefinitionSourceUnit {
+                            file: source.source_file.clone(),
+                            program: source.parse.clone(),
+                            kind: files[&source.source].kind.clone(),
+                        };
+                        (source.source, LazySourceUnit(OnceLock::from(unit)))
+                    })
+                    .collect()
+            },
             installed_origins: None,
             parse_stats: None,
             bodies,

@@ -1,6 +1,6 @@
 [package]
 name = "etas_types"
-version = "0.13.5"
+version = "0.14.0"
 edition.workspace = true
 rust-version.workspace = true
 license.workspace = true
@@ -16,7 +16,7 @@ etas_utils.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 blake3.workspace = true
+bincode.workspace = true
 
 [dev-dependencies]
-bincode.workspace = true
 etas_syntax.workspace = true
