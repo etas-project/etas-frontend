@@ -140,44 +140,53 @@ impl<L: SourceLoader> ProjectSourceLoader<L> {
             &options.roots,
             &options.import_search_roots,
         )?;
-        let mut loaded_paths = HashSet::new();
+        // One index per root/search path/visibility plan. A directory's
+        // validated fragments are handed to the queue exactly once.
+        let mut parts = HashSet::new();
         let mut modules = HashSet::new();
+        let mut resolved = HashSet::new();
+        let mut queued = HashSet::new();
         let mut queue = VecDeque::new();
         let mut files = Vec::new();
-
-        for root in seed_roots_for_plan(&options, &plan, self)? {
-            queue.push_back(root);
-        }
+        let enqueue = |queue: &mut VecDeque<_>, queued: &mut HashSet<_>, paths: Vec<PathBuf>| {
+            for path in paths {
+                if !(production_package && path.starts_with(&test_root))
+                    && queued.insert(path.clone())
+                {
+                    queue.push_back(path);
+                }
+            }
+        };
+        let roots = seed_roots_for_plan(&options, &plan, self, &allowed_roots, &mut parts)?;
+        enqueue(&mut queue, &mut queued, roots);
 
         while let Some(path) = queue.pop_front() {
-            let path = self.source_loader.canonicalize(&path)?;
-            if production_package && path.starts_with(&test_root) {
-                continue;
-            }
-            if !loaded_paths.insert(path.clone()) {
-                continue;
-            }
-
             let file = match seed.take_if(|s| s.path == path) {
                 Some(seed) => seed,
                 None => self.discover(path)?,
             };
             if let Some(module) = file.module {
-                queue.extend(self.module_part_files(&source_root, &module, &allowed_roots)?);
-                modules.insert(module);
+                if modules.insert(module.clone()) {
+                    let files =
+                        self.module_part_files(&source_root, &module, &allowed_roots, &mut parts)?;
+                    enqueue(&mut queue, &mut queued, files);
+                }
             }
             for candidate in file.imports {
                 if is_external_module(&candidate, &options.external_module_roots)
                     || modules.contains(&candidate)
+                    || !resolved.insert(candidate.clone())
                 {
                     continue;
                 }
-                queue.extend(self.resolve_module_files(
+                let candidates = self.resolve_module_files(
                     &source_root,
                     &options.import_search_roots,
                     &allowed_roots,
                     &candidate,
-                )?);
+                    &mut parts,
+                )?;
+                enqueue(&mut queue, &mut queued, candidates);
             }
             files.push((file.path, file.source));
         }
@@ -356,6 +365,7 @@ impl<L: SourceLoader> ProjectSourceLoader<L> {
         import_search_roots: &[PathBuf],
         allowed_roots: &[PathBuf],
         path: &ModulePath,
+        parts: &mut HashSet<PathBuf>,
     ) -> io::Result<Vec<PathBuf>> {
         let mut files = Vec::new();
         let mut relative = PathBuf::new();
@@ -363,20 +373,16 @@ impl<L: SourceLoader> ProjectSourceLoader<L> {
             relative.push(segment);
         }
         let file = source_root.join(relative.with_extension("es"));
-        if self.is_allowed_file(&file, allowed_roots)? {
-            files.push(file);
-        }
+        files.extend(self.allowed_file(&file, allowed_roots)?);
 
         let mut mod_file = source_root.to_path_buf();
         for segment in &path.segments {
             mod_file.push(segment);
         }
         mod_file.push("mod.es");
-        if self.is_allowed_file(&mod_file, allowed_roots)? {
-            files.push(mod_file);
-        }
+        files.extend(self.allowed_file(&mod_file, allowed_roots)?);
 
-        files.extend(self.module_part_files(source_root, path, allowed_roots)?);
+        files.extend(self.module_part_files(source_root, path, allowed_roots, parts)?);
         for search_root in import_search_roots {
             files.extend(self.resolve_module_files_from_search_root(
                 search_root,
@@ -401,18 +407,14 @@ impl<L: SourceLoader> ProjectSourceLoader<L> {
             }
 
             let file = search_root.join(relative.with_extension("es"));
-            if self.is_allowed_file(&file, allowed_roots)? {
-                files.push(file);
-            }
+            files.extend(self.allowed_file(&file, allowed_roots)?);
 
             let mut mod_file = search_root.to_path_buf();
             for segment in &path.segments[start..] {
                 mod_file.push(segment);
             }
             mod_file.push("mod.es");
-            if self.is_allowed_file(&mod_file, allowed_roots)? {
-                files.push(mod_file);
-            }
+            files.extend(self.allowed_file(&mod_file, allowed_roots)?);
         }
         Ok(files)
     }
@@ -422,27 +424,35 @@ impl<L: SourceLoader> ProjectSourceLoader<L> {
         source_root: &Path,
         path: &ModulePath,
         allowed_roots: &[PathBuf],
+        parts: &mut HashSet<PathBuf>,
     ) -> io::Result<Vec<PathBuf>> {
         let mut dir = source_root.to_path_buf();
         for segment in &path.segments {
             dir.push(segment);
+        }
+        let canonical = match self.source_loader.canonicalize(&dir) {
+            Ok(path) => path,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(error) => return Err(error),
+        };
+        if !parts.insert(canonical) {
+            return Ok(Vec::new());
         }
         let entries = match self.source_loader.read_dir(&dir) {
             Ok(entries) => entries,
             Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
             Err(error) => return Err(error),
         };
-        let mut files = entries
-            .into_iter()
-            .filter(|path| path.extension().and_then(|ext| ext.to_str()) == Some("es"))
-            .filter(|path| path.file_name().and_then(|name| name.to_str()) != Some("mod.es"))
-            .filter_map(|path| match self.is_allowed_file(&path, allowed_roots) {
-                Ok(true) => Some(Ok(path)),
-                Ok(false) => None,
-                Err(error) => Some(Err(error)),
-            })
-            .collect::<io::Result<Vec<_>>>()?;
-        files.sort();
+        let mut entries = entries;
+        entries.sort();
+        let mut files = Vec::new();
+        for path in entries {
+            if path.extension().and_then(|ext| ext.to_str()) == Some("es")
+                && path.file_name().and_then(|name| name.to_str()) != Some("mod.es")
+            {
+                files.extend(self.allowed_file(&path, allowed_roots)?);
+            }
+        }
         Ok(files)
     }
 
@@ -482,12 +492,15 @@ impl<L: SourceLoader> ProjectSourceLoader<L> {
         Ok(())
     }
 
-    fn is_allowed_file(&self, path: &Path, allowed_roots: &[PathBuf]) -> io::Result<bool> {
+    fn allowed_file(&self, path: &Path, allowed_roots: &[PathBuf]) -> io::Result<Option<PathBuf>> {
         if !self.source_loader.is_file(path) {
-            return Ok(false);
+            return Ok(None);
         }
         let path = self.source_loader.canonicalize(path)?;
-        Ok(allowed_roots.iter().any(|root| path.starts_with(root)))
+        Ok(allowed_roots
+            .iter()
+            .any(|root| path.starts_with(root))
+            .then_some(path))
     }
 }
 
@@ -510,23 +523,27 @@ fn seed_roots_for_plan<L: SourceLoader>(
     options: &ProjectSourceLoadOptions,
     plan: &ProjectLoadPlan,
     loader: &ProjectSourceLoader<L>,
+    allowed_roots: &[PathBuf],
+    parts: &mut HashSet<PathBuf>,
 ) -> io::Result<Vec<PathBuf>> {
-    if options.scope != ProjectSourceLoadScope::ImportClosureFromEntry {
-        return Ok(options.roots.clone());
-    }
-    let Some(module) = options.entry.module.as_ref() else {
-        return Ok(options.roots.clone());
+    let Some(module) = options
+        .entry
+        .module
+        .as_ref()
+        .filter(|_| options.scope == ProjectSourceLoadScope::ImportClosureFromEntry)
+    else {
+        return options
+            .roots
+            .iter()
+            .map(|path| loader.source_loader.canonicalize(path))
+            .collect();
     };
     let candidates = loader.resolve_module_files(
         &plan.source_root,
         &options.import_search_roots,
-        &loader.allowed_roots(
-            &plan.project_root,
-            &plan.source_root,
-            &options.roots,
-            &options.import_search_roots,
-        )?,
+        allowed_roots,
         module,
+        parts,
     )?;
     if candidates.is_empty() {
         Err(io::Error::new(
