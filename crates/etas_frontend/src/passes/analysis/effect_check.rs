@@ -416,6 +416,13 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                         context.diagnostics.truncate(diagnostics_before);
                         continue;
                     }
+                    let shared_bodies = match body_artifacts::project(
+                        context,
+                        first_hit.as_ref().and_then(|hit| hit.verified.as_ref()),
+                    ) {
+                        Ok(bodies) => bodies,
+                        Err(error) => return PassResult::failed(error),
+                    };
                     let artifacts =
                         Arc::make_mut(context.effect_pipeline_artifacts.as_mut().unwrap());
                     let equivalents = first_hit.as_ref().map_or(0, |hit| {
@@ -480,6 +487,9 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                                     .is_empty()
                                 && context.residual_identities.is_none())
                             .then(|| crate::session::effect_revision::Verified {
+                                bodies: shared_bodies.unwrap_or_else(|| {
+                                    Arc::new(context.effect_body_outputs.clone())
+                                }),
                                 environment: context.validated_external_environment.clone(),
                                 output: context.effects.as_ref().unwrap().clone(),
                                 artifacts: context
@@ -499,11 +509,6 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                     if let Some(cache) = cache {
                         cache.capture(context, record);
                         context.type_body_outputs.clear();
-                    }
-                    if context.collect_body_artifacts
-                        && let Err(error) = body_artifacts::project(context)
-                    {
-                        return PassResult::failed(error);
                     }
                     if let Some(LibraryEffectAnalysisMode::Capture(capture)) = &library_analysis {
                         let effects = prepared
@@ -663,15 +668,37 @@ impl RunEffectPipelinePass {
         let capture = std::mem::take(&mut lookup.capture)
             && lookup.key.is_some()
             && !lookup.hit.as_ref().is_some_and(|hit| hit.unchanged());
-        let prior = lookup
-            .hit
-            .as_mut()
-            .and_then(|hit| Some((hit.analysis.take()?, hit.dirty.clone())));
-        session.prepare_revision(capture, prior);
+
         let reachable_items = (context.check_scope == CheckScope::EntryReachable)
             .then_some(context.reachability.as_ref())
             .flatten()
             .map(|reachability| &reachability.analysis_items);
+        let replay;
+        let analysis_mode = if let Some(hit) = lookup.hit.as_mut()
+            && hit.unchanged()
+            && hit
+                .analysis
+                .as_ref()
+                .is_some_and(|a| a.has_prepared_facts())
+        {
+            let instant = Instant::now();
+            let analysis = hit.analysis.take().unwrap();
+            let output = match analysis.prepared(&hir.hir, types, reachable_items) {
+                Ok(output) => output,
+                Err(error) => return pipeline_failure(error),
+            };
+            session.metrics().revision_replayed_units = output.facts.unit_effects.len();
+            session.metrics().revision_match_ns += instant.elapsed().as_nanos() as u64;
+            replay = std::sync::Mutex::new(Some(Arc::new(output)));
+            EffectAnalysisMode::ReplayRevision(&replay)
+        } else {
+            let prior = lookup
+                .hit
+                .as_mut()
+                .and_then(|hit| Some((hit.analysis.take()?, hit.dirty.clone())));
+            session.prepare_revision(capture, prior);
+            analysis_mode
+        };
         let Some(source_set) = context.sources.as_ref() else {
             return PassResult::failed("effect checking requires source snapshots");
         };

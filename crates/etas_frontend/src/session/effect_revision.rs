@@ -2,7 +2,7 @@
 //! expression slots. A matching scalar use can reuse its facts directly.
 //! Changed equations restart their owning SCCs. Unproven layout, frame
 //! or dependency mappings use the ordinary whole-project solver.
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
 
 use etas_effects::{EffectSummary, pipeline::RevisionAnalysis};
@@ -116,7 +116,7 @@ impl Key {
         // Identity includes the declaration image and all typed call-site
         // witnesses. Only closed scalar trees in value positions get slots.
         // Limits, patterns, selectors and arguments retain their exact tokens.
-        let mut sites = BTreeSet::new();
+        let mut sites = vec![false; hir.exprs.len()];
         for (_, stmt) in hir.stmts.iter() {
             match stmt {
                 HirStmt::Return {
@@ -125,32 +125,32 @@ impl Key {
                 | HirStmt::Assign { value: id, .. }
                 | HirStmt::Var { value: id, .. }
                 | HirStmt::Let { value: id, .. } => {
-                    sites.insert(*id);
+                    sites[id.0 as usize] = true;
                 }
                 _ => {}
             }
         }
-        let mut operands = BTreeSet::new();
+        let mut operands = vec![false; hir.exprs.len()];
         for (id, node) in hir.exprs.iter() {
             match node {
                 HirExpr::Binary { lhs, rhs, .. } => {
                     for &id in [lhs, rhs] {
                         if matches!(hir.exprs[id], HirExpr::Literal(HirLiteral::Int { .. })) {
-                            operands.insert(id);
+                            operands[id.0 as usize] = true;
                         }
                     }
                 }
                 HirExpr::Record(record) => {
                     for field in &record.fields {
                         if let etas_hir::HirFieldInit::Named { value, .. } = field {
-                            sites.insert(*value);
+                            sites[value.0 as usize] = true;
                         }
                     }
                 }
                 HirExpr::Perform {
                     args, generic_args, ..
                 } if args.is_empty() && generic_args.is_empty() => {
-                    sites.insert(id);
+                    sites[id.0 as usize] = true;
                 }
                 _ => {}
             }
@@ -162,14 +162,26 @@ impl Key {
             } = e
                 && matches!(hir.exprs[*id], HirExpr::Literal(HirLiteral::Int { .. }))
             {
-                sites.insert(*id);
+                sites[id.0 as usize] = true;
             }
         }
         let mut slots = Vec::new();
-        let mut holes = BTreeMap::new();
-        let mut nested = BTreeSet::new();
-        for root in sites.into_iter().chain(operands.iter().copied()) {
-            if nested.contains(&root) {
+        let mut nested = vec![false; hir.exprs.len()];
+        let mut stack = Vec::new();
+        let mut nodes = Vec::new();
+        let roots = sites
+            .iter()
+            .enumerate()
+            .filter_map(|(i, &site)| site.then_some(i))
+            .chain(
+                operands
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(i, &operand)| (operand && !sites[i]).then_some(i)),
+            );
+        for index in roots {
+            let root = HirExprId(index as u32);
+            if nested[index] {
                 continue;
             }
             let Some(&owner) = hir.index().expr_item.get(&root) else {
@@ -179,8 +191,9 @@ impl Key {
                 continue;
             };
             let span = hir.exprs[root].span(&hir.blocks);
-            let mut stack = vec![root];
-            let mut nodes = vec![];
+            stack.clear();
+            stack.push(root);
+            nodes.clear();
             let mut closed = true;
             while let Some(id) = stack.pop() {
                 match &hir.exprs[id] {
@@ -214,7 +227,7 @@ impl Key {
                 && let Ok(value) = etas_types::checked_integer_literal(text, *p)
                 && text.as_bytes() == bytes
             {
-                if operands.contains(&root) {
+                if operands[index] {
                     2 + value.magnitude.min(2) as u8
                 } else {
                     1
@@ -229,11 +242,9 @@ impl Key {
             if first + nodes.len() as u32 != root.0 + 1 || nodes.last() != Some(&root) {
                 continue;
             }
-            nested.extend(nodes.iter().copied().filter(|id| *id != root));
-            holes.insert(
-                (span.source.0, span.range.start.0),
-                (span.range.end.0, slots.len()),
-            );
+            for node in &nodes[..nodes.len() - 1] {
+                nested[node.0 as usize] = true;
+            }
             slots.push(Slot {
                 owner,
                 first,
@@ -243,9 +254,15 @@ impl Key {
             });
         }
         slots.sort_unstable_by_key(|s| s.root);
+        // Both token and slot positions are ordered within each file.
+        // Advance a cursor instead of a tree lookup for every token.
+        let mut holes = HashMap::<_, Vec<_>>::new();
         for (i, slot) in slots.iter().enumerate() {
             let span = hir.exprs[slot.root].span(&hir.blocks);
-            holes.get_mut(&(span.source.0, span.range.start.0))?.1 = i;
+            holes
+                .entry(span.source)
+                .or_default()
+                .push((span.range.start.0, span.range.end.0, i));
         }
         let mut hash = blake3::Hasher::new();
         let input = &context.input;
@@ -272,7 +289,7 @@ impl Key {
             concrete,
             hir.exprs
                 .iter()
-                .filter(|(id, _)| !nested.contains(id))
+                .filter(|(id, _)| !nested[id.0 as usize])
                 .map(|(id, _)| {
                     (
                         hir.index().expr_item.get(&id),
@@ -314,7 +331,11 @@ impl Key {
                 tokens = etas_syntax::lex(file);
                 &tokens
             };
-            let mut ranges = Vec::new();
+            let mut spans = holes.remove(&source.id).unwrap_or_default();
+            spans.sort_unstable();
+            let mut remaining = spans.into_iter().peekable();
+            let mut tokens_for_hash = Vec::with_capacity(text.len());
+            let mut ranges = Vec::with_capacity(stream.tokens.len());
             let mut skip = 0;
             for token in stream.significant_tokens() {
                 let range = token.span.range;
@@ -322,20 +343,22 @@ impl Key {
                 if start < skip {
                     continue;
                 }
-                let end = if let Some(&(end, idx)) = holes.get(&(source.id.0, start)) {
-                    hash.update(&u32::MAX.to_le_bytes());
-                    hash.update(&(idx as u32).to_le_bytes());
+                let end = if let Some((_, end, idx)) = remaining.next_if(|s| s.0 == start) {
+                    tokens_for_hash.extend_from_slice(&u32::MAX.to_le_bytes());
+                    tokens_for_hash.extend_from_slice(&(idx as u32).to_le_bytes());
                     skip = end;
                     found += 1;
                     end
                 } else {
                     let bytes = text.get(start as usize..range.end.to_usize())?;
-                    hash.update(&(bytes.len() as u32).to_le_bytes());
-                    hash.update(bytes);
+                    tokens_for_hash.extend_from_slice(&(bytes.len() as u32).to_le_bytes());
+                    tokens_for_hash.extend_from_slice(bytes);
                     range.end.0
                 };
                 ranges.push((start, end));
             }
+            hash.update(&(tokens_for_hash.len() as u64).to_le_bytes());
+            hash.update(&tokens_for_hash);
             positions.push((source.id.0, Arc::new(ranges)));
         }
         if found != slots.len() {
@@ -538,6 +561,7 @@ impl Match {
 
 #[derive(Clone, etas_core::RetainedSize)]
 pub(crate) struct Verified {
+    pub bodies: Arc<HashMap<crate::UnitId, Arc<etas_effects::BodyEffectOutput>>>,
     pub environment: Option<Arc<crate::ValidatedExternalEnvironment>>,
     pub output: crate::SharedEffectOutput,
     pub artifacts: Arc<etas_effects::EffectPipelineArtifacts>,

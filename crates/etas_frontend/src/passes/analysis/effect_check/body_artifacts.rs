@@ -1,13 +1,27 @@
+use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use etas_effects::BodyEffectOutput;
 use etas_utils::UnitKey;
 
 use crate::incremental::{BodyArtifactIdentity, dependency_fingerprints_match};
-use crate::{BODY_UNIT_KIND, CheckScope, ProjectContext, UnitKind, UnitTarget};
+use crate::session::effect_revision::Verified;
+use crate::{BODY_UNIT_KIND, CheckScope, ProjectContext, UnitId, UnitKind, UnitTarget};
+
+type Bodies = HashMap<UnitId, Arc<BodyEffectOutput>>;
 
 /// Project only the final solution. Refining task rows may invalidate a
 /// previous solution and require the entire Effect analysis to run again.
-pub(super) fn project(context: &mut ProjectContext) -> Result<(), String> {
+/// Return the previous index when all of its bindings still apply.
+pub(super) fn project(
+    context: &mut ProjectContext,
+    previous: Option<&Verified>,
+) -> Result<Option<Arc<Bodies>>, String> {
+    if !context.collect_body_artifacts {
+        return Ok(None);
+    }
     let (Some(units), Some(bindings)) = (&context.units, &context.hir_body_bindings) else {
-        return Ok(());
+        return Ok(None);
     };
     let mut body_items = Vec::new();
     for (unit, node) in units.nodes.iter() {
@@ -29,7 +43,38 @@ pub(super) fn project(context: &mut ProjectContext) -> Result<(), String> {
             body_items.push((unit, item));
         }
     }
-    let mut bodies = etas_effects::BodyEffectOutput::project_facts(
+    if let Some(previous) = previous {
+        // An equivalent solution can have different frontend unit bindings.
+        // Check each current owner before sharing its immutable local facts.
+        if body_items.len() == previous.bodies.len()
+            && body_items.iter().all(|(unit, item)| {
+                previous
+                    .bodies
+                    .get(unit)
+                    .is_some_and(|body| body.owner == *item)
+            })
+        {
+            context.effect_body_outputs = (*previous.bodies).clone();
+            return Ok(Some(Arc::clone(&previous.bodies)));
+        }
+        let mut owners = HashSet::with_capacity(body_items.len());
+        context.effect_body_outputs.reserve(body_items.len());
+        for &(unit, item) in &body_items {
+            if !owners.insert(item) {
+                return Err("effect body has duplicate or missing item ownership".into());
+            }
+            if let Some(body) = previous.bodies.get(&unit)
+                && body.owner == item
+            {
+                context.effect_body_outputs.insert(unit, Arc::clone(body));
+            }
+        }
+        body_items.retain(|(unit, _)| !context.effect_body_outputs.contains_key(unit));
+        if body_items.is_empty() {
+            return Ok(None);
+        }
+    }
+    let mut bodies = BodyEffectOutput::project_facts(
         &context.effects.as_ref().expect("solved effects").facts,
         &context.hir.as_ref().expect("checked HIR").hir,
         body_items.iter().map(|(_, item)| *item),
@@ -38,11 +83,9 @@ pub(super) fn project(context: &mut ProjectContext) -> Result<(), String> {
         let body = bodies
             .remove(&item)
             .ok_or("effect body has duplicate or missing item ownership")?;
-        context
-            .effect_body_outputs
-            .insert(unit, std::sync::Arc::new(body));
+        context.effect_body_outputs.insert(unit, Arc::new(body));
     }
-    Ok(())
+    Ok(None)
 }
 
 pub(super) fn record_reused_effect_body_artifacts(
@@ -58,8 +101,10 @@ pub(super) fn record_reused_effect_body_artifacts(
         return Ok(());
     };
     let current_manifest = context.current_artifact_manifest()?;
-    let mut reused = context.body_artifact_reuse.effect_outputs.clone();
+    let mut reused: Vec<_> = context.body_artifact_reuse.effect_outputs.iter().collect();
     reused.sort_by_key(|artifact| artifact.unit.0);
+    let mut seen: HashSet<_> = context.reused_cache_artifacts.iter().collect();
+    let mut events = Vec::new();
 
     for artifact in reused {
         if !context.type_body_outputs.contains_key(&artifact.unit) {
@@ -84,11 +129,10 @@ pub(super) fn record_reused_effect_body_artifacts(
             unit_key,
         )
         .to_cache_key();
-        if artifact.cache_key == expected_key
-            && !context.reused_cache_artifacts.contains(&artifact.cache_key)
-        {
-            context.reused_cache_artifacts.push(artifact.cache_key);
+        if artifact.cache_key == expected_key && seen.insert(&artifact.cache_key) {
+            events.push(expected_key);
         }
     }
+    context.reused_cache_artifacts.extend(events);
     Ok(())
 }

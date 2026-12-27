@@ -21,12 +21,47 @@ impl EffectFactProjector {
         reachable_items: Option<&std::collections::BTreeSet<HirItemId>>,
     ) -> Result<EffectOutput, EffectPipelineError> {
         let mut latent_realizations = std::mem::take(&mut analysis.inputs.latent_realizations);
-        let unit_effects = analysis
-            .summaries
-            .into_iter()
-            .chain(analysis.inputs.unit_effects)
-            .collect();
-        let mut facts = EffectFacts {
+        let EffectOutput {
+            mut facts,
+            mut diagnostics,
+        } = Self::from_analysis(analysis);
+
+        materialize_latent_effects(
+            hir,
+            types,
+            registry,
+            &mut facts,
+            &mut diagnostics,
+            &mut latent_realizations,
+        )?;
+        materialize_task_calls(
+            hir,
+            types,
+            registry,
+            &mut facts,
+            &mut diagnostics,
+            reachable_items,
+        )?;
+
+        Self::index_items(
+            hir,
+            types,
+            EffectOutput { facts, diagnostics },
+            reachable_items,
+        )
+    }
+
+    pub(crate) fn from_analysis(analysis: EffectAnalysisOutput) -> EffectOutput {
+        let unit_effects = if analysis.summaries.is_empty() {
+            analysis.inputs.unit_effects
+        } else {
+            analysis
+                .summaries
+                .into_iter()
+                .chain(analysis.inputs.unit_effects)
+                .collect()
+        };
+        let facts = EffectFacts {
             external_parameter_projections: analysis.inputs.external_parameter_projections.into(),
             parameter_projections: analysis.inputs.parameter_projections,
             external_descriptor_graphs: analysis.inputs.external_descriptor_graphs,
@@ -59,25 +94,21 @@ impl EffectFactProjector {
             std_action_calls: analysis.inputs.std_action_calls,
             ..EffectFacts::default()
         };
-        let mut diagnostics = analysis.diagnostics;
+        EffectOutput {
+            facts,
+            diagnostics: analysis.diagnostics,
+        }
+    }
 
-        materialize_latent_effects(
-            hir,
-            types,
-            registry,
-            &mut facts,
-            &mut diagnostics,
-            &mut latent_realizations,
-        )?;
-        materialize_task_calls(
-            hir,
-            types,
-            registry,
-            &mut facts,
-            &mut diagnostics,
-            reachable_items,
-        )?;
-
+    pub(crate) fn index_items(
+        hir: &etas_hir::HirRevision,
+        types: &etas_types::TypeOutput,
+        EffectOutput {
+            mut facts,
+            mut diagnostics,
+        }: EffectOutput,
+        reachable_items: Option<&std::collections::BTreeSet<HirItemId>>,
+    ) -> Result<EffectOutput, EffectPipelineError> {
         for (item, hir_item) in hir.items.iter() {
             if reachable_items.is_some_and(|reachable| !reachable.contains(&item)) {
                 continue;

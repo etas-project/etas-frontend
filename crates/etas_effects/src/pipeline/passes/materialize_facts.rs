@@ -98,6 +98,20 @@ impl<'a> Pass<EffectPipelineContext<'a>> for MaterializeFactsPass {
                 {
                     assert!(capture.set(effects.clone()).is_ok());
                 }
+                // The two projector steps above may add task and latent
+                // facts. Only use a compact projection when neither added
+                // any records. A changed equation always materializes anew.
+                if let Some(saved) = context
+                    .session
+                    .as_deref_mut()
+                    .and_then(|s| s.saved.as_mut())
+                    && effects.diagnostics.is_empty()
+                    && effects.facts.latent_effects.is_empty()
+                    && effects.facts.task_calls.is_empty()
+                    && effects.facts.continuation_transfers.is_empty()
+                {
+                    saved.suspension = Some(effects.facts.suspension.clone());
+                }
                 context.effects = Some(effects);
             }
             Err(error) => return context.fail(error),

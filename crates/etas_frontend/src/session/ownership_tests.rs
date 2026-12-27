@@ -349,6 +349,10 @@ fn unchanged_check_refreshes_graph_and_shares_only_immutable_effect_views() {
     for (unit, body) in &first.output.type_body_outputs {
         assert!(Arc::ptr_eq(body, &second.output.type_body_outputs[unit]));
     }
+    assert!(!first.output.effect_body_outputs.is_empty());
+    for (unit, body) in &first.output.effect_body_outputs {
+        assert!(Arc::ptr_eq(body, &second.output.effect_body_outputs[unit]));
+    }
     drop(first);
     assert!(old_checked.upgrade().is_none());
     assert!(old_hir.upgrade().is_none());
@@ -596,6 +600,10 @@ fn incremental_project_reuses_callers_after_a_scalar_edit() {
         let full = fresh.check(other, CheckRequest::one_shot()).unwrap();
         assert_same_effects(&full, &next);
         if index < 2 {
+            assert_eq!(next.output.effect_body_outputs.len(), 2);
+            for (unit, body) in &original.output.effect_body_outputs {
+                assert!(Arc::ptr_eq(body, &next.output.effect_body_outputs[unit]));
+            }
             assert!(std::sync::Arc::ptr_eq(
                 &original.output.checked.as_ref().unwrap().effects,
                 &next.output.checked.as_ref().unwrap().effects

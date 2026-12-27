@@ -13,6 +13,8 @@ use std::collections::BTreeSet;
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, etas_core::RetainedSize)]
 pub struct RevisionAnalysis {
     pub analysis: EffectAnalysisOutput,
+    pub(super) suspension:
+        Option<std::collections::BTreeMap<EffectUnit, crate::suspension::SuspensionSummary>>,
     barriers: BTreeSet<HirItemId>,
     opaque_equations: bool,
     equation_types: Vec<(etas_types::TypeId, u32)>,
@@ -59,6 +61,7 @@ impl RevisionAnalysis {
             .collect();
         Self {
             analysis,
+            suspension: None,
             edges,
             barriers,
             opaque_equations: snapshots.opaque_equations(),
@@ -102,6 +105,24 @@ impl RevisionAnalysis {
                     && id.generic_context
                         == crate::facts::CallableEnvironment::generic_identity(&env.generics)
             })
+    }
+
+    /// The checked projection for a slot-equivalent revision is already
+    /// known. Move the same node and unit summaries used by local repairs
+    /// into the prepared output. Rebind item and symbol keys to this HIR.
+    pub fn prepared(
+        self,
+        hir: &etas_hir::HirRevision,
+        types: &etas_types::TypeOutput,
+        reachable: Option<&BTreeSet<HirItemId>>,
+    ) -> Result<crate::EffectOutput, EffectPipelineError> {
+        let mut output = crate::facts::EffectFactProjector::from_analysis(self.analysis);
+        output.facts.suspension = self.suspension.expect("verified item projection");
+        crate::facts::EffectFactProjector::index_items(hir, types, output, reachable)
+    }
+
+    pub fn has_prepared_facts(&self) -> bool {
+        self.suspension.is_some()
     }
 
     fn graph(&self, units: &[EffectUnit]) -> Option<CallGraph<EffectUnit>> {
