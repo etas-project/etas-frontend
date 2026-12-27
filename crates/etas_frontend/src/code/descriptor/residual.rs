@@ -907,9 +907,7 @@ impl DefinitionDescriptorProjector<'_> {
             return Err(TraceTemplateProjectionError::AlternativeLimit);
         }
         let scope = self
-            .scopes
-            .iter()
-            .position(|scope| &scope.owner == owner)
+            .first_scope(owner)
             .ok_or(TraceTemplateProjectionError::MissingCallableScope)?;
         let type_budget = etas_types::ty::TypeSubstitutionBudget::new(
             self.limits.max_nodes,
@@ -1111,9 +1109,7 @@ impl DefinitionDescriptorProjector<'_> {
         template_limits: PatternTemplateLimits,
     ) -> Result<ActionPatternTemplate, TraceTemplateProjectionError> {
         let scope = self
-            .scopes
-            .iter()
-            .position(|scope| &scope.owner == owner)
+            .first_scope(owner)
             .ok_or(TraceTemplateProjectionError::MissingCallableScope)?;
         let budget = etas_types::ty::TypeSubstitutionBudget::new(
             self.limits.max_nodes,

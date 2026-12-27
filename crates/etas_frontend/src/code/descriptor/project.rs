@@ -64,6 +64,7 @@ pub struct DefinitionDescriptorProjector<'a> {
     pub(super) identities: &'a DefinitionIdentityIndex,
     pub(super) limits: DescriptorLimits,
     pub(super) scopes: Vec<Scope>,
+    pub(super) scope_index: HashMap<u64, Vec<usize>>,
     pub(super) types: Vec<Option<TypeInfo>>,
     pub(super) rows: Vec<Option<EffectRowInfo>>,
     pub(super) binders: Vec<GenericParameterInfo>,
@@ -99,6 +100,7 @@ impl<'a> DefinitionDescriptorProjector<'a> {
             identities,
             limits,
             scopes: Vec::new(),
+            scope_index: HashMap::new(),
             types: Vec::new(),
             rows: Vec::new(),
             binders: Vec::new(),
@@ -128,7 +130,7 @@ impl<'a> DefinitionDescriptorProjector<'a> {
             ));
         }
         self.ensure_edges(signature.params.len().saturating_add(2))?;
-        let new_binders = if self.scopes.iter().any(|scope| scope.owner == owner) {
+        let new_binders = if self.first_scope(&owner).is_some() {
             0
         } else {
             signature.generic_params.len()
@@ -391,9 +393,7 @@ impl<'a> DefinitionDescriptorProjector<'a> {
         row: &etas_effects::EffectRow,
     ) -> Result<etas_code::CodeFingerprint, ProjectionError> {
         let scope = self
-            .scopes
-            .iter()
-            .position(|scope| &scope.owner == owner)
+            .first_scope(owner)
             .ok_or_else(|| ProjectionError::MissingIdentity("checked row owner".into()))?;
         self.finish_row_contract_fingerprint(scope, row)
     }
@@ -480,9 +480,7 @@ impl<'a> DefinitionDescriptorProjector<'a> {
     ) -> Result<Vec<TypeInfoRef>, ProjectionError> {
         self.ensure_edges(types.len())?;
         let scope = self
-            .scopes
-            .iter()
-            .position(|scope| &scope.owner == owner)
+            .first_scope(owner)
             .ok_or_else(|| ProjectionError::MissingIdentity("callable generic scope".into()))?;
         types.iter().map(|ty| self.type_ref(*ty, scope)).collect()
     }
@@ -679,6 +677,7 @@ impl<'a> DefinitionDescriptorProjector<'a> {
 
     pub fn finish_native(mut self) -> Result<NativeDescriptorProjection, ProjectionError> {
         self.materialize_pending()?;
+        drop(self.scope_index);
         let mut type_origins = self
             .memo
             .iter()

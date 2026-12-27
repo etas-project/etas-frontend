@@ -171,7 +171,7 @@ impl DefinitionDescriptorProjector<'_> {
             },
             None => GenericOwner::Declaration(identity.clone()),
         };
-        let scope = match self.scopes.iter().position(|scope| scope.owner == owner) {
+        let scope = match self.first_scope(&owner) {
             Some(scope) => scope,
             None => self.scope(owner, &[])?,
         };

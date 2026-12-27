@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, hash::BuildHasher};
 
 use etas_code::descriptor::{
     GenericOwner, GenericParameterInfo, GenericParameterKind, GenericParameterRef,
@@ -17,6 +17,30 @@ pub(super) struct Scope {
 }
 
 impl DefinitionDescriptorProjector<'_> {
+    fn push_scope(&mut self, scope: Scope) -> usize {
+        let index = self.scopes.len();
+        let key = self.scope_index.hasher().hash_one(&scope.owner);
+        self.scope_index.entry(key).or_default().push(index);
+        self.scopes.push(scope);
+        index
+    }
+
+    // Keep only indices here rather than a second copy of each owner's paths.
+    // A hash selects candidates. Full identity and declaration order decide.
+    fn owner_scopes<'s>(&'s self, owner: &'s GenericOwner) -> impl Iterator<Item = usize> + 's {
+        let key = self.scope_index.hasher().hash_one(owner);
+        self.scope_index
+            .get(&key)
+            .into_iter()
+            .flatten()
+            .copied()
+            .filter(move |&index| &self.scopes[index].owner == owner)
+    }
+
+    pub(super) fn first_scope(&self, owner: &GenericOwner) -> Option<usize> {
+        self.owner_scopes(owner).next()
+    }
+
     pub(super) fn callable_scope(
         &mut self,
         owner: GenericOwner,
@@ -36,9 +60,7 @@ impl DefinitionDescriptorProjector<'_> {
         };
         let inherited = inherited
             .map(|(owner, parameters)| {
-                let parent = if let Some(scope) =
-                    self.scopes.iter().position(|scope| scope.owner == owner)
-                {
+                let parent = if let Some(scope) = self.first_scope(&owner) {
                     if self.scopes[scope].parameters.len() != parameters.len()
                         || self.scopes[scope]
                             .parameters
@@ -84,19 +106,22 @@ impl DefinitionDescriptorProjector<'_> {
         owner: GenericOwner,
         parameters: &[GenericDeclaration],
     ) -> Result<usize, ProjectionError> {
+        // Alpha-renamed headers may have distinct lexical names. Prefer the
+        // earliest exact match, falling back to the first scope for this owner.
+        let mut first = None;
         let existing = self
-            .scopes
-            .iter()
-            .position(|scope| {
-                scope.owner == owner
-                    && scope.parameters.len() == parameters.len()
+            .owner_scopes(&owner)
+            .find(|&index| {
+                first.get_or_insert(index);
+                let scope = &self.scopes[index];
+                scope.parameters.len() == parameters.len()
                     && scope
                         .parameters
                         .iter()
                         .zip(parameters)
                         .all(|(a, b)| a.name == b.name && a.effect == b.effect)
             })
-            .or_else(|| self.scopes.iter().position(|scope| scope.owner == owner));
+            .or(first);
         if let Some(mut scope) = existing {
             let previous = self.scopes[scope].parameters.clone();
             if previous.len() != parameters.len()
@@ -137,8 +162,7 @@ impl DefinitionDescriptorProjector<'_> {
                 // binders, but retain separate lexical name environments.
                 let own_binders = self.scopes[scope].own_binders.clone();
                 let type_parameters = self.scopes[scope].type_parameters.clone();
-                scope = self.scopes.len();
-                self.scopes.push(Scope {
+                scope = self.push_scope(Scope {
                     owner: owner.clone(),
                     binders: parameters
                         .iter()
@@ -181,8 +205,7 @@ impl DefinitionDescriptorProjector<'_> {
             return Ok(scope);
         }
         self.ensure_nodes(parameters.len())?;
-        let scope = self.scopes.len();
-        self.scopes.push(Scope {
+        let scope = self.push_scope(Scope {
             owner: owner.clone(),
             binders: HashMap::new(),
             type_parameters: HashMap::new(),

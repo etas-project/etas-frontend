@@ -467,6 +467,12 @@ impl<'p> CheckedCompilationSession<'p> {
         Ok(view)
     }
 
+    // Keep one eighth of the shared working set for page locality. Each
+    // trim leaves at least half this window available for the next bodies.
+    fn page_window(&self) -> usize {
+        self.budget.limit() / 8
+    }
+
     /// A single specialization may touch several owners, including a
     /// reverse impl witness. Never evict until its last reference is gone.
     pub fn needs_release(&self) -> bool {
@@ -481,7 +487,7 @@ impl<'p> CheckedCompilationSession<'p> {
                 .as_ref()
                 .filter(|sdk| Arc::strong_count(sdk) == 1 && Arc::strong_count(&sdk.program) == 1)
                 .map_or(0, |sdk| sdk.program.hir.body_page_bytes());
-        bytes > 0 && (bytes >= self.budget.limit() / 16 || self.budget.available() == 0)
+        bytes > 0 && (bytes >= self.page_window() || self.budget.available() == 0)
     }
 
     /// Once the queue has copied the callable-to-item map, its original
@@ -505,7 +511,7 @@ impl<'p> CheckedCompilationSession<'p> {
                     }
                     &mut owner.hir
                 });
-            let limit = (self.budget.limit() / 32).min(self.budget.available());
+            let limit = (self.page_window() / 2).min(self.budget.available());
             data.hir.trim_body_pages(linked, limit);
         }
     }

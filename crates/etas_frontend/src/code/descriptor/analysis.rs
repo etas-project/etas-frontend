@@ -65,13 +65,9 @@ impl DefinitionDescriptorProjector<'_> {
             (None, Some(method)) => GenericOwner::Method(method.clone()),
             _ => return Err(ProjectionError::Invalid("invalid callable identity".into())),
         };
-        let scope = self
-            .scopes
-            .iter()
-            .position(|scope| scope.owner == owner)
-            .ok_or_else(|| {
-                ProjectionError::Invalid("callable analysis has no checked generic scope".into())
-            })?;
+        let scope = self.first_scope(&owner).ok_or_else(|| {
+            ProjectionError::Invalid("callable analysis has no checked generic scope".into())
+        })?;
         let Some(summary) = summary else {
             return Ok(CallableAnalysisInfo {
                 suspension: None,
