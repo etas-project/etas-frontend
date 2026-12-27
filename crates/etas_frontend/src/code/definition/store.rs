@@ -43,6 +43,45 @@ pub enum StaticReflectionView<'a> {
     Callable(&'a CallableHeaderInfo),
 }
 
+/// A borrowed key valid only for this immutable checked catalog revision.
+/// Equality checks the whole fact (including access scope and selected spec)
+/// and all type, effect and deferred bindings, never just a declaration name.
+pub struct CheckedReflectionIdentity<'a> {
+    catalog: &'a DefinitionCatalog,
+    fact: &'a etas_types::CheckedReflectionFact,
+    arguments: Option<&'a etas_types::GenericInstantiationFact>,
+}
+
+impl PartialEq for CheckedReflectionIdentity<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self.catalog, other.catalog)
+            && self.fact == other.fact
+            && self.arguments == other.arguments
+    }
+}
+
+impl Eq for CheckedReflectionIdentity<'_> {}
+
+impl std::hash::Hash for CheckedReflectionIdentity<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        use CheckedReflectionTarget::*;
+        std::ptr::hash(self.catalog, state);
+        self.fact.access_module.hash(state);
+        self.fact.descriptor_type.hash(state);
+        match &self.fact.target {
+            Agent { declaration, .. }
+            | AgentDefaultEntry { declaration, .. }
+            | Callable { declaration } => declaration.hash(state),
+            CallableValue { binding, .. } | AgentValue { binding, .. } => binding.hash(state),
+            ExternalCallable { callable, .. } => callable.hash(state),
+        }
+        if let Some(args) = self.arguments {
+            args.type_bindings.hash(state);
+            args.effect_row_bindings.hash(state);
+        }
+    }
+}
+
 #[derive(etas_core::RetainedSize)]
 pub struct DefinitionCatalog {
     pub(super) checked: CheckedProgram,
@@ -594,12 +633,30 @@ impl DefinitionCatalog {
         &self,
         expression: HirExprId,
     ) -> Result<StaticReflectionView<'_>, ProjectionError> {
+        self.checked_static_reflection(expression)
+            .map(|(_, view)| view)
+    }
+
+    /// Validate visibility at every use site, even if the caller will reuse
+    /// a snapshot. No key is issued for a dynamic or inaccessible target.
+    pub fn checked_static_reflection(
+        &self,
+        expression: HirExprId,
+    ) -> Result<(CheckedReflectionIdentity<'_>, StaticReflectionView<'_>), ProjectionError> {
         let fact = self
             .checked
             .checked_reflections()
             .get(&expression)
             .ok_or(ProjectionError::MissingReflection(expression))?;
-        self.reflection_view(fact, &fact.target)
+        let view = self.reflection_view(fact, &fact.target)?;
+        Ok((
+            CheckedReflectionIdentity {
+                catalog: self,
+                fact,
+                arguments: self.checked.types.generic_instantiations.get(&expression),
+            },
+            view,
+        ))
     }
 
     /// Resolves the checked access scope for a runtime agent binding. The item
