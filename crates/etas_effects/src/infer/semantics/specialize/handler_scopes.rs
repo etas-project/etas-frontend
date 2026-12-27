@@ -8,12 +8,12 @@ use etas_core::Span;
 impl EffectSemantics<'_> {
     pub(in crate::infer::semantics) fn apply_callback_handlers(
         &self,
-        target: &EffectSummary,
+        requests: &RequestInstantiationSummary,
         parameter: ParameterCallTarget,
         span: Span,
         callback: &mut EffectSummary,
     ) -> Result<(), EffectSpecializationError> {
-        let intercepted = self.intercepted_callback_actions(target, parameter, span, callback)?;
+        let intercepted = self.intercepted_callback_actions(requests, parameter, span, callback)?;
         if !intercepted.is_empty() {
             let coverage = EffectCoverage {
                 registry: self.registry,
@@ -33,12 +33,12 @@ impl EffectSemantics<'_> {
 
     pub(super) fn intercepted_callback_actions(
         &self,
-        target: &EffectSummary,
+        requests: &RequestInstantiationSummary,
         parameter: ParameterCallTarget,
         span: Span,
         callback: &EffectSummary,
     ) -> Result<EffectRow, EffectSpecializationError> {
-        let RequestInstantiationSummary::Available { parameters, .. } = &target.handler_requests
+        let RequestInstantiationSummary::Available { parameters, .. } = requests
         else {
             return Ok(EffectRow::empty());
         };

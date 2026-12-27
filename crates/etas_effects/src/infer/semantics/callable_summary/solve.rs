@@ -34,7 +34,6 @@ impl EffectSemantics<'_> {
             }
         }
         let mut plans = BTreeMap::new();
-        let mut dependents = BTreeMap::<CallableSummaryKey, BTreeSet<CallableSummaryKey>>::new();
         let mut dependencies = BTreeMap::new();
         let mut pending = vec![root];
         let mut edges = 0usize;
@@ -64,10 +63,7 @@ impl EffectSemantics<'_> {
             // three graph maps and running Tarjan for an isolated callable.
             if key == root && outgoing.is_empty() {
                 self.callable_summary_checkpoint()?;
-                let summary = match plan {
-                    CallableSummaryPlan::Leaf(summary) => Self::finish_acyclic(summary),
-                    plan => self.apply_acyclic_callable_summary(&plan, &BTreeMap::new(), mode)?,
-                };
+                let summary = self.apply_acyclic_callable_summary(plan, &BTreeMap::new(), mode)?;
                 self.callable_summaries
                     .borrow_mut()
                     .summaries
@@ -80,10 +76,7 @@ impl EffectSemantics<'_> {
                     "callable summary graph exceeds the analysis edge budget",
                 ));
             }
-            for dependency in &outgoing {
-                dependents.entry(*dependency).or_default().insert(key);
-                pending.push(*dependency);
-            }
+            pending.extend(outgoing.iter().copied());
             dependencies.insert(key, outgoing);
             plans.insert(key, plan);
         }
@@ -106,7 +99,7 @@ impl EffectSemantics<'_> {
             if !cyclic {
                 for key in component.nodes {
                     let plan = plans
-                        .get(&key)
+                        .remove(&key)
                         .ok_or_else(|| invalid("callable component has no checked plan"))?;
                     let summary = self.apply_acyclic_callable_summary(plan, &summaries, mode)?;
                     summaries.insert(key, summary);
@@ -116,9 +109,17 @@ impl EffectSemantics<'_> {
             // Recursive callable keys contain the caller span.
             self.source_snapshots.mark_opaque_equation();
             let members = component.nodes.iter().copied().collect::<BTreeSet<_>>();
+            // Only back edges inside this SCC can put a caller back on the
+            // worklist. Avoid a second copy of the entire dependency graph.
+            let mut dependents = BTreeMap::<CallableSummaryKey, Vec<CallableSummaryKey>>::new();
             let mut trace_equations = crate::infer::recursive_trace::TraceEquations::default();
-            for key in &members {
-                summaries.insert(*key, EffectSummary::local());
+            for &key in &members {
+                summaries.insert(key, EffectSummary::local());
+                for dependency in &dependencies[&key] {
+                    if members.contains(dependency) {
+                        dependents.entry(*dependency).or_default().push(key);
+                    }
+                }
             }
             let limit = IterationLimit::new(
                 IterationLimit::DEFAULT
@@ -150,15 +151,7 @@ impl EffectSemantics<'_> {
                     }
                     Ok::<_, EffectSpecializationError>(changed)
                 },
-                |key, _| {
-                    dependents.get(key).map_or_else(Vec::new, |parents| {
-                        parents
-                            .iter()
-                            .filter(|parent| members.contains(parent))
-                            .copied()
-                            .collect()
-                    })
-                },
+                |key, _| dependents.get(key).cloned().unwrap_or_default(),
             )?;
             if solved.status != ConvergenceStatus::Converged {
                 return Err(invalid(
@@ -185,13 +178,21 @@ impl EffectSemantics<'_> {
 
     fn apply_acyclic_callable_summary(
         &self,
-        plan: &CallableSummaryPlan,
+        plan: CallableSummaryPlan,
         summaries: &BTreeMap<CallableSummaryKey, EffectSummary>,
         mode: CallableSummaryMode,
     ) -> Result<EffectSummary, EffectSpecializationError> {
-        let summary = self
-            .apply_callable_summary(plan, summaries, mode)
-            .map_err(|error| context(error, "solving checked callable summary"))?;
+        // Acyclic components are applied exactly once. Move their checked
+        // summaries (including exits and projections) into the result.
+        let summary = match plan {
+            CallableSummaryPlan::Leaf(summary) => Ok(summary),
+            CallableSummaryPlan::Captured(mut plan) => {
+                let template = std::mem::take(&mut plan.template);
+                self.instantiate_captured(&plan, template, summaries, mode)
+            }
+            dispatch => self.apply_callable_summary(&dispatch, summaries, mode),
+        }
+        .map_err(|error| context(error, "solving checked callable summary"))?;
         Ok(Self::finish_acyclic(summary))
     }
 
@@ -253,7 +254,16 @@ impl EffectSemantics<'_> {
             CallableSummaryPlan::Captured(plan) => plan,
             CallableSummaryPlan::Leaf(summary) => return Ok(summary.clone()),
         };
-        let mut summary = plan.template.clone();
+        self.instantiate_captured(plan, plan.template.clone(), summaries, mode)
+    }
+
+    fn instantiate_captured(
+        &self,
+        plan: &CallableSummaryInstantiation,
+        mut summary: EffectSummary,
+        summaries: &BTreeMap<CallableSummaryKey, EffectSummary>,
+        mode: CallableSummaryMode,
+    ) -> Result<EffectSummary, EffectSpecializationError> {
         let instantiate_requests = |requests: &crate::RequestInstantiationSummary| -> Result<
             crate::RequestInstantiationSummary,
             EffectSpecializationError,
@@ -299,7 +309,8 @@ impl EffectSemantics<'_> {
         // A callback can introduce default behavior while its footprint is
         // merged below. That behavior must capture the instantiated requests,
         // rather than the template's implementation-local parameters.
-        summary.handler_requests = instantiate_requests(&plan.template.handler_requests)?;
+        let template_requests = std::mem::take(&mut summary.handler_requests);
+        summary.handler_requests = instantiate_requests(&template_requests)?;
         if let Some(behavior) = &mut summary.default_behavior
             && behavior.has_parameter_requests()
         {
@@ -310,15 +321,18 @@ impl EffectSemantics<'_> {
                 footprint.handler_requests = instantiate_requests(&footprint.handler_requests)?;
             }
         }
+        // The closure merges only footprints. The substituted trace below
+        // supplies all ordering, including each captured callback's events.
+        let trace = std::mem::take(&mut summary.action_trace);
         summary.action_trace =
-            substitute_parameter_calls(&plan.template.action_trace, |target, _, span| {
+            substitute_parameter_calls(&trace, |target, _, span| {
                 let Some(origins) = plan.bindings.get(&target) else {
                     return Ok(ParameterCallSubstitution::Symbolic);
                 };
                 let captured = joined_origins(origins, span, summaries, mode)?;
                 if self.spec_method_infers_effects(target) {
                     let mut captured = captured.into_owned();
-                    self.apply_callback_handlers(&plan.template, target, span, &mut captured)?;
+                    self.apply_callback_handlers(&template_requests, target, span, &mut captured)?;
                     let trace = std::mem::take(&mut captured.action_trace);
                     summary.seq_assign(&captured);
                     Ok(ParameterCallSubstitution::Trace(trace))

@@ -258,6 +258,7 @@ dependencies = [
  "etas_syntax",
  "etas_types",
  "etas_utils",
+ "rustc-hash",
  "serde",
  "serde_json",
 ]
@@ -672,6 +673,12 @@ dependencies = [
  "libsqlite3-sys",
  "smallvec",
 ]
+
+[[package]]
+name = "rustc-hash"
+version = "2.1.4"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
 
 [[package]]
 name = "rustix"

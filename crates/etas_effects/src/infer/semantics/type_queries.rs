@@ -1,6 +1,7 @@
+use rustc_hash::FxHashMap as HashMap;
 use std::{
     cell::{OnceCell, RefCell},
-    collections::{BTreeSet, HashMap},
+    collections::BTreeSet,
 };
 
 use etas_code::{CodeFingerprint, descriptor::ValueProjectionStep};
@@ -48,7 +49,7 @@ type ParameterProjectionIds =
 impl EffectSemantics<'_> {
     pub(super) fn type_substitution<'a>(
         &'a self,
-        names: &'a HashMap<String, TypeId>,
+        names: &'a std::collections::HashMap<String, TypeId>,
     ) -> etas_types::TypeSubstitutionEngine<'a> {
         etas_types::TypeSubstitutionEngine::existing_indexed(
             &self.types.store,

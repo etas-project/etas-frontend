@@ -15,6 +15,17 @@ pub(crate) fn substitute_parameter_calls(
         Span,
     ) -> Result<ParameterCallSubstitution, EffectSpecializationError>,
 ) -> Result<ActionTraceDomain, EffectSpecializationError> {
+    // These cases are already final. A closed shared trace needs no
+    // callback resolution and no temporary traversal buffers.
+    match root {
+        ActionTraceDomain::Shared(body) if body.parameter_calls.is_empty() => return Ok(root.clone()),
+        ActionTraceDomain::Empty
+        | ActionTraceDomain::Event(_)
+        | ActionTraceDomain::TaskAwait { .. }
+        | ActionTraceDomain::UnknownOrder(_)
+        | ActionTraceDomain::Recursive { body: None, .. } => return Ok(root.clone()),
+        _ => {}
+    }
     enum Work<'a> {
         Visit(&'a ActionTraceDomain),
         Shared(&'a ActionTraceDomain),

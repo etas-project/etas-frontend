@@ -38,7 +38,12 @@ impl RoundDependencies {
     ) {
         let reads = self.reads.borrow();
         let mut frames = HashMap::<HirItemId, usize>::new();
-        for &owner in self.frame_readers.borrow().values().flatten() {
+        for &owner in self
+            .frame_readers
+            .borrow()
+            .values()
+            .flat_map(super::Readers::iter)
+        {
             *frames.entry(owner).or_default() += 1;
         }
         let start = round.invalidations.len();

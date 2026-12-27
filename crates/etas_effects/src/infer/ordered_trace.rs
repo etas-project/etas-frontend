@@ -159,14 +159,44 @@ impl LoopTrace {
     }
 
     pub(crate) fn finish_facts(&self, inputs: &mut EffectMaterializationInputs) {
+        // Consecutive expressions and statements often share one snapshot.
+        // Close it once per equation. Retain the original Arc alongside the
+        // result so its address stays unique until this traversal is done.
+        let mut resolved = HashMap::<_, (Arc<EffectSummary>, Arc<EffectSummary>)>::new();
         for fact in &self.facts {
-            self.finish_summary(fact.summary_mut(inputs));
+            let slot = match fact {
+                TraceFact::Expr(id) => inputs.expr_effects.get_mut(id),
+                TraceFact::Stmt(id) => inputs.stmt_effects.get_mut(id),
+                TraceFact::Parameter(_) => {
+                    self.finish_summary(fact.summary_mut(inputs));
+                    continue;
+                }
+            }
+            .expect("recorded trace fact");
+            if Arc::strong_count(slot) == 1 {
+                self.finish_summary(Arc::make_mut(slot));
+                continue;
+            }
+            match resolved.entry(Arc::as_ptr(slot)) {
+                std::collections::hash_map::Entry::Occupied(entry) => {
+                    *slot = Arc::clone(&entry.get().1);
+                }
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    let original = Arc::clone(slot);
+                    self.finish_summary(Arc::make_mut(slot));
+                    entry.insert((original, Arc::clone(slot)));
+                }
+            }
         }
     }
 }
 
 fn references(trace: &Trace, variable: CodeFingerprint) -> bool {
-    trace.has_free_reference(|id| *id == variable)
+    match trace {
+        Trace::Shared(shared) => shared.free_references.contains(&variable),
+        Trace::Recursive { id, body: None } => *id == variable,
+        _ => trace.has_free_reference(|id| *id == variable),
+    }
 }
 
 /// An exact optimization for right-linear equations. Failure to factor is

@@ -586,7 +586,7 @@ impl EffectSemantics<'_> {
             let mut source_summary =
                 self.trace_argument_summary(&binding, state, &call.parameter, call.span)?;
             source_summary.handler_requests = crate::RequestInstantiationSummary::default();
-            self.apply_callback_handlers(target, call.target, call.span, &mut source_summary)?;
+            self.apply_callback_handlers(&target.handler_requests, call.target, call.span, &mut source_summary)?;
             if inferred_parameters.contains(&call.target)
                 || self.spec_method_infers_effects(call.target)
                 || matches!(call.target, ParameterCallTarget::AgentTools(_))

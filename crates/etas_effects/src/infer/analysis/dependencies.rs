@@ -8,6 +8,7 @@ use super::{EffectAnalysisInput, delta::EffectDelta};
 use crate::{EffectUnit, facts::CallableEnvironmentId};
 use etas_hir::{HirExprId, HirItemId, SymbolId};
 use etas_hir_analysis::interprocedural::CallGraph;
+use rustc_hash::FxHashMap;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
@@ -81,12 +82,12 @@ pub(crate) struct RoundDependencies {
     nested: HashMap<HirItemId, HashSet<EffectUnit>>,
     /// Environments are published during a sweep. Only a reader which saw an
     /// earlier version needs another transfer when a writer refines the frame.
-    frame_readers: RefCell<HashMap<CallableEnvironmentId, HashSet<HirItemId>>>,
+    frame_readers: RefCell<FxHashMap<CallableEnvironmentId, Readers>>,
     changed_frames: RefCell<HashSet<HirItemId>>,
     /// Reverse edges drive invalidation. The forward list only records
     /// unique edges so an owner can unlink its old reads on re-analysis.
-    readers: RefCell<HashMap<InputFact, Readers>>,
-    reads: RefCell<HashMap<HirItemId, Vec<InputFact>>>,
+    readers: RefCell<FxHashMap<InputFact, Readers>>,
+    reads: RefCell<FxHashMap<HirItemId, Vec<InputFact>>>,
     changed_recipes: RefCell<HashSet<HirItemId>>,
     /// A diagnostic may be anchored in a callee even though it was emitted
     /// when applying that callee at this caller. Revisit its actual producer.
@@ -232,7 +233,9 @@ impl RoundDependencies {
     pub(crate) fn wrote_frame(&self, id: CallableEnvironmentId) {
         self.produces_input();
         if let Some(readers) = self.frame_readers.borrow_mut().remove(&id) {
-            self.changed_frames.borrow_mut().extend(readers);
+            self.changed_frames
+                .borrow_mut()
+                .extend(readers.iter().copied());
         }
     }
 
@@ -396,7 +399,13 @@ impl RoundDependencies {
             }
         }
         dirty.extend(self.producers.borrow().iter().copied());
-        dirty.extend(self.frame_readers.borrow().values().flatten().copied());
+        dirty.extend(
+            self.frame_readers
+                .borrow()
+                .values()
+                .flat_map(Readers::iter)
+                .copied(),
+        );
     }
 
     pub(crate) fn include_peers(
@@ -487,8 +496,15 @@ impl RoundDependencies {
             }
         }
         self.frame_readers.get_mut().retain(|_, readers| {
-            readers.retain(|owner| !dirty.contains(owner));
-            !readers.is_empty()
+            if let Some(others) = &mut readers.others {
+                others.retain(|owner| !dirty.contains(owner));
+            }
+            if let Some(first) = readers.first
+                && dirty.contains(&first)
+            {
+                readers.remove(&first);
+            }
+            readers.first.is_some()
         });
         self.changed_frames.get_mut().clear();
         self.changed_recipes.get_mut().clear();

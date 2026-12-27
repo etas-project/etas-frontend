@@ -46,8 +46,8 @@ fn node_count(snapshot: &CallableEnvironment) -> usize {
 /// Source positions belong to diagnostics and move independently of the site.
 #[derive(Default)]
 pub(super) struct CaptureSites {
-    keys: std::collections::HashMap<HirExprId, CodeFingerprint>,
-    expressions: std::collections::HashMap<CodeFingerprint, HirExprId>,
+    keys: rustc_hash::FxHashMap<HirExprId, CodeFingerprint>,
+    expressions: rustc_hash::FxHashMap<CodeFingerprint, HirExprId>,
 }
 
 impl EffectSemantics<'_> {
