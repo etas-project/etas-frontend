@@ -4,6 +4,8 @@ use etas_hir::{
 };
 use etas_std::StdRegistry;
 
+use crate::lower::std::selector_declaration_path;
+
 pub const TYPE_NAME: &str = "std.host.sandbox.SandboxProfile";
 
 pub(crate) fn is_selector_kind(kind: &crate::EffectActionArgKind) -> bool {
@@ -36,18 +38,6 @@ pub fn origin_symbol(hir: &HirProgram, mut symbol: SymbolId) -> Option<SymbolId>
     }
 }
 
-fn registry_path(registry: &StdRegistry, path: &[String]) -> Option<Vec<String>> {
-    let declaration = registry.lookup_qualified(path)?;
-    let key = registry.declaration_key(declaration.id)?;
-    Some(
-        key.module()
-            .iter()
-            .chain(key.declaration())
-            .cloned()
-            .collect(),
-    )
-}
-
 fn qualified_path(
     hir: &HirProgram,
     registry: &StdRegistry,
@@ -65,7 +55,7 @@ fn qualified_path(
         _ => hir.declaration_path(prefix)?,
     };
     segments.extend_from_slice(&partial.remaining);
-    registry_path(registry, &segments)
+    selector_declaration_path(registry, &segments)
 }
 
 pub fn declaration_path(
@@ -76,7 +66,7 @@ pub fn declaration_path(
     let origin = origin_symbol(hir, symbol)?;
     match &hir.symbols.get(origin)?.def {
         SymbolDef::ImportAlias { path, .. } => {
-            Some(registry_path(registry, path).unwrap_or_else(|| path.clone()))
+            Some(selector_declaration_path(registry, path).unwrap_or_else(|| path.clone()))
         }
         SymbolDef::TopLevelLet { initializer, .. } => {
             if let Some(HirExpr::Path(path)) = hir.exprs.get(*initializer) {

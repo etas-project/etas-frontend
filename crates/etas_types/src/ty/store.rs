@@ -449,10 +449,18 @@ impl TypePrefixIndex {
     }
 
     fn get(&self, store: &TypeStore, ty: &Type) -> Option<TypeId> {
+        self.lookup_or_hash(store, ty).ok()
+    }
+
+    // Solving a lambda row in place can make its local type equal to a frozen
+    // signature. Both materialization and checked lookup must pick the first ID.
+    // On a miss, return the local hash for insertion.
+    fn lookup_or_hash(&self, store: &TypeStore, ty: &Type) -> Result<TypeId, u64> {
         if let Some(id) = self.base.as_ref().and_then(|base| base.0.ids.get(ty)) {
-            return Some(*id);
+            return Ok(*id);
         }
-        self.local(store, ty, type_hash(ty))
+        let key = type_hash(ty);
+        self.local(store, ty, key).ok_or(key)
     }
 
     fn local(&self, store: &TypeStore, ty: &Type, key: u64) -> Option<TypeId> {
@@ -1083,14 +1091,10 @@ impl TypeInterner {
 
     pub fn intern(&mut self, ty: Type) -> TypeId {
         let ty = canonical_type(ty);
-        let key = type_hash(&ty);
-        if let Some(id) = self
-            .types
-            .local(&self.store, &ty, key)
-            .or_else(|| self.store.base.as_ref()?.0.ids.get(&ty).copied())
-        {
-            return id;
-        }
+        let key = match self.types.lookup_or_hash(&self.store, &ty) {
+            Ok(id) => return id,
+            Err(key) => key,
+        };
         let id = self.store.intern(ty);
         self.types.insert(&self.store, key, id);
         id
@@ -1268,6 +1272,35 @@ mod tests {
             TypeLookupIndex::for_checked(&store).get(&store, &Type::Array(array)),
             Some(nested)
         );
+    }
+
+    #[test]
+    fn solved_lambda_uses_the_same_callback_id_as_the_shared_signature() {
+        let mut signatures = TypeInterner::new();
+        let string = signatures.primitive(PrimitiveType::String);
+        let callback = |effects| {
+            Type::Function(crate::FlowType {
+                input: vec![string],
+                output: string,
+                effects: Some(effects),
+            })
+        };
+        let pure = crate::EffectRowRef {
+            effects: vec![],
+            tail: None,
+        };
+        let declared = signatures.intern(callback(pure.clone()));
+        let mut body = TypeStore::with_base(SharedTypeBase::new(signatures.into_store()));
+        let pending = crate::EffectRowRef::inferred_lambda(etas_hir::HirExprId(1));
+        let lambda = body.intern(callback(pending.clone()));
+        body.resolve_lambda_effect_rows(&HashMap::from([(pending.tail.unwrap(), pure.clone())]));
+        assert_eq!(body.get(lambda), body.get(declared));
+
+        let mut interner = TypeInterner::from_store(body);
+        let actual = interner.intern(callback(pure.clone()));
+        let lookup = TypeLookupIndex::for_checked(interner.store());
+        assert_eq!(actual, declared);
+        assert_eq!(lookup.get(interner.store(), &callback(pure)), Some(actual));
     }
 
     #[test]

@@ -380,7 +380,10 @@ fn static_resource_path_segments(
     if expected_kind.is_some_and(crate::sandbox_profile::is_selector_kind) {
         return crate::sandbox_profile::selector_path(ctx.hir, &ctx.std_registry, path);
     }
-    static_selector_path_segments(ctx.hir, path, Some)
+    // Spec signatures can be lowered before the action's selector kind is
+    // available. A re-export still denotes the original SDK declaration.
+    let segments = static_selector_path_segments(ctx.hir, path, Some)?;
+    Some(super::std::selector_declaration_path(&ctx.std_registry, &segments).unwrap_or(segments))
 }
 
 fn static_resource_path_from_type_ref(

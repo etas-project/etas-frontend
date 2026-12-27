@@ -1,6 +1,46 @@
 use etas_frontend::{Frontend, ModulePath, ProjectInput, SourceInput};
 
 #[test]
+fn generic_spec_method_and_handler_share_reexported_sandbox_identity() {
+    use etas_frontend::code::identity::{standard_definition_key, standard_package_key};
+    use etas_frontend::{CheckRequest, FrontendSession};
+    let registry = etas_std::standard_registry();
+    let sandbox = registry
+        .lookup_qualified(&["std", "host", "sandbox", "DefaultCommandSandbox"])
+        .unwrap();
+    let key = standard_definition_key(&registry, standard_package_key(&registry).unwrap(), sandbox)
+        .unwrap()
+        .unwrap();
+    let sandbox = sandbox.id;
+    let mut builder = etas_std::StdRegistryBuilder::from_registry(registry);
+    builder.bind_declaration(sandbox, key);
+    let command = builder.module(&["std", "command"], "Command facade");
+    builder
+        .re_export(command, "DefaultCommandSandbox", sandbox)
+        .unwrap();
+    let mut session = FrontendSession::with_std_registry(builder.finish().into());
+    let project = session.open_project(ProjectInput::single_source(SourceInput::anonymous(
+        r#"
+module app.main;
+import std.command.DefaultCommandSandbox;
+public effect Query { action execute() -> i32; }
+public spec Runner {
+    flow run(self) -> i32 ![Command::run<DefaultCommandSandbox>];
+}
+public flow bind<R ~ Runner>(runner: R) -> ![Query => Command::run<DefaultCommandSandbox>] ![] {
+    return handler { Query::execute() => runner.run(); };
+}
+public flow main(args: Array<string>) -> i32 { return 0; }
+"#,
+    )));
+    let output = session
+        .check(project, CheckRequest::one_shot())
+        .unwrap()
+        .output;
+    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+}
+
+#[test]
 fn unused_grouped_imports_do_not_change_generic_spec_method_summaries() {
     let helper = include_str!("fixtures/method_resolution/import_layout/helper.es");
     let library = include_str!("fixtures/method_resolution/import_layout/library.es");

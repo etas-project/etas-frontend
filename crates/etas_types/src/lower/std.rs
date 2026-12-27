@@ -12,6 +12,21 @@ use crate::{
     pipeline::context::TypePipelineContext,
 };
 
+pub(crate) fn selector_declaration_path(
+    registry: &StdRegistry,
+    path: &[String],
+) -> Option<Vec<String>> {
+    let declaration = registry.lookup_qualified(path)?;
+    let key = registry.declaration_key(declaration.id)?;
+    Some(
+        key.module()
+            .iter()
+            .chain(key.declaration())
+            .cloned()
+            .collect(),
+    )
+}
+
 pub fn lower_std_decl(
     ctx: &mut TypePipelineContext<'_>,
     registry: &StdRegistry,
