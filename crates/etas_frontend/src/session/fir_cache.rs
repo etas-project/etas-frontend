@@ -185,7 +185,7 @@ pub(super) fn revision_environment(
     registry: &etas_std::StdRegistry,
 ) -> Option<Fingerprint> {
     let identity = (
-        "etas.frontend.fir-entry.v6",
+        "etas.frontend.fir-entry.v7",
         crate::artifact::FRONTEND_COMPILER_VERSION,
         frontend_std_version(registry),
         input.options.canonical_options_fingerprint(),

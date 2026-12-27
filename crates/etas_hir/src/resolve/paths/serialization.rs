@@ -19,10 +19,11 @@ impl Serialize for Names<'_> {
     }
 }
 
-#[derive(Serialize)]
+// Keep the HIR contract independent of syntax-only fields such as Path::member.
+#[derive(Serialize, Deserialize)]
 #[serde(rename = "Path")]
-struct SyntaxPath<'a> {
-    segments: Names<'a>,
+struct SyntaxPath<T> {
+    segments: T,
     span: Span,
 }
 
@@ -30,7 +31,13 @@ impl Serialize for ResolvedPath {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         let mut output = serializer.serialize_struct("ResolvedPath", 4)?;
         if let Some(path) = self.segments.authored() {
-            output.serialize_field("syntax_path", path)?;
+            output.serialize_field(
+                "syntax_path",
+                &SyntaxPath {
+                    segments: &path.segments,
+                    span: path.span,
+                },
+            )?;
         } else {
             output.serialize_field(
                 "syntax_path",
@@ -52,14 +59,18 @@ impl<'de> Deserialize<'de> for ResolvedPath {
         #[derive(Deserialize)]
         #[serde(rename = "ResolvedPath")]
         struct Stored {
-            syntax_path: ast::Path,
+            syntax_path: SyntaxPath<Vec<ast::Name>>,
             segments: Vec<PathSegment>,
             resolution: ResolveResult,
             span: Span,
         }
         let value = Stored::deserialize(deserializer)?;
         Ok(Self::new(
-            &value.syntax_path,
+            &ast::Path {
+                segments: value.syntax_path.segments,
+                span: value.syntax_path.span,
+                member: false,
+            },
             value.segments,
             value.resolution,
             value.span,
@@ -76,7 +87,7 @@ mod tests {
     fn compact_paths_preserve_legacy_wire_and_authored_namespace_names() {
         #[derive(Serialize, Deserialize)]
         struct LegacyPath {
-            syntax_path: ast::Path,
+            syntax_path: SyntaxPath<Vec<ast::Name>>,
             segments: Vec<PathSegment>,
             resolution: ResolveResult,
             span: Span,
@@ -92,7 +103,10 @@ mod tests {
         };
         for names in [vec!["widget"], vec!["company", "widget"], vec!["candidate"]] {
             let legacy = LegacyPath {
-                syntax_path: syntax.clone(),
+                syntax_path: SyntaxPath {
+                    segments: syntax.segments.clone(),
+                    span,
+                },
                 segments: names
                     .iter()
                     .map(|name| PathSegment {
