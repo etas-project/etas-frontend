@@ -9,6 +9,11 @@ pub(super) use etas_types::sandbox_profile::{
 };
 pub(super) const HANDLE: &str = "std.host.command.PtyHandle";
 pub(super) const START: &str = "std.effects.Command.start_pty";
+pub(super) const RECONNECT: &str = "std.effects.Command.reconnect_pty";
+
+fn acquires_handle(action: &str) -> bool {
+    matches!(action, "start_pty" | "reconnect_pty")
+}
 
 /// Recover the source constraint independently of the inferred request. A
 /// dynamic formal can have an unknown origin even with an explicit selector.
@@ -46,7 +51,7 @@ pub(super) fn payload_argument(args: &[HirArg], index: usize, name: &str) -> Opt
         })
 }
 
-pub(super) fn start_profile(
+pub(super) fn acquisition_profile(
     hir: &HirProgram,
     types: &TypeOutput,
     registry: &StdRegistry,
@@ -75,30 +80,33 @@ pub(super) fn start_profile(
                         source_path.split_at(source_path.len().checked_sub(1)?)
                     }
                 };
-            if module != ["std", "host", "command"] || declaration != ["start_pty"] {
+            if module != ["std", "host", "command"]
+                || !matches!(declaration, [name] if acquires_handle(name))
+            {
                 return None;
             }
             args
         }
-        HirExpr::Perform { action, args, .. } if action.action == "start_pty" => {
+        HirExpr::Perform { action, args, .. } if acquires_handle(&action.action) => {
             let ResolveResult::Resolved(action_symbol) = action.action_symbol else {
                 return None;
             };
             let action_symbol = hir.canonical_source_symbol(action_symbol)?;
-            let is_start = if let Some(selected) = hir.standard_action_targets.get(&action_symbol) {
-                registry.symbol(*selected)?.qualified_path
-                    == ["std", "effects", "Command", "start_pty"]
-            } else {
-                let SymbolDef::EffectAction {
-                    owner_effect: Some(owner),
-                    ..
-                } = hir.symbols.get(action_symbol)?.def
-                else {
-                    return None;
+            let is_acquisition =
+                if let Some(selected) = hir.standard_action_targets.get(&action_symbol) {
+                    registry.symbol(*selected)?.qualified_path
+                        == ["std", "effects", "Command", action.action.as_str()]
+                } else {
+                    let SymbolDef::EffectAction {
+                        owner_effect: Some(owner),
+                        ..
+                    } = hir.symbols.get(action_symbol)?.def
+                    else {
+                        return None;
+                    };
+                    hir.declaration_path(owner)? == ["std", "effects", "Command"]
                 };
-                hir.declaration_path(owner)? == ["std", "effects", "Command"]
-            };
-            if !is_start {
+            if !is_acquisition {
                 return None;
             }
             args

@@ -58,7 +58,7 @@ impl AliasOracle for MemoryOracle<'_> {
     }
 
     fn result_provenance_input(&self, expr: HirExprId) -> Option<HirExprId> {
-        super::super::pty::start_profile(self.hir, self.types, self.registry, expr)
+        super::super::pty::acquisition_profile(self.hir, self.types, self.registry, expr)
     }
 
     fn symbol_target(&self, symbol: SymbolId) -> Option<AliasTarget> {

@@ -12,6 +12,7 @@ impl EffectSemantics<'_> {
         let signature = self.registry.action_signature(action)?;
         let path = match signature.name.as_str() {
             "start_pty" => pty::START,
+            "reconnect_pty" => pty::RECONNECT,
             "read_pty" => "std.effects.Command.read_pty",
             "write_pty" => "std.effects.Command.write_pty",
             "resize_pty" => "std.effects.Command.resize_pty",
@@ -36,7 +37,7 @@ impl EffectSemantics<'_> {
         let [selector] = &mut instance.args[..] else {
             return Err("terminal action requires one sandbox profile selector");
         };
-        let (index, name) = if action == pty::START {
+        let (index, name) = if matches!(action, pty::START | pty::RECONNECT) {
             (1, "sandbox")
         } else {
             (0, "handle")
@@ -99,8 +100,8 @@ impl EffectSemantics<'_> {
         }) else {
             return Ok(summary);
         };
-        let input = if name == pty::START {
-            pty::start_profile(self.hir, self.types, self.std_registry, call)
+        let input = if matches!(name, pty::START | pty::RECONNECT) {
+            pty::acquisition_profile(self.hir, self.types, self.std_registry, call)
         } else {
             self.pty_method_receiver(call, name)
         };

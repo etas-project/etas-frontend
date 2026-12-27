@@ -1019,7 +1019,7 @@ let TopAlias = Local;
 flow pty_known(command: Command, size: PtySize) -> unit ![Error<PtyError>] {
     let profile = TopAlias;
     let original = start_pty(command, profile, size);
-    var session = original;
+    var session = reconnect_pty(original.id(), profile);
     let alias = session;
     alias.resize(size);
     perform std.effects.Command::stop_pty(alias);
@@ -1047,7 +1047,7 @@ flow pty_unknown(session: PtyHandle) -> unit ![Error<PtyError>] {
     let profile = ["std", "host", "sandbox", "DefaultCommandSandbox"];
     let concrete = EffectArgRef::Path(profile.map(String::from).to_vec());
     for (name, expected, count, defaults) in [
-        ("pty_known", &concrete, 3, 3),
+        ("pty_known", &concrete, 4, 4),
         ("pty_handled", &concrete, 2, 1),
         ("pty_unknown", &EffectArgRef::Wildcard, 1, 1),
     ] {
