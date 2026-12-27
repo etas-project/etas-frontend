@@ -1,6 +1,6 @@
 use etas_hir::{
     ExprView, HirExpr, HirExprId, HirItem, HirItemId, HirVisitor, ResolveResult, SymbolDef,
-    SymbolId, walk_expr, walk_expr_tree, walk_item,
+    SymbolId, walk_body, walk_expr, walk_expr_tree, walk_item,
 };
 use std::collections::{BTreeSet, HashSet};
 
@@ -346,14 +346,16 @@ impl crate::CheckedProgramData {
         self.checked_callable_reachability(CheckedCallableRoot::Item(entry))
     }
 
-    /// Direct checked references, including defaults, methods and implicit packs.
-    /// Without an item, visit the expressions kept with shared SDK declarations.
+    /// Collect evaluations owned by one declaration separately from its body.
+    /// An omitted argument at a call site still contributes the actual default
+    /// and its checked dispatch dependencies to that caller.
     pub(crate) fn direct_checked_dependencies(
         &self,
-        item: Option<HirItemId>,
+        item: HirItemId,
+        declaration: bool,
     ) -> Result<BTreeSet<HirItemId>, CheckedReachabilityError> {
         let mut pending = Vec::new();
-        if let Some(method) = item.and_then(|item| self.types.agent_default_method(item)) {
+        if !declaration && let Some(method) = self.types.agent_default_method(item) {
             pending.push(method.body);
         }
         let mut defaults_seen = HashSet::new();
@@ -367,24 +369,44 @@ impl crate::CheckedProgramData {
             defaults_seen: &mut defaults_seen,
         };
         let view = self.hir.view();
-        if let Some(item) = item {
-            walk_item(&view, item, &mut visitor);
-            for annotation in self.hir.execution_annotations(item) {
-                for argument in &annotation.args {
-                    let value = match argument {
-                        etas_hir::HirAnnotationArg::Positional { value, .. }
-                        | etas_hir::HirAnnotationArg::Named { value, .. } => *value,
-                    };
-                    walk_expr_tree(&view, value, &mut visitor);
+        let index = self.hir.index();
+        for &body in index.item_bodies.get(&item).into_iter().flatten() {
+            if super::CheckedSemanticDependencies::declaration_expression(body.kind) == declaration
+            {
+                if declaration {
+                    for &expr in index.body_exprs.get(&body).into_iter().flatten() {
+                        walk_expr_tree(&view, expr, &mut visitor);
+                    }
+                } else {
+                    walk_body(&view, body, &mut visitor);
                 }
-            }
-        } else {
-            for expression in super::CheckedSemanticDependencies::shared_expressions(&self.hir) {
-                walk_expr_tree(&view, expression, &mut visitor);
             }
         }
         if let Some(error) = visitor.error {
             return Err(error);
+        }
+        if !declaration {
+            // Methods can inherit their Agent's @tools. Load the defining
+            // owner so the original annotation and its checked facts survive.
+            for annotation in self.hir.execution_annotations(item) {
+                for argument in &annotation.args {
+                    let (etas_hir::HirAnnotationArg::Positional { value, .. }
+                    | etas_hir::HirAnnotationArg::Named { value, .. }) = argument;
+                    if let Some(&owner) = index.expr_item.get(value)
+                        && owner != item
+                    {
+                        pending.push(owner);
+                    }
+                }
+            }
+        }
+        for parameter in defaults_seen {
+            if let Some(SymbolDef::Param { owner, .. }) =
+                self.symbols.get(parameter).map(|s| &s.def)
+                && *owner != item
+            {
+                pending.push(*owner);
+            }
         }
         Ok(pending.into_iter().collect())
     }

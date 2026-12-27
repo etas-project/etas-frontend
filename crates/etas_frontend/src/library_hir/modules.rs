@@ -46,7 +46,10 @@ impl LibraryHirImage {
             .filter(|(_, item)| {
                 matches!(
                     item,
-                    HirItem::Flow(_) | HirItem::Tool(_) | HirItem::Agent(_)
+                    HirItem::Flow(_)
+                        | HirItem::Tool(_)
+                        | HirItem::Agent(_)
+                        | HirItem::TopLevelLet(_)
                 )
             })
             .filter_map(|(root, _)| {
@@ -90,30 +93,40 @@ impl LibraryHirImage {
     fn retained_nodes(&self, definitions: &BTreeSet<HirItemId>, revision: &HirRevision) -> Nodes {
         let view = revision.view();
         let mut nodes = Nodes::default();
-        for (item, declaration) in self.program.items.iter() {
-            if definitions.contains(&item)
-                || !matches!(
-                    declaration,
-                    HirItem::Flow(_)
-                        | HirItem::Tool(_)
-                        | HirItem::Agent(_)
-                        | HirItem::TopLevelLet(_)
-                        | HirItem::Impl(_)
-                )
-            {
-                walk_item(&view, item, &mut nodes);
-            }
+        for &item in definitions {
+            walk_item(&view, item, &mut nodes);
         }
-        // Attributes and default expressions belong to the shared declarations.
-        for expression in CheckedSemanticDependencies::shared_expressions(&self.program) {
-            walk_expr_tree(&view, expression, &mut nodes);
+        // Field attributes are embedded in the public record type and cannot
+        // be detached from it. Keep their syntax, but follow references only
+        // when the type owner enters the executable closure.
+        let index = revision.index();
+        for (body, expressions) in &index.body_exprs {
+            if matches!(body.kind, HirBodyKind::FieldAnnotation { .. })
+                || definitions.contains(&body.item)
+                    && CheckedSemanticDependencies::declaration_expression(body.kind)
+            {
+                for &expression in expressions {
+                    walk_expr_tree(&view, expression, &mut nodes);
+                }
+            }
         }
         nodes
     }
 
     fn retain_program(&mut self, definitions: &BTreeSet<HirItemId>, nodes: &Nodes) {
         Arc::make_mut(&mut self.kernels).retain(|id, _| definitions.contains(id));
+        self.parameter_defaults
+            .retain(|_, unit| definitions.contains(&unit.owner));
         let program = Arc::make_mut(&mut self.program);
+        program
+            .item_annotations
+            .retain(|owner, _| definitions.contains(owner));
+        program
+            .parameter_defaults
+            .retain(|_, expr| nodes.expressions.contains(expr));
+        program
+            .parameter_injections
+            .retain(|parameter| program.parameter_defaults.contains_key(parameter));
         for (item, declaration) in program.items.iter_mut() {
             if definitions.contains(&item) {
                 continue;

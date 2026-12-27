@@ -23,13 +23,13 @@ pub struct LibraryObjectIndex {
 }
 impl LibraryObjectIndex {
     pub fn encode(&self) -> Result<Vec<u8>, LibraryHirImageError> {
-        let mut bytes = b"ETASOBJ2".to_vec();
+        let mut bytes = b"ETASOBJ3".to_vec();
         bytes.extend(encode_prepared_value(self)?);
         Ok(bytes)
     }
     pub fn decode(bytes: &[u8]) -> Result<Self, LibraryHirImageError> {
         let payload = bytes
-            .strip_prefix(b"ETASOBJ2")
+            .strip_prefix(b"ETASOBJ3")
             .ok_or_else(|| error("incompatible checked object index"))?;
         let index: Self = decode_prepared_value(payload)?;
         if index.compiler_version != crate::FRONTEND_COMPILER_VERSION {
@@ -99,6 +99,11 @@ impl Serialize for BodyBytes {
 #[derive(Default, Serialize, Deserialize)]
 struct ModuleBodies {
     kernel: Option<crate::kernels::ArithmeticBody>,
+    annotations: Vec<HirAnnotation>,
+    defaults: BTreeMap<
+        etas_code::descriptor::ParameterDefaultInfo,
+        crate::code::parameter_defaults::ParameterDefaultUnit,
+    >,
     bodies: BTreeMap<HirItemId, Body>,
     exprs: Vec<(HirExprId, HirExpr)>,
     blocks: Vec<(HirBlockId, HirBlock)>,
@@ -228,6 +233,16 @@ impl LibraryHirImage {
             .keys()
             .map(|id| (*id, ModuleBodies::default()))
             .collect::<BTreeMap<_, _>>();
+        for (owner, annotations) in &self.program.item_annotations {
+            parts.get_mut(owner).unwrap().annotations = annotations.clone();
+        }
+        for (info, unit) in &self.parameter_defaults {
+            parts
+                .get_mut(&unit.owner)
+                .unwrap()
+                .defaults
+                .insert(info.clone(), unit.clone());
+        }
         for (id, kernel) in self.kernels.iter() {
             parts.get_mut(id).expect("kernel owning definition").kernel = Some(kernel.clone());
         }
@@ -577,6 +592,18 @@ impl LibraryHirImage {
                     continue;
                 }
                 let body: ModuleBodies = decode_prepared_value(payload)?;
+                if !body.annotations.is_empty() {
+                    program.item_annotations.insert(item, body.annotations);
+                }
+                for (info, unit) in body.defaults {
+                    program
+                        .parameter_defaults
+                        .insert(unit.parameter, unit.expression);
+                    if info.injected {
+                        program.parameter_injections.insert(unit.parameter);
+                    }
+                    image.parameter_defaults.insert(info, unit);
+                }
                 if let Some(kernel) = body.kernel {
                     Arc::make_mut(&mut image.kernels).insert(item, kernel);
                 }
