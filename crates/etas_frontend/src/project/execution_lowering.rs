@@ -296,18 +296,27 @@ impl<'revision> CheckedCompilation<'revision> {
 
     /// Called only after freezing tool identities and reflection. Shared
     /// projects, IDE snapshots and interpreter inputs remain unchanged.
-    pub fn release_workspaces(project: &mut CheckedProgram) -> Result<(), String> {
+    pub fn prepare_owned(mut project: CheckedProgram) -> Result<CheckedProgram, String> {
+        Self::release_workspaces(&mut project)?;
+        Ok(project)
+    }
+
+    fn release_workspaces(project: &mut CheckedProgram) -> Result<(), String> {
         use std::sync::Arc;
         if Arc::strong_count(project) != 1 {
             return Ok(());
         }
         let data = Arc::make_mut(project);
-        data.prepare_for_fir();
+        let _release = etas_utils::compiler_memory::stage("frontend.release_lowering_inputs");
+        data.toolchain_base = None;
+        crate::code::definition::DefinitionCatalogCache::handoff_for_fir(data, |bindings| {
+            if bindings.is_empty() {
+                return Ok(());
+            }
+            Arc::make_mut(bindings).freeze_for_fir()
+        })?;
         data.semantic_dependencies = Default::default();
         data.cpu_parallel = Default::default();
-        if !data.foreign_type_bindings.is_empty() {
-            Arc::make_mut(&mut data.foreign_type_bindings).freeze_for_fir()?;
-        }
         if let Some(sdk) = data.standard_library.as_mut().and_then(Arc::get_mut) {
             Self::release_workspaces(&mut sdk.program)?;
         }

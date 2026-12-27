@@ -428,7 +428,9 @@ fn link_library(context: &ProjectContext, data: &mut CheckedProgramData) -> Resu
     }
     if let Some(library) = data.standard_library.clone() {
         let _link = etas_utils::compiler_memory::stage("sdk.link");
-        if !context.for_fir {
+        // Reflection freezes before lowering. Its object budget discounts
+        // allocations shared with the installed toolchain revision.
+        if !context.for_fir || !data.checked_reflections().is_empty() {
             data.toolchain_base = Some(
                 library
                     .program

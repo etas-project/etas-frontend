@@ -171,7 +171,10 @@ impl DefinitionCatalogCache {
     /// FIR discards parsed sources, reverse syntax maps and solver scratch
     /// data. None participate in a checked descriptor once origins are frozen.
     /// Drop the weak keys first so they don't prevent exclusive reclamation.
-    pub(crate) fn handoff_for_fir(checked: &mut CheckedProgramData) {
+    pub(crate) fn handoff_for_fir<T>(
+        checked: &mut CheckedProgramData,
+        freeze: impl FnOnce(&mut Arc<super::ForeignTypeBindings>) -> T,
+    ) -> T {
         let mut current = Some(checked.definition_catalog_cache.as_ref());
         let mut retained = None;
         while let Some(cache) = current {
@@ -187,6 +190,9 @@ impl DefinitionCatalogCache {
         checked.definition_catalog_cache = Self::invalidated("fir_handoff");
         checked.release_parsed_sources();
         checked.release_inference_for_fir(false);
+        // Freeze the same checked identities between the old and new weak
+        // owner keys. A later Arc::make_mut would invalidate the fresh key.
+        let result = freeze(&mut checked.foreign_type_bindings);
         if let Some((execution, revision, data)) = retained {
             let _ = checked.definition_catalog_cache.entry.set(Entry {
                 execution,
@@ -197,6 +203,7 @@ impl DefinitionCatalogCache {
                 owner: Owner::new(checked),
             });
         }
+        result
     }
 }
 
