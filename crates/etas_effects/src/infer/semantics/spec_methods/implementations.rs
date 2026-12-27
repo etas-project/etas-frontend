@@ -277,10 +277,25 @@ impl EffectSemantics<'_> {
             value,
             environment,
         };
-        self.dependencies.revisit_current();
+        // A static method's materialization root travels with the reader.
+        // Keep dynamic captures on the ordinary refinement path.
+        let stable = graph
+            .checked_body()
+            .is_some_and(|node| node.parameter_bindings.is_empty())
+            && environment.is_none_or(|id| {
+                self.callable_environments
+                    .borrow()
+                    .get(&id)
+                    .is_some_and(|frame| {
+                        frame.parameters.values().all(|origins| origins.is_empty())
+                    })
+            });
+        if !stable {
+            self.dependencies.revisit_current("dynamic_method");
+        }
         self.discovered_external_method_sources
             .borrow_mut()
-            .insert(source);
+            .insert((self.dependencies.reader(), source));
         Ok(LatentSource::Metadata(source))
     }
 }

@@ -267,11 +267,18 @@ impl EffectDelta {
             &old.external_parameter_projections,
             &new.external_parameter_projections,
         ) {
+            // An external projection has a content-derived ID. Interning
+            // publishes it immediately, so consumers that already saw the
+            // projection need no second transfer for this insertion.
             diff!(
                 self.facts,
                 old.external_parameter_projections,
                 new.external_parameter_projections,
-                |id| InputFact::ExternalProjection(*id)
+                |id| if old.external_parameter_projections.contains_key(id) {
+                    InputFact::ExternalProjection(*id)
+                } else {
+                    InputFact::MissingExternalProjection(*id)
+                }
             );
         }
         if !Arc::ptr_eq(&old.method_evidence, &new.method_evidence)

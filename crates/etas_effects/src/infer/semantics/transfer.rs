@@ -1,3 +1,4 @@
+use super::callable_summary::CacheClear;
 use std::sync::Arc;
 
 use super::engine::EffectSemantics;
@@ -39,7 +40,9 @@ impl HirAnalysisSemantics for EffectSemantics<'_> {
             equation.finish_exits(&mut state.exits);
         });
         equation.finish_facts(&mut self.inputs);
-        self.callable_summaries.get_mut().invalidate();
+        self.callable_summaries
+            .get_mut()
+            .invalidate(CacheClear::Loop);
         control
     }
 

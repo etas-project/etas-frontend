@@ -65,9 +65,13 @@ impl EffectSemantics<'_> {
     ) -> Option<(crate::ParameterCallTarget, Vec<Step>)> {
         match target {
             crate::ParameterCallTarget::ExternalProjection(id) => {
-                self.dependencies.read(InputFact::ExternalProjection(id));
                 let projections = self.external_parameter_projections.borrow();
-                let projection = projections.get(&id)?;
+                let Some(projection) = projections.get(&id) else {
+                    self.dependencies
+                        .read(InputFact::MissingExternalProjection(id));
+                    return None;
+                };
+                self.dependencies.read(InputFact::ExternalProjection(id));
                 Some((projection.root, projection.path.clone()))
             }
             crate::ParameterCallTarget::Projection(id) => {
@@ -125,7 +129,6 @@ impl EffectSemantics<'_> {
             paths.insert(path.clone(), id);
             id
         };
-        self.dependencies.read(InputFact::ExternalProjection(id));
         let mut projections = self.external_parameter_projections.borrow_mut();
         if !projections.contains_key(&id) {
             let nodes = self
@@ -140,6 +143,7 @@ impl EffectSemantics<'_> {
             std::sync::Arc::make_mut(&mut projections)
                 .insert(id, crate::facts::ExternalParameterProjection { root, path });
         }
+        self.dependencies.read(InputFact::ExternalProjection(id));
         Some(crate::ParameterCallTarget::ExternalProjection(id))
     }
 

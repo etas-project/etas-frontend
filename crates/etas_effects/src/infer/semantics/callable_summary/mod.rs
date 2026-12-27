@@ -1,4 +1,6 @@
 mod materialize;
+mod metrics;
+pub(super) use metrics::CacheClear;
 mod prepare;
 mod solve;
 #[cfg(test)]
@@ -49,12 +51,27 @@ pub(super) enum CallableSummaryMode {
 #[derive(Default)]
 pub(crate) struct CallableSummaryCache {
     summaries: HashMap<CallableSummaryKey, EffectSummary>,
+    pub(crate) metrics: metrics::Metrics,
+    pub(super) methods: HashMap<super::metadata_callable::MethodKey, EffectSummary>,
     pub interruption: Option<etas_utils::PipelineInterruption>,
 }
 
 impl CallableSummaryCache {
-    pub fn invalidate(&mut self) {
-        self.summaries.clear();
+    pub(super) fn invalidate(&mut self, reason: CacheClear) {
+        if !self.summaries.is_empty() {
+            self.metrics.clear(reason);
+            self.summaries.clear();
+        }
+    }
+
+    pub(crate) fn publish(&self, round: &mut crate::pipeline::EffectRound) {
+        self.metrics.publish(round);
+        round.method_core_entries += self.methods.len();
+    }
+
+    pub(crate) fn next_sweep(&mut self) -> Self {
+        self.invalidate(CacheClear::Sweep);
+        std::mem::take(self)
     }
 }
 

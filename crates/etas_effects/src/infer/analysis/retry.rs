@@ -55,6 +55,7 @@ impl Retry {
             &solved.call_graph,
             &HashSet::new(),
             &solved.convergence,
+            None,
         );
         // Recreate frames, projections and late-bound targets in their
         // original solve order. Their IDs can be local to one solver sweep.

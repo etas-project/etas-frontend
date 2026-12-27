@@ -7,7 +7,7 @@ use etas_utils::{
     PreservedArtifacts,
 };
 
-use crate::infer::analysis::{EffectAnalysisInput, run_effect_analysis};
+use crate::infer::analysis::EffectAnalysisInput;
 use crate::infer::unit::collect::EffectUnitCollector;
 use crate::{
     DependencyEffectMetadata, EffectPipelineError, EffectRegistry, EffectStage, EffectUnit,

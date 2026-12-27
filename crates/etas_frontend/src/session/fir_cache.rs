@@ -15,34 +15,59 @@ use crate::artifact::{FrontendArtifactKey, FrontendArtifactKind, frontend_std_ve
 use crate::passes::artifacts::TYPE_OUTPUT;
 use crate::{BODY_UNIT_KIND, ParsedSource, ProjectContext, ProjectInput, SourceFile, UnitId};
 
-// Keep the low-memory streaming path for large applications. Charge the
-// source before decoding anything, and cap the emitted image independently.
-const SOURCE_BUDGET: usize = 128 * 1024;
-pub(super) const SNAPSHOT_BUDGET: usize = 8 * 1024 * 1024;
+mod positions;
+mod slots;
+mod snapshot;
+pub(super) use positions::Positions;
+pub(super) use slots::Slot;
+pub(super) use snapshot::EFFECT_BUDGET;
+pub use snapshot::FirSnapshot;
+use snapshot::{Block, PARSE_BUDGET, Segment, TYPE_BUDGET};
+
+pub(super) const SNAPSHOT_BUDGET: usize = 8 << 20;
 type Fingerprint = [u8; 32];
 
-// Parse trees and type deltas have separate reference namespaces. A hit can
-// copy its encoded bytes verbatim, even if earlier records have changed.
-#[derive(Serialize, Deserialize)]
-struct Snapshot<Bytes> {
-    key: Fingerprint,
-    effects: Option<Bytes>,
-    sources: Vec<(SourceId, Fingerprint, Bytes)>,
-    bodies: Vec<(UnitId, Fingerprint, Bytes)>,
+#[derive(Clone, Copy)]
+pub(crate) struct EffectRecord<'a> {
+    key: &'a [u8],
+    facts: &'a [u8],
+    positions: &'a snapshot::Layer,
+    slots: &'a snapshot::Layer,
+    profile: &'a ProfileHandle,
 }
 
-struct Record(Vec<u8>);
-pub(super) struct RecordRef<'a>(pub &'a [u8]);
-impl Serialize for RecordRef<'_> {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_bytes(self.0)
+impl<'a> EffectRecord<'a> {
+    pub fn decode_key<T: Deserialize<'a>>(&self) -> Option<T> {
+        self.read("key", self.key)
+    }
+
+    pub fn decode_facts<T: Deserialize<'a>>(&self) -> Option<T> {
+        self.read("facts", self.facts)
+    }
+
+    fn read<T: Deserialize<'a>>(&self, kind: &str, bytes: &'a [u8]) -> Option<T> {
+        let Some(start) = self.profile.is_enabled().then(Instant::now) else {
+            return decode(bytes);
+        };
+        let value = decode(bytes);
+        self.profile.counter(
+            format!("frontend.cache.effect.{kind}.decode_ns"),
+            elapsed(Some(start)),
+        );
+        self.profile.counter(
+            format!("frontend.cache.effect.{kind}.decode_bytes"),
+            bytes.len() as u64,
+        );
+        value
     }
 }
 
-impl Serialize for Record {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        serializer.serialize_bytes(&self.0)
-    }
+pub(crate) struct EffectUpdate {
+    pub key: Vec<u8>,
+    pub positions: Option<Positions>,
+    pub(super) slots: Vec<Slot>,
+    /// A proof of replay keeps the previous immutable facts segment.
+    pub facts: Option<Vec<u8>>,
 }
 
 struct SnapshotBytes {
@@ -60,23 +85,17 @@ impl bincode::enc::write::Writer for SnapshotBytes {
     }
 }
 
-pub(super) fn encode(value: impl Serialize, limit: usize) -> Option<Vec<u8>> {
+fn encode_into(value: impl Serialize, buffer: &mut SnapshotBytes) -> bool {
     let _scope = TraceCodecScope::enter();
+    bincode::serde::encode_into_writer(value, buffer, bincode::config::standard()).is_ok()
+}
+
+pub(super) fn encode(value: impl Serialize, limit: usize) -> Option<Vec<u8>> {
     let mut buffer = SnapshotBytes {
         bytes: Vec::new(),
         limit,
     };
-    bincode::serde::encode_into_writer(value, &mut buffer, bincode::config::standard()).ok()?;
-    Some(buffer.bytes)
-}
-
-fn record(value: impl Serialize, cached: Option<Record>, remaining: &mut usize) -> Option<Record> {
-    let record = match cached {
-        Some(bytes) => bytes,
-        None => Record(encode(value, *remaining)?),
-    };
-    *remaining = remaining.checked_sub(record.0.len())?;
-    Some(record)
+    encode_into(value, &mut buffer).then_some(buffer.bytes)
 }
 
 #[derive(Default)]
@@ -84,6 +103,8 @@ struct Timings {
     profile: ProfileHandle,
     fingerprint_ns: u64,
     decode_ns: u64,
+    parse_bytes: u64,
+    type_bytes: u64,
     restore_ns: u64,
     encode_ns: u64,
 }
@@ -118,6 +139,10 @@ impl Timings {
 impl Drop for Timings {
     fn drop(&mut self) {
         if self.profile.is_enabled() {
+            self.profile
+                .counter("frontend.cache.parse.decode_bytes", self.parse_bytes);
+            self.profile
+                .counter("frontend.cache.type.decode_bytes", self.type_bytes);
             // Record decodes are nested in the restore intervals.
             self.profile
                 .counter("frontend.cache.fingerprint_ns", self.fingerprint_ns);
@@ -138,19 +163,19 @@ pub(crate) struct EntryCache {
     timings: Timings,
     sources: HashMap<SourceId, Fingerprint>,
     pub(super) parsed: HashMap<SourceId, ParsedSource>,
-    previous: HashMap<UnitId, (Fingerprint, Record)>,
+    previous: HashMap<UnitId, Block>,
     fingerprints: HashMap<UnitId, Fingerprint>,
-    reused_sources: HashMap<SourceId, Record>,
-    reused_bodies: HashMap<UnitId, Record>,
-    pub(crate) effects: Option<Vec<u8>>,
-    pub(crate) writer: Option<Arc<OnceLock<Vec<u8>>>>,
+    reused_sources: HashMap<SourceId, Block>,
+    reused_bodies: HashMap<UnitId, Block>,
+    snapshot: FirSnapshot,
+    pub(crate) writer: Option<Arc<OnceLock<FirSnapshot>>>,
 }
 
 impl ProjectInput {
-    /// Check before prefetching a previous snapshot, using the same source
-    /// budget as the one-shot FIR entry checker.
+    /// An entry with sources can use the revision cache. Individual encoded
+    /// records are admitted against their own layer's byte budget.
     pub fn supports_fir_snapshot(&self) -> bool {
-        self.sources.iter().map(|s| s.text.len()).sum::<usize>() <= SOURCE_BUDGET
+        !self.sources.is_empty()
     }
 }
 
@@ -160,7 +185,7 @@ pub(super) fn revision_environment(
     registry: &etas_std::StdRegistry,
 ) -> Option<Fingerprint> {
     let identity = (
-        "etas.frontend.fir-entry.v5",
+        "etas.frontend.fir-entry.v6",
         crate::artifact::FRONTEND_COMPILER_VERSION,
         frontend_std_version(registry),
         input.options.canonical_options_fingerprint(),
@@ -189,11 +214,12 @@ impl EntryCache {
     pub(super) fn prepare(
         input: &ProjectInput,
         registry: &etas_std::StdRegistry,
-        previous: Option<&[u8]>,
+        previous: Option<FirSnapshot>,
         persist: bool,
+        keep_parses: bool,
         profile: &ProfileHandle,
     ) -> Option<Self> {
-        if (!persist && previous.is_none()) || !input.supports_fir_snapshot() {
+        if !input.supports_fir_snapshot() || (!persist && previous.is_none()) {
             return None;
         }
         let mut timings = Timings {
@@ -202,11 +228,15 @@ impl EntryCache {
         };
         let start = timings.start();
         let key = revision_environment(input, registry)?;
-        let sources = input
-            .sources
-            .iter()
-            .map(|source| (source.id, *blake3::hash(source.text.as_bytes()).as_bytes()))
-            .collect();
+        let sources = if keep_parses {
+            input
+                .sources
+                .iter()
+                .map(|source| (source.id, blake3::hash(source.text.as_bytes()).into()))
+                .collect()
+        } else {
+            HashMap::new()
+        };
         timings.fingerprint_ns += elapsed(start);
         let mut cache = Self {
             key,
@@ -217,110 +247,152 @@ impl EntryCache {
             fingerprints: HashMap::new(),
             reused_sources: HashMap::new(),
             reused_bodies: HashMap::new(),
-            effects: None,
+            snapshot: previous
+                .filter(|snapshot| snapshot.key == key)
+                .unwrap_or_default(),
             writer: persist.then(Arc::default),
         };
-        if let Some(bytes) = previous.filter(|bytes| bytes.len() <= SNAPSHOT_BUDGET) {
-            let start = cache.timings.start();
-            cache.read(input, bytes);
-            cache.timings.restore_ns += elapsed(start);
-        }
-        (persist || !cache.parsed.is_empty() || cache.has_previous_bodies()).then_some(cache)
+        let start = cache.timings.start();
+        cache.read(input);
+        cache.timings.restore_ns += elapsed(start);
+        (persist
+            || !cache.parsed.is_empty()
+            || cache.has_previous_bodies()
+            || cache.snapshot.effects.is_some())
+        .then_some(cache)
     }
 
-    fn read(&mut self, input: &ProjectInput, bytes: &[u8]) {
-        let Some(snapshot) = self.timings.decode::<Snapshot<&[u8]>>(bytes) else {
-            return;
-        };
-        if snapshot.key != self.key {
-            return;
-        }
-        let sources = input
-            .sources
-            .iter()
-            .map(|source| (source.id, source))
-            .collect::<HashMap<_, _>>();
-        for (id, digest, bytes) in snapshot.sources {
-            if self.sources.get(&id) == Some(&digest)
-                && let Some(parse) = self
+    fn read(&mut self, input: &ProjectInput) {
+        if !self.snapshot.sources.entries.is_empty() {
+            let sources = input
+                .sources
+                .iter()
+                .map(|source| (source.id, source))
+                .collect::<HashMap<_, _>>();
+            for (id, block) in std::mem::take(&mut self.snapshot.sources.entries) {
+                let id = SourceId(id);
+                let Some((digest, bytes)) = self.snapshot.sources.get(block) else {
+                    continue;
+                };
+                if self.sources.get(&id) != Some(&digest) {
+                    continue;
+                }
+                self.timings.parse_bytes += bytes.len() as u64;
+                if let Some(parse) = self
                     .timings
                     .decode::<Arc<etas_syntax::Parse<etas_syntax::ast::Program>>>(bytes)
-                && parse.tokens.source == id
-            {
-                let source = SourceFile::from_input(sources[&id]).to_core_source_file();
-                self.parsed
-                    .insert(id, ParsedSource::from_parse(source, parse));
-                if self.writer.is_some() {
-                    self.reused_sources.insert(id, Record(bytes.to_vec()));
+                    && parse.tokens.source == id
+                {
+                    let source = SourceFile::from_input(sources[&id]).to_core_source_file();
+                    self.parsed
+                        .insert(id, ParsedSource::from_parse(source, parse));
+                    if self.writer.is_some() {
+                        self.reused_sources.insert(id, block);
+                    }
                 }
             }
         }
-        self.effects = snapshot.effects.map(<[u8]>::to_vec);
-        self.previous = snapshot
-            .bodies
+        self.previous = std::mem::take(&mut self.snapshot.bodies.entries)
             .into_iter()
-            .map(|(unit, digest, bytes)| (unit, (digest, Record(bytes.to_vec()))))
+            .map(|(unit, block)| (UnitId(unit), block))
             .collect();
+    }
+
+    pub(crate) fn effects(&self) -> Option<EffectRecord<'_>> {
+        let (key, facts) = self.snapshot.effects.as_ref()?;
+        Some(EffectRecord {
+            key: &key.bytes,
+            facts: &facts.bytes,
+            positions: &self.snapshot.positions,
+            slots: &self.snapshot.slots,
+            profile: &self.timings.profile,
+        })
     }
 
     /// Deltas still refer to the original signature base here. Capture them
     /// before the Effect pass retires the type workspace and links the SDK.
-    pub(crate) fn capture(mut self, context: &ProjectContext, effects: Option<Vec<u8>>) {
+    pub(crate) fn capture(mut self, context: &ProjectContext, effects: Option<EffectUpdate>) {
         let Some(writer) = self.writer.take() else {
             return;
         };
         let start = self.timings.start();
-        if let Some(bytes) = self.snapshot(context, effects) {
-            let _ = writer.set(bytes);
+        let mut sources = self.snapshot.sources.update(PARSE_BUDGET);
+        for source in &context.parsed_sources {
+            let id = source.source_file.id;
+            if let Some(&digest) = self.sources.get(&id) {
+                sources.record(id.0, digest, self.reused_sources.remove(&id), &source.parse);
+            }
         }
+        let mut bodies = self.snapshot.bodies.update(TYPE_BUDGET);
+        let mut ordered = context.type_body_outputs.iter().collect::<Vec<_>>();
+        ordered.sort_unstable_by_key(|(unit, _)| **unit);
+        for (unit, body) in ordered {
+            if let Some(&digest) = self.fingerprints.get(unit) {
+                bodies.record(unit.0, digest, self.reused_bodies.remove(unit), body);
+            }
+        }
+        let profile = &self.timings.profile;
+        let (effects, slots, positions) = effects
+            .and_then(|update| {
+                let encoded = update.key.len() + update.facts.as_ref().map_or(0, Vec::len);
+                let allocated =
+                    update.key.capacity() + update.facts.as_ref().map_or(0, Vec::capacity);
+                let (old_key, old_facts) = self.snapshot.effects.unzip();
+                let facts = match update.facts {
+                    Some(bytes) => Segment::new(bytes),
+                    None => old_facts?,
+                };
+                let remaining = EFFECT_BUDGET.checked_sub(update.key.len() + facts.bytes.len())?;
+                let slots = self.snapshot.slots.save_table(
+                    slots::pages(&update.slots),
+                    remaining,
+                    profile,
+                    "slots",
+                )?;
+                let remaining = remaining.checked_sub(slots.size())?;
+                let positions =
+                    self.snapshot
+                        .positions
+                        .save_positions(update.positions, remaining, profile)?;
+                profile.counter("frontend.cache.effect.encode_bytes", encoded as u64);
+                profile.counter(
+                    "frontend.cache.effect.reuse_bytes",
+                    (update.key.len() + facts.bytes.len() - encoded) as u64,
+                );
+                profile.counter(
+                    "frontend.cache.effect.buffer_capacity_bytes",
+                    allocated as u64,
+                );
+                let key = old_key
+                    .filter(|key| key.bytes == update.key)
+                    .unwrap_or_else(|| Segment::new(update.key));
+                Some((Some((key, facts)), slots, positions))
+            })
+            .unwrap_or_default();
+        let _ = writer.set(FirSnapshot {
+            key: self.key,
+            sources: sources.finish(profile, "parse"),
+            bodies: bodies.finish(profile, "type"),
+            slots,
+            positions,
+            effects,
+        });
         self.timings.encode_ns += elapsed(start);
     }
 
-    fn snapshot(&mut self, context: &ProjectContext, effects: Option<Vec<u8>>) -> Option<Vec<u8>> {
-        let mut remaining = SNAPSHOT_BUDGET;
-        let mut sources = Vec::with_capacity(context.parsed_sources.len());
-        for source in &context.parsed_sources {
-            let id = source.source_file.id;
-            let digest = *self.sources.get(&id)?;
-            let bytes = record(
-                &source.parse,
-                self.reused_sources.remove(&id),
-                &mut remaining,
-            )?;
-            sources.push((id, digest, bytes));
-        }
-        let mut bodies = Vec::with_capacity(context.type_body_outputs.len());
-        for (unit, body) in &context.type_body_outputs {
-            let Some(&digest) = self.fingerprints.get(unit) else {
-                continue;
-            };
-            let bytes = record(body, self.reused_bodies.remove(unit), &mut remaining)?;
-            bodies.push((*unit, digest, bytes));
-        }
-        bodies.sort_unstable_by_key(|(unit, ..)| *unit);
-        let mut snapshot = Snapshot {
-            key: self.key,
-            sources,
-            bodies,
-            effects: effects.filter(|v| v.len() <= remaining).map(Record),
-        };
-        encode(&snapshot, SNAPSHOT_BUDGET).or_else(|| {
-            snapshot.effects.take()?;
-            encode(&snapshot, SNAPSHOT_BUDGET)
-        })
-    }
-
     fn take_body(&mut self, context: &ProjectContext, unit: UnitId) -> Option<Arc<BodyTypeOutput>> {
-        let (digest, bytes) = self.previous.remove(&unit)?;
+        let block = self.previous.remove(&unit)?;
+        let (digest, bytes) = self.snapshot.bodies.get(block)?;
         if self.fingerprints.get(&unit) != Some(&digest) {
             return None;
         }
-        let body = self.timings.decode::<Arc<BodyTypeOutput>>(&bytes.0)?;
+        self.timings.type_bytes += bytes.len() as u64;
+        let body = self.timings.decode::<Arc<BodyTypeOutput>>(bytes)?;
         if !context.type_environment.as_ref()?.can_reuse(&body) {
             return None;
         }
         if self.writer.is_some() {
-            self.reused_bodies.insert(unit, bytes);
+            self.reused_bodies.insert(unit, block);
         }
         Some(body)
     }

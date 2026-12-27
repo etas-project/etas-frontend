@@ -29,11 +29,18 @@ pub fn run_effect_analysis<'a>(
         s.current.reused_provenance = input.memory_provenance.solved().is_some();
         resumed
     });
+    let imports = session
+        .as_deref_mut()
+        .map(|s| std::mem::take(&mut s.revision_imports))
+        .unwrap_or_default();
     let mut output = None;
+    let mut query_cache = Default::default();
+    let profiling = session.as_deref().is_some_and(|s| s.profile_queries);
     let analysis_units = std::sync::Arc::new(
         units
             .iter()
             .copied()
+            .chain(imports.keys().copied())
             .collect::<std::collections::BTreeSet<_>>(),
     );
     let started = Instant::now();
@@ -48,23 +55,58 @@ pub fn run_effect_analysis<'a>(
                 .map_err(EffectPipelineError::Interrupted)?;
         }
         let mut phase = Instant::now();
-        let mut semantics =
-            EffectSemantics::from_input(input.clone(), &indexes, type_queries.clone());
+        let mut semantics = EffectSemantics::from_input(
+            input.clone(),
+            &indexes,
+            type_queries.clone(),
+            std::mem::take(&mut query_cache),
+        );
         if let Some(session) = session.as_deref_mut() {
             session.current.indexes_ns += phase.elapsed().as_nanos() as u64;
         }
         phase = Instant::now();
         semantics.analysis_units = analysis_units.clone();
         semantics.query_control = control;
-        let first = previous.is_none();
+        semantics.callable_summaries.get_mut().metrics.enabled = profiling;
+        let first = previous.is_none() && imports.is_empty();
         let mut old_summaries = Default::default();
-        let cached = previous.take().map(|(prior, solved)| {
+        let mut cached = previous.take().map(|(prior, solved)| {
             old_summaries = semantics.reuse_clean(prior, &dirty);
             solved
         });
+        if cached.is_none() && !imports.is_empty() {
+            // Keep immutable boundary vertices in the graph so ordinary
+            // discovery and SCC checks run for every edited component.
+            use etas_hir_analysis::interprocedural::{
+                ComponentConvergence, SummarySolverResult, SummaryStore,
+            };
+            let mut call_graph = CallGraph::new();
+            let mut summaries = SummaryStore::new();
+            let mut convergence = Vec::new();
+            for (&unit, summary) in &imports {
+                call_graph.add_unit(unit);
+                summaries.insert(unit, summary.clone());
+                semantics.inputs.unit_effects.insert(unit, summary.clone());
+                convergence.push(ComponentConvergence {
+                    units: vec![unit],
+                    status: etas_utils::ConvergenceStatus::Converged,
+                    stats: etas_utils::FixpointStats {
+                        iterations: 0,
+                        changes: 0,
+                    },
+                });
+            }
+            dirty.extend(units.iter().filter_map(|u| u.owner()));
+            cached = Some(SummarySolverResult {
+                summaries,
+                call_graph,
+                convergence,
+                diagnostics: Vec::new(),
+            });
+        }
         let result = SummarySolver::default()
             .solve_partitioned(
-                units.iter().copied(),
+                units.iter().copied().chain(imports.keys().copied()),
                 &mut semantics,
                 cached,
                 |unit| first || unit.owner().is_some_and(|item| dirty.contains(&item)),
@@ -82,14 +124,20 @@ pub fn run_effect_analysis<'a>(
                         input, &indexes, semantics, graph, components, control, &mut stats,
                     )?;
                     if let Some(session) = session.as_deref_mut() {
-                        session.current.parallel_solve_ns += phase.elapsed().as_nanos() as u64;
+                        session.current.parallel_solve_ns +=
+                            phase.elapsed().as_nanos() as u64 - stats.serial_ns;
+                        session.current.serial_solve_ns += stats.serial_ns;
                         session.current.parallel_candidates += stats.candidates;
                         session.current.parallel_rejected_cost += stats.cost;
                         session.current.parallel_rejected_dependency += stats.dependency;
                         session.current.parallel_rejected_semantics += stats.semantics;
                         session.current.parallel_waves += stats.waves;
+                        session.current.parallel_pending_after_narrow += stats.pending_after_narrow;
+                        session.current.parallel_attempted += stats.attempted;
+                        session.current.parallel_rejected_isolation += stats.rejected;
+                        session.current.serial_ready_components += stats.serial_ready;
                         session.current.parallel_components +=
-                            batches.iter().map(|r| r.convergence.len()).sum::<usize>();
+                            stats.attempted - stats.rejected - stats.serial_ready;
                     }
                     phase = Instant::now();
                     Ok(batches)
@@ -100,6 +148,9 @@ pub fn run_effect_analysis<'a>(
             session.current.serial_solve_ns += phase.elapsed().as_nanos() as u64;
             session.current.sweeps += 1;
             for component in &result.convergence {
+                if component.units.iter().all(|u| imports.contains_key(u)) {
+                    continue;
+                }
                 if first
                     || component
                         .units
@@ -126,10 +177,12 @@ pub fn run_effect_analysis<'a>(
         }
         phase = Instant::now();
         let delta = super::delta::EffectDelta::publish(input, &semantics, old_summaries);
+        let mut causes = profiling.then(super::dependencies::Causes::default);
         let stable_inputs = delta.changed_inputs() == 0;
         let only_origins = delta.only_value_origins();
         if let Some(session) = session.as_deref_mut() {
             session.current.changed_facts += delta.changed_inputs() + delta.summaries.len();
+            delta.record_outcomes(input.hir, &mut session.current);
         }
         // No changed input and no summary notification can affect this sweep.
         // In particular, do not rebuild the invalidation closure at convergence.
@@ -142,6 +195,7 @@ pub fn run_effect_analysis<'a>(
                 &result.call_graph,
                 &dirty,
                 &result.convergence,
+                causes.as_mut(),
             );
             dirty = next_dirty;
             pending
@@ -159,12 +213,21 @@ pub fn run_effect_analysis<'a>(
             semantics.call_results = input.call_results.clone();
             phase = Instant::now();
             if let Some(session) = session.as_deref_mut() {
+                if session.save_revision || session.checking_slice {
+                    session.revision_barriers = semantics
+                        .dependencies
+                        .revision_barriers(input.hir, &result.call_graph);
+                }
                 session.retry =
                     super::retry::Retry::capture(&mut semantics, input, &initial, units, &result);
             }
             input.callable_environments = Default::default();
             semantics.inputs.inferred_parameter_effects = (*input.parameter_effects).clone();
-            let materialized = output_from_result(semantics, result);
+            let materialized = output_from_result(
+                semantics,
+                result,
+                session.as_deref_mut().map(|s| &mut s.current),
+            );
             if let Some(session) = session.as_deref_mut() {
                 session.current.materialize_ns += phase.elapsed().as_nanos() as u64;
             }
@@ -182,7 +245,16 @@ pub fn run_effect_analysis<'a>(
         }
         if let Some(session) = session.as_deref_mut() {
             session.current.invalidated_owners += dirty.len();
+            if let Some(causes) = causes {
+                semantics.dependencies.record_invalidations(
+                    &mut session.current,
+                    &dirty,
+                    causes,
+                    !result.diagnostics.is_empty(),
+                );
+            }
         }
+        query_cache = semantics.callable_summaries.get_mut().next_sweep();
         previous = Some((semantics.take_transfers(), result));
         Ok(true)
     })?;

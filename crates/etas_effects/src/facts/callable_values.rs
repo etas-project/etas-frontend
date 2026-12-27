@@ -212,6 +212,7 @@ pub struct MetadataSpecMethodDefinition {
     pub invocation: std::sync::Arc<crate::ExternalSpecMethodInvocation>,
     pub generics: Vec<(String, etas_types::CallableGenericParamKind)>,
     pub parameters: Vec<(String, ParameterCallTarget)>,
+    #[serde(deserialize_with = "etas_hir::deserialize_revision_span")]
     pub span: etas_core::Span,
 }
 

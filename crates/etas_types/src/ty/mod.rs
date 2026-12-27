@@ -7,6 +7,8 @@ mod nominal;
 mod normalize;
 mod primitive;
 mod representation;
+mod revision;
+pub use revision::RevisionTypeMap;
 mod row;
 mod scheme;
 mod store;
@@ -57,7 +59,7 @@ pub use substitution::{
     serde::Deserialize,
     etas_core::RetainedSize,
 )]
-pub struct TypeId(pub u32);
+pub struct TypeId(#[serde(with = "revision")] pub u32);
 
 #[derive(
     Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize, etas_core::RetainedSize,

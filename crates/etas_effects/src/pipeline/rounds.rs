@@ -12,6 +12,19 @@ pub enum RoundReason {
     Converged,
 }
 
+/// One owner scheduled for another transfer, grouped by the sweep that
+/// rechecks it. Reads and causes refer to the preceding sweep.
+#[derive(Clone, Debug, Default, etas_core::RetainedSize)]
+pub struct OwnerInvalidation {
+    pub owner: u32,
+    pub sweep: usize,
+    pub reads: std::collections::BTreeMap<&'static str, usize>,
+    pub causes: std::collections::BTreeSet<&'static str>,
+    pub summary_changed: bool,
+    pub origins_changed: bool,
+    pub topology_changed: bool,
+}
+
 #[derive(Clone, Debug, Default, etas_core::RetainedSize)]
 pub struct EffectRound {
     pub number: usize,
@@ -34,17 +47,45 @@ pub struct EffectRound {
     pub parallel_components: usize,
     pub changed_facts: usize,
     pub invalidated_owners: usize,
+    pub invalidations: Vec<OwnerInvalidation>,
     pub parallel_candidates: usize,
     pub parallel_rejected_cost: usize,
     pub parallel_rejected_dependency: usize,
     pub parallel_rejected_semantics: usize,
     pub parallel_waves: usize,
+    /// Eligible SCCs still waiting at the first serial ready batch.
+    pub parallel_pending_after_narrow: usize,
+    /// Isolated transfers attempted, including serial ready batches.
+    pub parallel_attempted: usize,
+    /// Attempted transfers rejected at validation or publication.
+    pub parallel_rejected_isolation: usize,
+    pub serial_ready_components: usize,
     pub trace_spec_units: usize,
     pub trace_spec_total_units: usize,
+    pub revision_transferred_owners: usize,
+    pub revision_replayed_units: usize,
+    pub revision_equivalent_owners: usize,
+    pub revision_shared_facts: usize,
     pub revision_checked_owners: usize,
     pub revision_reused_owners: usize,
     pub descriptor_graphs_validated: usize,
     pub callable_index_builds: usize,
+    pub callable_queries: usize,
+    pub callable_unique_targets: usize,
+    pub callable_cache_hits: usize,
+    pub callable_clears_unit: usize,
+    pub callable_clears_loop: usize,
+    pub callable_clears_component: usize,
+    pub callable_clears_environment: usize,
+    pub callable_clears_projection: usize,
+    pub callable_clears_materialize: usize,
+    pub callable_clears_sweep: usize,
+    pub metadata_specializations: usize,
+    pub metadata_repeat_specializations: usize,
+    pub method_core_hits: usize,
+    pub method_core_entries: usize,
+    pub metadata_specialize_ns: u64,
+    pub metadata_repeat_specialize_ns: u64,
     pub discovery_ns: u64,
     pub parallel_solve_ns: u64,
     pub serial_solve_ns: u64,
@@ -64,6 +105,18 @@ pub struct EffectRound {
 /// checked task facts, but HIR, declarations, imports and roots stay fixed.
 #[derive(Default)]
 pub struct EffectRoundSession {
+    pub(crate) profile_queries: bool,
+    pub(super) prior: Option<(
+        super::RevisionAnalysis,
+        std::collections::BTreeSet<etas_hir::HirItemId>,
+    )>,
+    pub(super) saved: Option<super::RevisionAnalysis>,
+    pub(crate) save_revision: bool,
+    pub(crate) revision_barriers: std::collections::BTreeSet<etas_hir::HirItemId>,
+    pub(crate) checking_slice: bool,
+    pub(crate) revision_imports:
+        std::collections::BTreeMap<crate::EffectUnit, crate::EffectSummary>,
+    pub(super) transferred: std::collections::BTreeSet<etas_hir::HirItemId>,
     pub(crate) retry: Option<crate::infer::analysis::retry::Retry>,
     pub(crate) pass_timings: Vec<EffectPipelinePassTiming>,
     pub(crate) current: EffectRound,
@@ -72,6 +125,11 @@ pub struct EffectRoundSession {
 }
 
 impl EffectRoundSession {
+    /// Enable per-owner attribution and query cardinality only for profiling.
+    pub fn set_query_profiling(&mut self, enabled: bool) {
+        self.profile_queries = enabled;
+    }
+
     pub fn metrics(&mut self) -> &mut EffectRound {
         &mut self.current
     }

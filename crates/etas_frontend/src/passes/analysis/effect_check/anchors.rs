@@ -38,12 +38,12 @@ pub(super) fn external_artifact_anchors(
                     .map(|item| &item.trace_spec),
             );
         for path in paths {
-            if !seen.insert((metadata.package, path.clone())) {
-                continue;
-            }
             let Some(span) = anchors.item_span(metadata.package, path) else {
                 continue;
             };
+            if !seen.insert((metadata.package, path)) {
+                continue;
+            }
             output.push(etas_effects::ExternalArtifactAnchor {
                 package: metadata.package.0,
                 package_label: package_identity.clone(),

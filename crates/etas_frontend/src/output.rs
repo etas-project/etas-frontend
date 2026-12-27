@@ -2029,10 +2029,42 @@ impl std::ops::Deref for StandardLibrary {
 
 /// Source-owned behavior selected after consumer type checking. Public calling
 /// signatures are independent of these implementation graphs.
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, etas_core::RetainedSize)]
+#[derive(
+    Clone,
+    Debug,
+    Default,
+    PartialEq,
+    Eq,
+    serde::Serialize,
+    serde::Deserialize,
+    etas_core::RetainedSize,
+)]
 pub struct StandardLibraryBehaviors {
     pub methods: Vec<etas_package_metadata::PublishedMethod>,
     pub summaries: Vec<ProjectExternalEffectSummaryInput>,
+}
+
+/// Declaration-level information verified when installing the SDK. The ordered
+/// slots reference the paired descriptor archive, never a consumer type arena.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+pub struct StandardLibraryContracts {
+    pub(crate) method_graph_keys: Vec<(usize, etas_code::CodeFingerprint)>,
+    pub(crate) headers: Vec<usize>,
+    pub(crate) definition_paths:
+        Arc<std::collections::BTreeMap<etas_code::DefinitionKey, Vec<Vec<String>>>>,
+    #[serde(skip)]
+    pub(crate) graph: std::sync::OnceLock<Arc<etas_code::descriptor::DescriptorGraphInput>>,
+}
+
+impl etas_core::memory::RetainedSize for StandardLibraryContracts {
+    fn visit_retained<'a>(&'a self, visitor: &mut etas_core::memory::MemoryVisitor<'a>) {
+        self.headers.visit_retained(visitor);
+        self.method_graph_keys.visit_retained(visitor);
+        self.definition_paths.visit_retained(visitor);
+        if let Some(graph) = self.graph.get() {
+            visitor.visit_shared_arc(graph);
+        }
+    }
 }
 
 /// Published standard-library declarations used by consumers during checking.
@@ -2062,12 +2094,15 @@ pub struct StandardLibraryValidation(std::sync::OnceLock<Arc<StandardLibraryVali
 #[derive(Debug)]
 struct StandardLibraryValidationOwner {
     descriptor_fingerprint: Option<etas_code::CodeFingerprint>,
+    contracts: Option<Arc<StandardLibraryContracts>>,
     interface: std::sync::Weak<StandardLibraryInterface>,
     registry: std::sync::Weak<etas_std::StdRegistry>,
 }
 
 impl etas_core::memory::RetainedSize for StandardLibraryValidationOwner {
-    fn visit_retained<'a>(&'a self, _: &mut etas_core::memory::MemoryVisitor<'a>) {}
+    fn visit_retained<'a>(&'a self, visitor: &mut etas_core::memory::MemoryVisitor<'a>) {
+        self.contracts.visit_retained(visitor);
+    }
 }
 impl etas_core::memory::RetainedSize for StandardLibraryValidation {
     fn visit_retained<'a>(&'a self, visitor: &mut etas_core::memory::MemoryVisitor<'a>) {
@@ -2090,8 +2125,20 @@ impl StandardLibraryInterface {
         registry: &Arc<etas_std::StdRegistry>,
         descriptor_fingerprint: Option<etas_code::CodeFingerprint>,
     ) {
+        self.restore_installed_contracts(registry, descriptor_fingerprint, None);
+    }
+
+    /// Restore an authenticated descriptor index from the same installed
+    /// SDK as the registry and signatures.
+    pub fn restore_installed_contracts(
+        self: &Arc<Self>,
+        registry: &Arc<etas_std::StdRegistry>,
+        descriptor_fingerprint: Option<etas_code::CodeFingerprint>,
+        contracts: Option<Arc<StandardLibraryContracts>>,
+    ) {
         self.validation.0.get_or_init(|| {
             Arc::new(StandardLibraryValidationOwner {
+                contracts,
                 descriptor_fingerprint,
                 interface: Arc::downgrade(self),
                 registry: Arc::downgrade(registry),
@@ -2113,6 +2160,17 @@ impl StandardLibraryInterface {
         } else {
             None
         }
+    }
+
+    pub(crate) fn installed_contracts(
+        &self,
+        registry: &etas_std::StdRegistry,
+    ) -> Option<&StandardLibraryContracts> {
+        let owner = self.validation.0.get()?;
+        (std::ptr::eq(owner.interface.as_ptr(), self)
+            && std::ptr::eq(owner.registry.as_ptr(), registry))
+        .then_some(owner.contracts.as_deref())
+        .flatten()
     }
 
     pub(crate) fn has_installed_validation(&self, registry: &Arc<etas_std::StdRegistry>) -> bool {

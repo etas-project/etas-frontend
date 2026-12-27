@@ -324,6 +324,7 @@ pub enum ActionTraceDomain {
     ParameterCall {
         target: ParameterCallTarget,
         parameter: String,
+        #[serde(deserialize_with = "etas_hir::deserialize_revision_span")]
         span: Span,
     },
     /// Branches whose actions may overlap in one structured task scope.
@@ -362,6 +363,7 @@ pub enum ActionTraceDomain {
 pub struct ParameterCallRef {
     pub target: ParameterCallTarget,
     pub parameter: String,
+    #[serde(deserialize_with = "etas_hir::deserialize_revision_span")]
     pub span: Span,
 }
 
@@ -376,6 +378,17 @@ pub struct SharedActionTrace {
 }
 
 impl SharedActionTrace {
+    fn from_body(body: ActionTraceDomain, fingerprint: etas_code::CodeFingerprint) -> Self {
+        Self {
+            fingerprint,
+            free_references: body.free_references(),
+            actions: body.action_set(),
+            parameter_calls: body.parameter_calls(),
+            unordered: body.has_unordered_approximation(),
+            body,
+        }
+    }
+
     fn same_cached_data(&self, other: &Self) -> bool {
         self.fingerprint == other.fingerprint
             && self.free_references == other.free_references
@@ -762,14 +775,7 @@ impl ActionTraceDomain {
             {
                 return Self::Shared(existing);
             }
-            let node = std::sync::Arc::new(SharedActionTrace {
-                fingerprint,
-                free_references: self.free_references(),
-                actions: self.action_set(),
-                parameter_calls: self.parameter_calls(),
-                unordered: self.has_unordered_approximation(),
-                body: self,
-            });
+            let node = std::sync::Arc::new(SharedActionTrace::from_body(self, fingerprint));
             if let Some(cache) = cache {
                 // Reclaim expired prefixes after enough insertions to amortize the scan.
                 if cache.shared.len() >= cache.sweep_at {
@@ -1197,6 +1203,7 @@ impl ActionTraceDomain {
 )]
 pub struct ActionEvent {
     pub action: Effect,
+    #[serde(deserialize_with = "etas_hir::deserialize_revision_span")]
     pub span: Span,
     pub source: ActionEventSource,
 }

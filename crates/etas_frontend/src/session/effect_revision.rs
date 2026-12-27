@@ -1,26 +1,30 @@
-//! A portable proof that the previous fixed point still solves this revision.
-//!
-//! An SCC can be reused without solving it when all its transfer functions,
-//! seeds and edges are identical. Check this simultaneously for every SCC,
-//! including late edges (generic substitutions, calls through values, handlers).
-//! A changed scalar leaf is checked against its *use*, not just its type.
-//! Anything outside this equivalence relation goes through the normal solver.
+//! A revision binds a stable declaration and typed operand layout to local
+//! expression slots. A matching scalar use can reuse its facts directly.
+//! Changed equations restart their owning SCCs. Unproven layout, frame
+//! or dependency mappings use the ordinary whole-project solver.
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
 
-use etas_effects::{EffectOutput, EffectSummary};
+use etas_effects::{EffectSummary, pipeline::RevisionAnalysis};
 use etas_hir::{HirExpr, HirItemId, HirLiteral, HirStmt};
+use etas_hir::{HirExprId, RevisionRelocation};
 use serde::{Deserialize, Serialize};
 
-use super::fir_cache::{SNAPSHOT_BUDGET, decode, encode};
+use super::fir_cache::{
+    EFFECT_BUDGET, EffectRecord, EffectUpdate, Positions, SNAPSHOT_BUDGET, Slot, decode, encode,
+};
 use crate::{CheckScope, ProjectContext};
 
 type Digest = [u8; 32];
 
-#[derive(Clone, Debug, Serialize, Deserialize, etas_core::RetainedSize)]
+#[derive(Clone, Debug, etas_core::RetainedSize)]
 pub(crate) struct Key {
     inputs: Digest,
-    owners: BTreeMap<HirItemId, Digest>,
+    type_layout: Digest,
+    types: etas_types::RevisionTypeMap,
+    slots: Vec<Slot>,
+    positions: Positions,
+    expr_count: u32,
 }
 
 /// In-process sessions retain the prepared snapshot, never the mutable solver
@@ -28,7 +32,8 @@ pub(crate) struct Key {
 #[derive(Clone, etas_core::RetainedSize)]
 pub(crate) struct Revision {
     key: Key,
-    facts: Arc<EffectOutput>,
+    analysis: Arc<RevisionAnalysis>,
+    verified: Option<Verified>,
 }
 
 #[derive(Default)]
@@ -38,15 +43,20 @@ pub(crate) struct Session {
 }
 
 pub(crate) struct Match {
-    pub facts: std::sync::Mutex<Option<Arc<EffectOutput>>>,
-    pub checked: usize,
+    pub analysis: Option<RevisionAnalysis>,
+    pub dirty: BTreeSet<HirItemId>,
+    pub relocated: bool,
+    types_changed: bool,
+    pub verified: Option<Verified>,
+    pub equivalents: BTreeSet<HirItemId>,
 }
 
 /// The portable snapshot and the current dependency metadata are independent.
 /// Prepare both on the request's existing team, keeping their timings separate.
 pub(crate) struct Lookup<'a> {
     pub key: Option<Key>,
-    pub record: Option<&'a [u8]>,
+    pub record: Option<EffectRecord<'a>>,
+    pub capture: bool,
     pub hit: Option<Match>,
 }
 
@@ -103,84 +113,169 @@ impl Key {
         {
             return None;
         }
-        let mut leaves = BTreeMap::new();
-        let mut owners = BTreeMap::new();
-        // Check the transfer at the use, including the exact integer
-        // identities observed by checked_total_integer_identity. No call,
-        // index, limit, default or pattern operands are erased.
-        let mut visit = |expr, arithmetic: bool| {
-            let Some(HirExpr::Literal(HirLiteral::Int { text, span })) = hir.exprs.get(expr) else {
-                return Some(());
-            };
-            let Some(&ty) = types.facts.expr_types.get(&expr) else {
-                return Some(());
-            };
-            let Some(etas_types::Type::Primitive(p)) = types.store.get(ty) else {
-                return Some(());
-            };
-            let value = etas_types::checked_integer_literal(text, *p).ok()?;
-            let observation = if arithmetic {
-                value.magnitude.min(2) as u8
-            } else {
-                0
-            };
-            let owner = *hir.index().expr_item.get(&expr)?;
-            let start = span.range.start.0 as usize;
-            let end = span.range.end.0 as usize;
-            leaves.insert(
-                (span.source.0, start),
-                (end, expr, owner, ty, observation, text),
-            );
-            Some(())
-        };
+        // Identity includes the declaration image and all typed call-site
+        // witnesses. Only closed scalar trees in value positions get slots.
+        // Limits, patterns, selectors and arguments retain their exact tokens.
+        let mut sites = BTreeSet::new();
         for (_, stmt) in hir.stmts.iter() {
-            // Integer returns have the Any return observation. Local stores
-            // transfer only the value's type and provenance.
             match stmt {
                 HirStmt::Return {
                     value: Some(id), ..
                 }
                 | HirStmt::Assign { value: id, .. }
                 | HirStmt::Var { value: id, .. }
-                | HirStmt::Let { value: id, .. } => visit(*id, false)?,
+                | HirStmt::Let { value: id, .. } => {
+                    sites.insert(*id);
+                }
                 _ => {}
             }
         }
-        for (_, node) in hir.exprs.iter() {
+        let mut operands = BTreeSet::new();
+        for (id, node) in hir.exprs.iter() {
             match node {
                 HirExpr::Binary { lhs, rhs, .. } => {
-                    visit(*lhs, true)?;
-                    visit(*rhs, true)?;
+                    for &id in [lhs, rhs] {
+                        if matches!(hir.exprs[id], HirExpr::Literal(HirLiteral::Int { .. })) {
+                            operands.insert(id);
+                        }
+                    }
                 }
                 HirExpr::Record(record) => {
                     for field in &record.fields {
                         if let etas_hir::HirFieldInit::Named { value, .. } = field {
-                            visit(*value, false)?;
+                            sites.insert(*value);
                         }
                     }
+                }
+                HirExpr::Perform {
+                    args, generic_args, ..
+                } if args.is_empty() && generic_args.is_empty() => {
+                    sites.insert(id);
                 }
                 _ => {}
             }
         }
+        for (_, e) in hir.exprs.iter() {
+            if let HirExpr::Lambda {
+                body: etas_hir::HirLambdaBody::Expr(id),
+                ..
+            } = e
+                && matches!(hir.exprs[*id], HirExpr::Literal(HirLiteral::Int { .. }))
+            {
+                sites.insert(*id);
+            }
+        }
+        let mut slots = Vec::new();
+        let mut holes = BTreeMap::new();
+        let mut nested = BTreeSet::new();
+        for root in sites.into_iter().chain(operands.iter().copied()) {
+            if nested.contains(&root) {
+                continue;
+            }
+            let Some(&owner) = hir.index().expr_item.get(&root) else {
+                continue;
+            };
+            let Some(ty) = types.facts.expr_types.get(&root) else {
+                continue;
+            };
+            let span = hir.exprs[root].span(&hir.blocks);
+            let mut stack = vec![root];
+            let mut nodes = vec![];
+            let mut closed = true;
+            while let Some(id) = stack.pop() {
+                match &hir.exprs[id] {
+                    HirExpr::Literal(_) => {}
+                    HirExpr::Binary { lhs, rhs, .. } => stack.extend([*lhs, *rhs]),
+                    HirExpr::Perform {
+                        args, generic_args, ..
+                    } if id == root && args.is_empty() && generic_args.is_empty() => {}
+                    _ => {
+                        closed = false;
+                        break;
+                    }
+                }
+                nodes.push(id);
+            }
+            if !closed {
+                continue;
+            }
+            let Some(source) = context.input.sources.iter().find(|f| f.id == span.source) else {
+                continue;
+            };
+            let Some(bytes) = source
+                .text
+                .as_bytes()
+                .get(span.range.start.to_usize()..span.range.end.to_usize())
+            else {
+                continue;
+            };
+            let scalar = if let HirExpr::Literal(HirLiteral::Int { text, .. }) = &hir.exprs[root]
+                && let Some(etas_types::Type::Primitive(p)) = types.store.get(*ty)
+                && let Ok(value) = etas_types::checked_integer_literal(text, *p)
+                && text.as_bytes() == bytes
+            {
+                if operands.contains(&root) {
+                    2 + value.magnitude.min(2) as u8
+                } else {
+                    1
+                }
+            } else {
+                0
+            };
+            nodes.sort_unstable();
+            let first = nodes[0].0;
+            // Lowering appends operands before their parent. Absent a compact
+            // local interval leave this subtree in the ordinary identity.
+            if first + nodes.len() as u32 != root.0 + 1 || nodes.last() != Some(&root) {
+                continue;
+            }
+            nested.extend(nodes.iter().copied().filter(|id| *id != root));
+            holes.insert(
+                (span.source.0, span.range.start.0),
+                (span.range.end.0, slots.len()),
+            );
+            slots.push(Slot {
+                owner,
+                first,
+                root,
+                scalar,
+                digest: *blake3::hash(bytes).as_bytes(),
+            });
+        }
+        slots.sort_unstable_by_key(|s| s.root);
+        for (i, slot) in slots.iter().enumerate() {
+            let span = hir.exprs[slot.root].span(&hir.blocks);
+            holes.get_mut(&(span.source.0, span.range.start.0))?.1 = i;
+        }
         let mut hash = blake3::Hasher::new();
         let input = &context.input;
-        let reachable = (context.check_scope == CheckScope::EntryReachable)
-            .then_some(&context.reachability.as_ref()?.analysis_items);
+        let reachable = if context.check_scope == CheckScope::EntryReachable {
+            Some(&context.reachability.as_ref()?.analysis_items)
+        } else {
+            None
+        };
+        let concrete = types
+            .store
+            .local_types()
+            .iter()
+            .filter(|ty| !matches!(ty, etas_types::Type::Var(_)))
+            .collect::<Vec<_>>();
         let layout = (
             reachable,
             hir.items.len(),
             hir.stmts.len(),
-            hir.exprs.len(),
-            types.store.len(),
+            hir.blocks.len(),
+            hir.pats.len(),
+            hir.handler_arms.len(),
+            types.store.base_len(),
             types.store.base().map(|base| base.identity()),
-            types.store.local_types(),
-            // Only typed application sites can vary with the edited scalar.
-            // The declaration base and SDK are pinned by the revision. Avoid
-            // re-encoding all installed signatures and method bodies here.
+            concrete,
             hir.exprs
                 .iter()
+                .filter(|(id, _)| !nested.contains(id))
                 .map(|(id, _)| {
                     (
+                        hir.index().expr_item.get(&id),
                         types.facts.expr_types.get(&id),
                         types.facts.generic_instantiations.get(&id),
                         types.facts.source_flow_calls.get(&id),
@@ -189,114 +284,263 @@ impl Key {
                 })
                 .collect::<Vec<_>>(),
         );
-        let bytes = encode(layout, SNAPSHOT_BUDGET)?;
-        hash.update(blake3::hash(&bytes).as_bytes());
+        let (type_map, layout) =
+            etas_types::RevisionTypeMap::bind(&types.store, || encode(&layout, SNAPSHOT_BUDGET))?;
+        hash.update(blake3::hash(&layout).as_bytes());
         if in_memory {
             hash.update(&super::fir_cache::revision_environment(
                 input,
                 &context.std_registry,
             )?);
         }
+        let mut positions = Vec::new();
+        let mut found = 0;
         for source in &input.sources {
-            let mut cursor = 0;
-            let bytes = source.text.as_bytes();
             hash.update(&source.id.0.to_le_bytes());
-            hash.update(&(bytes.len() as u64).to_le_bytes());
-            for (&(_, start), &(end, expr, owner, ty, observation, text)) in
-                leaves.range((source.id.0, 0)..=(source.id.0, usize::MAX))
+            let text = source.text.as_bytes();
+            let tokens;
+            let stream = if let Some(parse) = context
+                .parsed_sources
+                .iter()
+                .find(|p| p.source == source.id && !p.parse.tokens.tokens.is_empty())
             {
-                if bytes.get(start..end)? != text.as_bytes() {
-                    return None;
+                &parse.parse.tokens
+            } else {
+                let file = &context
+                    .parsed_sources
+                    .iter()
+                    .find(|p| p.source == source.id)?
+                    .source_file;
+                tokens = etas_syntax::lex(file);
+                &tokens
+            };
+            let mut ranges = Vec::new();
+            let mut skip = 0;
+            for token in stream.significant_tokens() {
+                let range = token.span.range;
+                let start = range.start.0;
+                if start < skip {
+                    continue;
                 }
-                let fixed = bytes.get(cursor..start)?;
-                hash.update(&fixed.len().to_le_bytes());
-                hash.update(fixed);
-                hash.update(&encode((start, end, expr, owner, ty, observation), 128)?);
-                cursor = end;
-                owners
-                    .entry(owner)
-                    .or_insert_with(|| blake3::Hasher::new())
-                    .update(text.as_bytes());
+                let end = if let Some(&(end, idx)) = holes.get(&(source.id.0, start)) {
+                    hash.update(&u32::MAX.to_le_bytes());
+                    hash.update(&(idx as u32).to_le_bytes());
+                    skip = end;
+                    found += 1;
+                    end
+                } else {
+                    let bytes = text.get(start as usize..range.end.to_usize())?;
+                    hash.update(&(bytes.len() as u32).to_le_bytes());
+                    hash.update(bytes);
+                    range.end.0
+                };
+                ranges.push((start, end));
             }
-            let tail = bytes.get(cursor..)?;
-            hash.update(&tail.len().to_le_bytes());
-            hash.update(tail);
+            positions.push((source.id.0, Arc::new(ranges)));
         }
+        if found != slots.len() {
+            return None;
+        }
+        let type_layout = *blake3::hash(&encode(type_map.local_ids(), SNAPSHOT_BUDGET)?).as_bytes();
         Some(Self {
+            type_layout,
+            types: type_map,
             inputs: *hash.finalize().as_bytes(),
-            owners: owners
-                .into_iter()
-                .map(|(id, h)| (id, *h.finalize().as_bytes()))
-                .collect(),
+            slots,
+            positions,
+            expr_count: hir.exprs.len() as u32,
         })
     }
 
-    fn compare(&self, old: &Self, facts: Arc<EffectOutput>) -> Option<Match> {
-        if self.inputs != old.inputs || !self.owners.keys().eq(old.owners.keys()) {
+    fn compare(&self, old: &Self) -> Option<(Match, RevisionRelocation)> {
+        if self.inputs != old.inputs
+            || self.slots.len() != old.slots.len()
+            || self.positions.len() != old.positions.len()
+        {
             return None;
         }
-        let dirty: BTreeSet<_> = self
-            .owners
-            .iter()
-            .filter_map(|(id, hash)| (old.owners.get(id) != Some(hash)).then_some(*id))
-            .collect();
-        let checked = facts
-            .facts
-            .unit_effects
-            .keys()
-            .filter_map(|unit| unit.owner())
-            .filter(|id| dirty.contains(id))
-            .collect::<BTreeSet<_>>()
-            .len();
-        Some(Match {
-            facts: std::sync::Mutex::new(Some(facts)),
-            checked,
-        })
+        let mut dirty = BTreeSet::new();
+        let mut equivalents = BTreeSet::new();
+        let mut map = RevisionRelocation {
+            types_changed: self.type_layout != old.type_layout,
+            ..Default::default()
+        };
+        let (mut a, mut b) = (0, 0);
+        let moved = self.expr_count != old.expr_count
+            || self
+                .slots
+                .iter()
+                .zip(&old.slots)
+                .any(|(n, o)| n.root != o.root);
+        for (n, o) in self.slots.iter().zip(&old.slots) {
+            if n.owner != o.owner || n.first.checked_sub(b)? != o.first.checked_sub(a)? {
+                return None;
+            }
+            if n.digest != o.digest {
+                if n.scalar > 0 && n.scalar == o.scalar {
+                    equivalents.insert(n.owner);
+                } else {
+                    dirty.insert(n.owner);
+                }
+            }
+            if moved {
+                map.expressions.extend((b..n.first).map(HirExprId));
+                // Removed operands belong exclusively to the replaced
+                // subtree. Its complete local fact table is discarded.
+                if o.root.0 - o.first == n.root.0 - n.first {
+                    map.expressions.extend((n.first..=n.root.0).map(HirExprId));
+                } else {
+                    map.expressions.extend((o.first..=o.root.0).map(|_| n.root));
+                }
+            }
+            a = o.root.0 + 1;
+            b = n.root.0 + 1;
+        }
+        if moved {
+            map.expressions.extend((b..self.expr_count).map(HirExprId));
+            if map.expressions.len() != old.expr_count as usize {
+                return None;
+            }
+        }
+        for ((id, after), (source, before)) in self.positions.iter().zip(&old.positions) {
+            if source != id || before.len() != after.len() {
+                return None;
+            }
+            if before != after {
+                let points = map.anchors.entry(*id).or_default();
+                for (&(s, e), &(ns, ne)) in before.iter().zip(after.iter()) {
+                    points.insert((s, false), ns);
+                    points.insert((e, true), ne);
+                }
+            }
+        }
+
+        Some((
+            Match {
+                analysis: None,
+                dirty,
+                equivalents,
+                types_changed: map.types_changed,
+                relocated: map.types_changed || moved || !map.anchors.is_empty(),
+                verified: None,
+            },
+            map,
+        ))
     }
 
-    pub fn restore(&self, session: Option<&Session>, record: Option<&[u8]>) -> Option<Match> {
+    pub fn restore(
+        &self,
+        session: Option<&Session>,
+        record: Option<EffectRecord<'_>>,
+    ) -> Option<Match> {
         if let Some(previous) = session.and_then(|s| s.previous.as_ref()) {
-            return self.compare(&previous.key, previous.facts.clone());
+            let (mut hit, map) = self.compare(&previous.key)?;
+            if hit.unchanged()
+                && let Some(verified) = &previous.verified
+            {
+                hit.verified = Some(verified.clone());
+            } else {
+                hit.analysis = Some(if hit.relocated {
+                    let bytes = previous
+                        .key
+                        .types
+                        .scope(|| encode(previous.analysis.as_ref(), EFFECT_BUDGET))?;
+                    self.types.scope(|| map.decode(|| decode(&bytes)))?
+                } else {
+                    (*previous.analysis).clone()
+                });
+            }
+            return hit.validate();
         }
-        let (key, bytes): (Key, &[u8]) = decode(record?)?;
-        if key.inputs != self.inputs {
+        let record = record?;
+        let (inputs, type_layout, slot_count, expr_count): (Digest, Digest, usize, u32) =
+            record.decode_key()?;
+        if inputs != self.inputs || slot_count != self.slots.len() {
             return None;
         }
-        let (mut output, nodes): (EffectOutput, NodeFacts) = decode(bytes)?;
-        nodes.restore(&mut output)?;
-        self.compare(&key, Arc::new(output))
+        let key = Key {
+            types: self.types.clone(),
+            type_layout,
+            inputs,
+            slots: record.decode_slots(&self.slots)?,
+            positions: record.decode_positions(&self.positions)?,
+            expr_count,
+        };
+        let (mut hit, map) = self.compare(&key)?;
+        let (mut analysis, nodes): (RevisionAnalysis, NodeFacts) =
+            self.types.scope(|| map.decode(|| record.decode_facts()))?;
+        nodes.restore(&mut analysis)?;
+        hit.analysis = Some(analysis);
+        hit.validate()
     }
 
     pub fn save(
         self,
         session: Option<&Session>,
         reuse: Option<&Match>,
-        facts: Option<EffectOutput>,
-        old: Option<&[u8]>,
-    ) -> Option<Vec<u8>> {
+        analysis: Option<RevisionAnalysis>,
+        verified: Option<Verified>,
+    ) -> Option<EffectUpdate> {
+        let unchanged = reuse.is_some_and(Match::unchanged);
         if let Some(session) = session {
-            let facts = if reuse.is_some() {
-                session.previous.as_ref()?.facts.clone()
+            let analysis = if unchanged {
+                session.previous.as_ref()?.analysis.clone()
             } else {
-                Arc::new(facts?)
+                Arc::new(analysis?)
             };
-            let _ = session.next.set(Revision { key: self, facts });
+            let _ = session.next.set(Revision {
+                key: self,
+                analysis,
+                verified,
+            });
             return None;
         }
-        let encoded;
-        let bytes = if let (Some(_), Some(old)) = (reuse, old) {
-            decode::<(Key, &[u8])>(old)?.1
+        let key = encode(
+            (
+                self.inputs,
+                self.type_layout,
+                self.slots.len(),
+                self.expr_count,
+            ),
+            EFFECT_BUDGET,
+        )?;
+        let positions = (!unchanged).then_some(self.positions);
+        let facts = if unchanged {
+            None
         } else {
-            let mut facts = facts?;
-            // The validated external summaries already supply exactly these
-            // graphs. Never persist a second copy of the SDK in this cache.
-            facts.facts.external_descriptor_graphs.clear();
-            let nodes = NodeFacts::extract(&mut facts);
-            encoded = encode((facts, nodes), SNAPSHOT_BUDGET)?;
-            &encoded
+            let mut analysis = analysis?;
+            let nodes = NodeFacts::extract(&mut analysis);
+            Some(
+                self.types
+                    .scope(|| encode((analysis, nodes), EFFECT_BUDGET - key.len()))?,
+            )
         };
-        encode((self, super::fir_cache::RecordRef(bytes)), SNAPSHOT_BUDGET)
+        Some(EffectUpdate {
+            key,
+            slots: self.slots,
+            positions,
+            facts,
+        })
     }
+}
+
+impl Match {
+    fn validate(self) -> Option<Self> {
+        if self.relocated && !self.analysis.as_ref()?.relocatable(self.types_changed) {
+            return None;
+        }
+        Some(self)
+    }
+    pub fn unchanged(&self) -> bool {
+        self.dirty.is_empty() && !self.relocated
+    }
+}
+
+#[derive(Clone, etas_core::RetainedSize)]
+pub(crate) struct Verified {
+    pub environment: Option<Arc<crate::ValidatedExternalEnvironment>>,
+    pub output: crate::SharedEffectOutput,
+    pub artifacts: Arc<etas_effects::EffectPipelineArtifacts>,
 }
 
 /// Keep repeated immutable summaries shared across the wire. Number in HIR
@@ -310,7 +554,7 @@ struct NodeFacts {
 }
 
 impl NodeFacts {
-    fn extract(output: &mut EffectOutput) -> Self {
+    fn extract(output: &mut RevisionAnalysis) -> Self {
         fn intern<K: Ord>(
             nodes: &mut HashMap<K, Arc<EffectSummary>>,
             rows: &mut Vec<Arc<EffectSummary>>,
@@ -331,8 +575,8 @@ impl NodeFacts {
                 .collect()
         }
         let mut rows = vec![Arc::new(EffectSummary::default())];
-        let expressions = intern(&mut output.facts.expr_effects, &mut rows);
-        let statements = intern(&mut output.facts.stmt_effects, &mut rows);
+        let expressions = intern(&mut output.analysis.inputs.expr_effects, &mut rows);
+        let statements = intern(&mut output.analysis.inputs.stmt_effects, &mut rows);
         Self {
             rows,
             expressions,
@@ -340,18 +584,28 @@ impl NodeFacts {
         }
     }
 
-    fn restore(self, output: &mut EffectOutput) -> Option<()> {
-        output.facts.expr_effects.reserve(self.expressions.len());
+    fn restore(self, output: &mut RevisionAnalysis) -> Option<()> {
+        output
+            .analysis
+            .inputs
+            .expr_effects
+            .reserve(self.expressions.len());
         for (id, row) in self.expressions {
             output
-                .facts
+                .analysis
+                .inputs
                 .expr_effects
                 .insert(id, self.rows.get(row)?.clone());
         }
-        output.facts.stmt_effects.reserve(self.statements.len());
+        output
+            .analysis
+            .inputs
+            .stmt_effects
+            .reserve(self.statements.len());
         for (id, row) in self.statements {
             output
-                .facts
+                .analysis
+                .inputs
                 .stmt_effects
                 .insert(id, self.rows.get(row)?.clone());
         }

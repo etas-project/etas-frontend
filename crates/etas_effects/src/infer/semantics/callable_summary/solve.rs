@@ -25,8 +25,13 @@ impl EffectSemantics<'_> {
     ) -> Result<EffectSummary, EffectSpecializationError> {
         self.callable_summary_checkpoint()?;
         let root = CallableSummaryKey::in_mode(source, span, mode);
-        if let Some(summary) = self.callable_summaries.borrow().summaries.get(&root) {
-            return Ok(summary.clone());
+        {
+            let mut cache = self.callable_summaries.borrow_mut();
+            cache.metrics.query(source, mode);
+            if let Some(summary) = cache.summaries.get(&root).cloned() {
+                cache.metrics.hits += 1;
+                return Ok(summary);
+            }
         }
         let mut plans = BTreeMap::new();
         let mut dependents = BTreeMap::<CallableSummaryKey, BTreeSet<CallableSummaryKey>>::new();
@@ -59,7 +64,10 @@ impl EffectSemantics<'_> {
             // three graph maps and running Tarjan for an isolated callable.
             if key == root && outgoing.is_empty() {
                 self.callable_summary_checkpoint()?;
-                let summary = self.apply_acyclic_callable_summary(&plan, &BTreeMap::new(), mode)?;
+                let summary = match plan {
+                    CallableSummaryPlan::Leaf(summary) => Self::finish_acyclic(summary),
+                    plan => self.apply_acyclic_callable_summary(&plan, &BTreeMap::new(), mode)?,
+                };
                 self.callable_summaries
                     .borrow_mut()
                     .summaries
@@ -105,6 +113,8 @@ impl EffectSemantics<'_> {
                 }
                 continue;
             }
+            // Recursive callable keys contain the caller span.
+            self.source_snapshots.mark_opaque_equation();
             let members = component.nodes.iter().copied().collect::<BTreeSet<_>>();
             let mut trace_equations = crate::infer::recursive_trace::TraceEquations::default();
             for key in &members {
@@ -179,9 +189,13 @@ impl EffectSemantics<'_> {
         summaries: &BTreeMap<CallableSummaryKey, EffectSummary>,
         mode: CallableSummaryMode,
     ) -> Result<EffectSummary, EffectSpecializationError> {
-        let mut summary = self
+        let summary = self
             .apply_callable_summary(plan, summaries, mode)
             .map_err(|error| context(error, "solving checked callable summary"))?;
+        Ok(Self::finish_acyclic(summary))
+    }
+
+    fn finish_acyclic(mut summary: EffectSummary) -> EffectSummary {
         summary.stabilize_for_fixpoint(None);
         summary.action_trace = summary.action_trace.shared();
         if let Some(exits) = &mut summary.exits {
@@ -192,7 +206,7 @@ impl EffectSemantics<'_> {
                 exit.prefix = std::mem::take(&mut exit.prefix).shared();
             }
         }
-        Ok(summary)
+        summary
     }
 
     fn callable_summary_checkpoint(&self) -> Result<(), EffectSpecializationError> {

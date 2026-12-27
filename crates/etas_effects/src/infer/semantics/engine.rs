@@ -134,8 +134,7 @@ pub(crate) struct EffectSemantics<'a> {
     >,
     pub(super) argument_writes: std::sync::Arc<super::argument_values::ArgumentWrites>,
     pub(crate) analysis_units: std::sync::Arc<std::collections::BTreeSet<EffectUnit>>,
-    pub(crate) discovered_external_method_sources:
-        std::cell::RefCell<std::collections::BTreeSet<crate::MetadataCallableSource>>,
+    pub(super) discovered_external_method_sources: super::incremental::MethodSources,
     pub(crate) external_implementations:
         &'a [crate::AnchoredExternalMetadata<crate::ExternalSpecImplementationMetadata>],
     pub(crate) method_evidence: std::cell::RefCell<
@@ -286,7 +285,8 @@ impl<'a> EffectSemantics<'a> {
             memory_provenance,
         };
         let indexes = EffectIndexes::new(&input, None).unwrap();
-        let mut semantics = Self::from_input(input, &indexes, Default::default());
+        let mut semantics =
+            Self::from_input(input, &indexes, Default::default(), Default::default());
         semantics.analysis_units = std::sync::Arc::new(units.into_iter().collect());
         semantics
     }
@@ -295,6 +295,7 @@ impl<'a> EffectSemantics<'a> {
         input: crate::infer::analysis::EffectAnalysisInput<'a>,
         indexes: &EffectIndexes<'a>,
         type_queries: std::rc::Rc<super::type_queries::EffectTypeQueries>,
+        callable_summaries: super::callable_summary::CallableSummaryCache,
     ) -> Self {
         let crate::infer::analysis::EffectAnalysisInput {
             type_indexes,
@@ -344,7 +345,7 @@ impl<'a> EffectSemantics<'a> {
             generic_effect_rows: Default::default(),
             discovered_spec_targets: Default::default(),
             symbol_lexical_scopes: indexes.symbol_lexical_scopes.clone(),
-            callable_summaries: Default::default(),
+            callable_summaries: callable_summaries.into(),
             query_control: None,
             callable_environment_nodes: std::cell::Cell::new(
                 callable_environments

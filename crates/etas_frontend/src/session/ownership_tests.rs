@@ -328,7 +328,7 @@ fn warm_reuse_failed_edit_and_project_close_preserve_then_release_last_good() {
 }
 
 #[test]
-fn unchanged_check_refreshes_memory_views_without_retaining_the_old_graph() {
+fn unchanged_check_refreshes_graph_and_shares_only_immutable_effect_views() {
     let mut session = FrontendSession::new();
     let project = session.open_project(ProjectInput::single_source(SourceInput::anonymous(SOURCE)));
     let first = session.check(project, CheckRequest::default()).unwrap();
@@ -353,8 +353,19 @@ fn unchanged_check_refreshes_memory_views_without_retaining_the_old_graph() {
     assert!(old_checked.upgrade().is_none());
     assert!(old_hir.upgrade().is_none());
     assert!(old_types.upgrade().is_none());
-    assert!(old_effects.upgrade().is_none());
-    assert!(old_registry.upgrade().is_none());
+    assert!(Arc::ptr_eq(
+        &old_effects.upgrade().unwrap(),
+        &second.output.effects.as_ref().unwrap().facts
+    ));
+    assert!(Arc::ptr_eq(
+        &old_registry.upgrade().unwrap(),
+        &second
+            .output
+            .effect_pipeline_artifacts
+            .as_ref()
+            .unwrap()
+            .registry
+    ));
     let cached = session.projects[&project]
         .store
         .get::<crate::CheckedProject>(
@@ -366,6 +377,11 @@ fn unchanged_check_refreshes_memory_views_without_retaining_the_old_graph() {
         &cached.value,
         second.output.checked.as_ref().unwrap()
     ));
+    drop(cached);
+    drop(second);
+    session.close_project(project).unwrap();
+    assert!(old_effects.upgrade().is_none());
+    assert!(old_registry.upgrade().is_none());
 }
 
 #[test]
@@ -551,9 +567,13 @@ fn incremental_project_reuses_callers_after_a_scalar_edit() {
     let source = "flow value() -> i32 { return 10; } flow main() -> i32 { return value(); }";
     let mut session = FrontendSession::new();
     let project = session.open_project(ProjectInput::single_source(SourceInput::anonymous(source)));
-    session.check(project, CheckRequest::default()).unwrap();
-    for revision in 1..=2 {
-        let text = source.replace("10", &(10 + revision).to_string());
+    let original = session.check(project, CheckRequest::incremental()).unwrap();
+    for (index, value) in ["11", "12", "112", "16 + 1", "16 + 1 // comment\n"]
+        .iter()
+        .enumerate()
+    {
+        let revision = index as u64 + 1;
+        let text = source.replace("10", value);
         session
             .apply_changes(
                 project,
@@ -575,12 +595,23 @@ fn incremental_project_reuses_callers_after_a_scalar_edit() {
         let other = fresh.open_project(ProjectInput::single_source(SourceInput::anonymous(&text)));
         let full = fresh.check(other, CheckRequest::one_shot()).unwrap();
         assert_same_effects(&full, &next);
+        if index < 2 {
+            assert!(std::sync::Arc::ptr_eq(
+                &original.output.checked.as_ref().unwrap().effects,
+                &next.output.checked.as_ref().unwrap().effects
+            ));
+        }
         assert_eq!(
             (
                 next.body_counts.effect_checked,
                 next.body_counts.effect_reused
             ),
-            (1, 1)
+            match index {
+                4 => (0, 2),
+                3 => (2, 0),
+                _ => (1, 1),
+            },
+            "edit {index}"
         );
     }
 }

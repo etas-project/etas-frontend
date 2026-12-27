@@ -79,8 +79,8 @@ pub use solver::{
 pub use ty::{
     AgentContextRef, ContinuationType, EffectArgRef, EffectRef, EffectRowRef, EnumTypeRef,
     FieldType, FlowType, HandlerProducedEffects, HandlerType, MemoryPlaceType, NamedTypeRef,
-    NominalTypeRef, PrimitiveType, RecordType, RefinementId, ResourceHandleType, TaskType,
-    TrustWrapper, Type, TypeConstructorId, TypeId, TypeInterner, TypeScheme, TypeStore,
+    NominalTypeRef, PrimitiveType, RecordType, RefinementId, ResourceHandleType, RevisionTypeMap,
+    TaskType, TrustWrapper, Type, TypeConstructorId, TypeId, TypeInterner, TypeScheme, TypeStore,
     TypeSubstitutionBudget, TypeSubstitutionEngine, TypeSubstitutionError, TypeVarId,
     applied_representation, applied_representation_in_store, nominal_representation_parts,
     record_fields_with_applied_params, substitute_effect_row_params, substitute_named_params,

@@ -14,9 +14,13 @@ mod artifacts;
 mod context;
 mod passes;
 mod prepared_registry;
+mod revision;
+pub use revision::RevisionAnalysis;
 mod rounds;
 pub use prepared_registry::PreparedEffectRegistry;
-pub use rounds::{EffectRound, EffectRoundSession, RoundReason, with_effect_workers};
+pub use rounds::{
+    EffectRound, EffectRoundSession, OwnerInvalidation, RoundReason, with_effect_workers,
+};
 
 use crate::trace_spec::TraceSpecDemand;
 use context::{EffectPipelineContext, effect_pipeline};

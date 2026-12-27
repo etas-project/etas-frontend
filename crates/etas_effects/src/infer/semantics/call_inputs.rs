@@ -1,5 +1,6 @@
 //! Input dependencies of a symbolic callback application. Returned payloads
 //! must be substituted with these values before they leave the callee scope.
+use super::callable_summary::CacheClear;
 use super::{
     engine::EffectSemantics,
     specialize::EffectSpecializationError as Error,
@@ -358,7 +359,9 @@ impl EffectSemantics<'_> {
                     .call_inputs
                     .insert(id, inputs.clone());
             }
-            self.callable_summaries.borrow_mut().invalidate();
+            self.callable_summaries
+                .borrow_mut()
+                .invalidate(CacheClear::Projection);
             return Ok(id);
         }
         let mut index = self.parameter_projection_index.borrow_mut();

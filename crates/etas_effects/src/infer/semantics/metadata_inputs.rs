@@ -1,4 +1,5 @@
 //! Resolve portable application dependencies after their lexical inputs are bound.
+use super::callable_summary::CacheClear;
 use super::{
     engine::EffectSemantics,
     specialize::{EffectSpecializationError as Error, TraceArgumentBinding},
@@ -109,7 +110,9 @@ impl EffectSemantics<'_> {
             if !solution.changed {
                 return Ok(());
             }
-            self.callable_summaries.borrow_mut().invalidate();
+            self.callable_summaries
+                .borrow_mut()
+                .invalidate(CacheClear::Projection);
         }
     }
 
@@ -140,7 +143,9 @@ impl EffectSemantics<'_> {
             if !solution.changed {
                 return Ok(result);
             }
-            self.callable_summaries.borrow_mut().invalidate();
+            self.callable_summaries
+                .borrow_mut()
+                .invalidate(CacheClear::Projection);
         }
     }
 
@@ -170,7 +175,9 @@ impl EffectSemantics<'_> {
             if !solution.changed {
                 return Ok(result);
             }
-            self.callable_summaries.borrow_mut().invalidate();
+            self.callable_summaries
+                .borrow_mut()
+                .invalidate(CacheClear::Projection);
         }
     }
 

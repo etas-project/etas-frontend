@@ -219,6 +219,11 @@ pub(super) struct Stats {
     pub dependency: usize,
     pub semantics: usize,
     pub waves: usize,
+    pub pending_after_narrow: usize,
+    pub attempted: usize,
+    pub rejected: usize,
+    pub serial_ready: usize,
+    pub serial_ns: u64,
 }
 
 type Batch = ComponentSolutions<EffectUnit, EffectSummary>;
@@ -248,59 +253,108 @@ pub(super) fn solve<'a>(
         .filter(|unit| !matches!(unit, EffectUnit::Item(_)))
         .filter_map(|unit| unit.owner())
         .collect();
+    // The partition is in callee-first order. An SCC becomes ready one
+    // level after its last prerequisite. Exclude static barriers here, then
+    // recheck publication if an attempted transfer fails isolation.
     let mut component_of = HashMap::new();
-    let mut costs = Vec::with_capacity(components.len());
+    let mut levels = Vec::<Vec<(usize, usize)>>::new();
+    let mut depths = vec![None; components.len()];
+    let mut eligible = 0;
+    let mut total_work = 0;
     for (index, component) in components.iter().enumerate() {
-        let cost = component
-            .iter()
-            .map(|&unit| indexes.work.cost(unit, input.hir, &excluded))
-            .sum::<Option<usize>>();
-        if cost.is_none() {
-            stats.semantics += 1;
+        if let Some(control) = control {
+            control.checkpoint()?;
         }
-        costs.push(cost);
         for &unit in component {
             component_of.insert(unit, index);
         }
-    }
-    let mut remaining = vec![0; components.len()];
-    let mut successors = vec![Vec::new(); components.len()];
-    let mut ready = Vec::new();
-    for (index, component) in components.iter().enumerate() {
-        let Some(weight) = costs[index] else { continue };
-        for dependency in component
+        let Some(weight) = component
+            .iter()
+            .map(|&unit| indexes.work.cost(unit, input.hir, &excluded))
+            .sum::<Option<usize>>()
+        else {
+            stats.semantics += 1;
+            continue;
+        };
+        let depth = component
             .iter()
             .flat_map(|&unit| graph.iter_dependencies(unit))
-        {
-            let source = component_of[&dependency];
-            if index != source {
-                remaining[index] += 1;
-                successors[source].push(index);
-            }
+            .map(|dependency| component_of[&dependency])
+            .filter(|&source| source != index)
+            .try_fold(0, |level, source| Some(level.max(depths[source]? + 1)));
+        let Some(depth) = depth else {
+            stats.dependency += 1;
+            continue;
+        };
+        depths[index] = Some(depth);
+        if levels.len() == depth {
+            levels.push(Vec::new());
         }
-        if remaining[index] == 0 {
-            ready.push((index, weight));
-        }
+        levels[depth].push((index, weight));
+        total_work += weight;
+        eligible += 1;
     }
 
-    // Small bodies are cheaper to solve locally than to distribute and merge.
-    // Adapt the next wave's grain to the transfer time measured in this solve.
-    let mut grain = 2304;
+    // Avoid creating isolated workers for a serial chain, a small request,
+    // or the serial tail after the last potentially parallel level.
+    const GRAIN: usize = 2304;
+    // Pool setup and merging dominate a single wave of light functions.
+    // Amortize that cost over the request, including later ready levels.
+    const MIN_PARALLEL_WORK: usize = 6 * GRAIN;
+    let Some(last_wide) = levels
+        .iter()
+        .rposition(|level| {
+            level.len() >= 2 && level.iter().map(|(_, weight)| weight).sum::<usize>() >= 2 * GRAIN
+        })
+        .filter(|_| total_work >= MIN_PARALLEL_WORK)
+    else {
+        stats.cost += eligible;
+        return Ok(Vec::new());
+    };
+    let mut grain = GRAIN;
     let mut solved = Vec::new();
-    let mut accepted = 0;
-    while !ready.is_empty() {
-        let work: usize = ready.iter().map(|(_, weight)| *weight).sum();
-        let jobs = executor.jobs().min(ready.len()).min(work / grain);
-        if jobs < 2 {
-            stats.cost += ready.len();
+    let mut saw_narrow = false;
+    for (level, mut ready) in levels.into_iter().enumerate() {
+        if stats.rejected > 0 {
+            let before = ready.len();
+            ready.retain(|&(id, _)| {
+                components[id]
+                    .iter()
+                    .flat_map(|&unit| graph.iter_dependencies(unit))
+                    .all(|unit| {
+                        component_of[&unit] == id
+                            || semantics.inputs.unit_effects.contains_key(&unit)
+                    })
+            });
+            stats.dependency += before - ready.len();
+            eligible -= before - ready.len();
+        }
+        if ready.is_empty() {
+            continue;
+        }
+        if level > last_wide {
+            stats.cost += eligible;
             break;
         }
-        if stats.waves == 0 {
-            // Initialize before dispatch: otherwise the first expression in
-            // each worker can contend on this shared OnceLock.
-            input.type_indexes.shapes(input.types);
+        eligible -= ready.len();
+        let work: usize = ready.iter().map(|(_, weight)| *weight).sum();
+        let jobs = executor.jobs().min(ready.len()).min(work / grain).max(1);
+        let serial = jobs == 1;
+        let started = Instant::now();
+        if serial {
+            if !saw_narrow {
+                stats.pending_after_narrow = eligible;
+                saw_narrow = true;
+            }
+        } else {
+            if stats.waves == 0 {
+                // Initialize before dispatch: otherwise the first expression in
+                // each worker can contend on this shared OnceLock.
+                input.type_indexes.shapes(input.types);
+            }
+            stats.waves += 1;
         }
-        stats.waves += 1;
+        stats.attempted += ready.len();
         // Keep similarly sized neighboring bodies together for HIR locality.
         // A source-order weighted partition also avoids sorting each wave.
         let mut chunks = vec![Vec::new(); jobs];
@@ -317,6 +371,7 @@ pub(super) fn solve<'a>(
             scheduled += weight;
             chunks[next].push(components[id].as_slice());
         }
+        let profiling = semantics.callable_summaries.get_mut().metrics.enabled;
         let units = &semantics.analysis_units;
         let published = &semantics.inputs.unit_effects;
         let batches = executor.try_map(chunks, control, |chunk| {
@@ -326,9 +381,11 @@ pub(super) fn solve<'a>(
                 input.clone(),
                 indexes,
                 EffectTypeQueries::read_only().into(),
+                Default::default(),
             );
             worker.analysis_units = Arc::clone(units);
             worker.query_control = control;
+            worker.callable_summaries.get_mut().metrics.enabled = profiling;
             let mut owners = HashSet::new();
             let mut imports = SummaryStore::new();
             let mut imported = HashSet::new();
@@ -369,35 +426,39 @@ pub(super) fn solve<'a>(
             Ok((
                 ns,
                 chunk.len(),
+                std::mem::take(&mut worker.callable_summaries.get_mut().metrics),
                 valid.then(|| (worker.take_transfers(), result)),
             ))
         })?;
         let nanos: u128 = batches.iter().map(|(ns, ..)| *ns).sum();
-        if nanos > 0 {
+        if !serial && nanos > 0 {
             grain = (1_000_000 * work as u128 / nanos).clamp(512, 4608) as usize;
         }
-        for (_, count, batch) in batches {
+        for (_, count, metrics, batch) in batches {
+            semantics
+                .callable_summaries
+                .get_mut()
+                .metrics
+                .merge(metrics);
             let Some((transfers, result)) = batch else {
                 stats.semantics += count;
+                stats.rejected += count;
                 continue;
             };
             if !semantics.merge_independent(transfers) {
                 stats.semantics += count;
+                stats.rejected += count;
                 continue;
             }
-            accepted += count;
-            for component in &result.convergence {
-                let id = component_of[&component.units[0]];
-                for &next in &successors[id] {
-                    remaining[next] -= 1;
-                    if remaining[next] == 0 {
-                        ready.push((next, costs[next].unwrap()));
-                    }
-                }
+            if serial {
+                stats.serial_ready += count;
+                stats.cost += count;
             }
             solved.push(result);
         }
+        if serial {
+            stats.serial_ns += started.elapsed().as_nanos() as u64;
+        }
     }
-    stats.dependency = components.len() - accepted - stats.semantics - stats.cost;
     Ok(solved)
 }

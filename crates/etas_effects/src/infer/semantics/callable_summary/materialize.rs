@@ -1,3 +1,4 @@
+use super::CacheClear;
 use std::collections::BTreeSet;
 
 use super::{super::engine::EffectSemantics, LatentSource};
@@ -115,7 +116,9 @@ impl EffectSemantics<'_> {
                 }
             }
         }
-        self.callable_summaries.get_mut().invalidate();
+        self.callable_summaries
+            .get_mut()
+            .invalidate(CacheClear::Materialize);
         self.materialize_callable_descriptors(instances)
     }
 }

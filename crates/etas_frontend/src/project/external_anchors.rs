@@ -7,8 +7,8 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 #[derive(Clone, Debug, Default)]
 pub(crate) struct ExternalImportAnchorIndex {
     package_spans: BTreeMap<ExternalPackageId, Span>,
-    item_spans: BTreeMap<(ExternalPackageId, Vec<String>), Span>,
-    module_spans: BTreeMap<(ExternalPackageId, Vec<String>), Span>,
+    item_spans: BTreeMap<ExternalPackageId, BTreeMap<Vec<String>, Span>>,
+    module_spans: BTreeMap<ExternalPackageId, BTreeMap<Vec<String>, Span>>,
     transitive_packages: BTreeSet<ExternalPackageId>,
 }
 
@@ -146,12 +146,20 @@ impl ExternalImportAnchorIndex {
 
     fn insert_item(&mut self, package: ExternalPackageId, item: Vec<String>, span: Span) {
         self.package_spans.entry(package).or_insert(span);
-        self.item_spans.entry((package, item)).or_insert(span);
+        self.item_spans
+            .entry(package)
+            .or_default()
+            .entry(item)
+            .or_insert(span);
     }
 
     fn insert_module(&mut self, package: ExternalPackageId, module: Vec<String>, span: Span) {
         self.package_spans.entry(package).or_insert(span);
-        self.module_spans.entry((package, module)).or_insert(span);
+        self.module_spans
+            .entry(package)
+            .or_default()
+            .entry(module)
+            .or_insert(span);
     }
 
     pub(crate) fn package_span(&self, package: ExternalPackageId) -> Option<Span> {
@@ -160,16 +168,13 @@ impl ExternalImportAnchorIndex {
 
     pub(crate) fn item_span(&self, package: ExternalPackageId, item: &[String]) -> Option<Span> {
         self.item_spans
-            .get(&(package, item.to_vec()))
-            .copied()
+            .get(&package)
+            .and_then(|items| items.get(item).copied())
             .or_else(|| {
-                self.module_spans
-                    .iter()
-                    .filter(|((candidate_package, module), _)| {
-                        *candidate_package == package && item.starts_with(module)
-                    })
-                    .max_by_key(|((_, module), _)| module.len())
-                    .map(|(_, span)| *span)
+                let modules = self.module_spans.get(&package)?;
+                (0..=item.len())
+                    .rev()
+                    .find_map(|end| modules.get(&item[..end]).copied())
             })
             .or_else(|| {
                 self.transitive_packages

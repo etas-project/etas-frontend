@@ -4,6 +4,11 @@ use etas_hir::{HirExprId, HirItemId};
 use std::cell::RefCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+/// Attribute descriptor roots to the transfer which selected a witness.
+/// The lexical owner of the invocation may be different from its reader.
+pub(super) type MethodSources =
+    RefCell<BTreeSet<(Option<HirItemId>, crate::MetadataCallableSource)>>;
+
 /// A transfer snapshot has no references to the type store or projector.
 /// Each sweep binds the current inputs and reuses only facts of clean owners.
 pub(crate) struct Transfers {
@@ -12,6 +17,7 @@ pub(crate) struct Transfers {
     pure_stmts: super::pure_sites::PureSites<etas_hir::HirStmtId>,
     generic_effect_rows: RefCell<HashMap<HirExprId, Vec<(String, crate::EffectRow)>>>,
     frozen_call_targets: HashMap<HirExprId, HirItemId>,
+    discovered_external_method_sources: MethodSources,
     discovered_spec_targets: RefCell<HashMap<HirExprId, BTreeSet<EffectUnit>>>,
     discovered_call_results: RefCell<super::state::DiscoveredCallResults>,
     trace_equations: crate::infer::recursive_trace::TraceEquations,
@@ -27,6 +33,7 @@ impl EffectSemantics<'_> {
             pure_stmts: take(&mut self.pure_stmts),
             generic_effect_rows: take(&mut self.generic_effect_rows),
             frozen_call_targets: take(&mut self.frozen_call_targets),
+            discovered_external_method_sources: take(&mut self.discovered_external_method_sources),
             discovered_spec_targets: take(&mut self.discovered_spec_targets),
             discovered_call_results: take(&mut self.discovered_call_results),
             trace_equations: take(&mut self.trace_equations),
@@ -132,6 +139,7 @@ impl EffectSemantics<'_> {
             pure_stmts: self.pure_stmts.clone(),
             generic_effect_rows: self.generic_effect_rows.clone(),
             frozen_call_targets: self.frozen_call_targets.clone(),
+            discovered_external_method_sources: self.discovered_external_method_sources.clone(),
             discovered_spec_targets: self.discovered_spec_targets.clone(),
             discovered_call_results: self.discovered_call_results.clone(),
             trace_equations: self.trace_equations.clone(),
@@ -263,6 +271,12 @@ impl EffectSemantics<'_> {
             .retain(|key, _| clean_expr(key));
         self.frozen_call_targets = old.frozen_call_targets;
         self.frozen_call_targets.retain(|key, _| clean_expr(key));
+        old.discovered_external_method_sources
+            .get_mut()
+            .retain(|(owner, _)| owner.is_some_and(|owner| !dirty.contains(&owner)));
+        self.discovered_external_method_sources
+            .get_mut()
+            .append(old.discovered_external_method_sources.get_mut());
         self.discovered_spec_targets = old.discovered_spec_targets;
         self.discovered_spec_targets
             .get_mut()

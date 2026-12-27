@@ -43,7 +43,7 @@ impl<'a> Pass<EffectPipelineContext<'a>> for SolveSummariesPass {
             Ok(snapshots) => std::sync::Arc::new(snapshots),
             Err(error) => return context.fail(error),
         };
-        let analysis = run_effect_analysis(
+        let analysis = crate::pipeline::revision::solve(
             EffectAnalysisInput {
                 type_indexes: context.type_indexes.clone(),
                 external_defaults: context.input.external_defaults,

@@ -1,3 +1,4 @@
+use super::callable_summary::CacheClear;
 use std::{
     collections::{BTreeMap, BTreeSet},
     sync::Arc,
@@ -41,8 +42,8 @@ fn node_count(snapshot: &CallableEnvironment) -> usize {
             .sum::<usize>()
 }
 
-/// Lowering can produce multiple expressions at one source span. Retain their
-/// local ordinal so the same site resolves on every round of the solver.
+/// A capture belongs to a lexical definition and an occurrence within it.
+/// Source positions belong to diagnostics and move independently of the site.
 #[derive(Default)]
 pub(super) struct CaptureSites {
     keys: std::collections::HashMap<HirExprId, CodeFingerprint>,
@@ -78,9 +79,9 @@ impl EffectSemantics<'_> {
         let path = declaration
             .symbol()
             .and_then(|symbol| self.hir.declaration_path(symbol));
-        let scope = serde_json::to_vec(&(path, declaration.span()))
+        let scope = serde_json::to_vec(&(path, declaration.span().source, owner))
             .map_err(|_| invalid("capture scope has no checked identity"))?;
-        let fingerprint = CodeFingerprint::of_bytes("etas.effects.capture-owner-scope.v1", &scope);
+        let fingerprint = CodeFingerprint::of_bytes("etas.effects.capture-owner-scope.v2", &scope);
         self.type_queries
             .capture_scopes
             .borrow_mut()
@@ -107,16 +108,28 @@ impl EffectSemantics<'_> {
         self.callables.capture_sites.get_or_init(|| {
             let mut sites = CaptureSites::default();
             let mut ordinals = std::collections::HashMap::<_, u32>::new();
+            let owners = &self.hir.index().expr_item;
             for (expr, node) in self.hir.exprs.iter() {
-                let span = node.span(&self.hir.blocks);
-                let ordinal = ordinals.entry(span).or_default();
-                let mut bytes = [0u8; 16];
-                bytes[..4].copy_from_slice(&span.source.0.to_le_bytes());
-                bytes[4..8].copy_from_slice(&span.range.start.0.to_le_bytes());
-                bytes[8..12].copy_from_slice(&span.range.end.0.to_le_bytes());
-                bytes[12..].copy_from_slice(&ordinal.to_le_bytes());
+                // A closed scalar subtree can grow new operands without
+                // introducing, removing or renumbering a call site. Give
+                // these nodes a separate ordinal space and retain a total
+                // bijection, including compiler-generated expressions.
+                let scalar = matches!(
+                    node,
+                    etas_hir::HirExpr::Literal(_)
+                        | etas_hir::HirExpr::Binary { .. }
+                        | etas_hir::HirExpr::Perform { .. }
+                );
+                let source = node.span(&self.hir.blocks).source.0;
+                let owner = owners.get(&expr).map_or(u32::MAX, |id| id.0);
+                let ordinal = ordinals.entry((source, owner, scalar)).or_default();
+                let mut bytes = [0u8; 13];
+                bytes[..4].copy_from_slice(&source.to_le_bytes());
+                bytes[4..8].copy_from_slice(&owner.to_le_bytes());
+                bytes[8..12].copy_from_slice(&ordinal.to_le_bytes());
+                bytes[12] = u8::from(scalar);
                 let key =
-                    CodeFingerprint::of_bytes("etas.effects.callable-capture-site.v2", &bytes);
+                    CodeFingerprint::of_bytes("etas.effects.callable-capture-site.v3", &bytes);
                 sites.keys.insert(expr, key);
                 sites.expressions.insert(key, expr);
                 *ordinal += 1;
@@ -255,7 +268,9 @@ impl EffectSemantics<'_> {
         self.dependencies.wrote_frame(id);
         Arc::make_mut(&mut self.callable_environments.borrow_mut()).insert(id, Arc::new(snapshot));
         self.callable_environment_nodes.set(nodes);
-        self.callable_summaries.borrow_mut().invalidate();
+        self.callable_summaries
+            .borrow_mut()
+            .invalidate(CacheClear::Environment);
         Ok(())
     }
 
@@ -343,7 +358,9 @@ impl EffectSemantics<'_> {
             self.dependencies.wrote_frame(id);
             Arc::make_mut(&mut environments).insert(id, Arc::new(joined));
             self.callable_environment_nodes.set(nodes);
-            self.callable_summaries.borrow_mut().invalidate();
+            self.callable_summaries
+                .borrow_mut()
+                .invalidate(CacheClear::Environment);
         } else {
             self.dependencies.read_frame(id);
         }

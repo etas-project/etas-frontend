@@ -538,6 +538,9 @@ impl EffectSemantics<'_> {
                 self.expr_type_contains_flow(*argument) || self.expr_type_has_parameters(*argument)
             })
         {
+            if self.trace_equations.has_active_component() {
+                self.source_snapshots.mark_opaque_equation();
+            }
             crate::infer::recursive_trace::defer_context(&mut specialized, site.call);
         }
         Ok(specialized)

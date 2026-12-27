@@ -2,7 +2,8 @@ pub use crate::arena::Arena;
 
 etas_core::id_type!(HirModuleId);
 etas_core::id_type!(HirItemId);
-etas_core::id_type!(HirExprId);
+mod relocation;
+pub use relocation::{HirExprId, RevisionRelocation, deserialize_revision_span};
 etas_core::id_type!(HirHandlerArmId);
 etas_core::id_type!(HirStmtId);
 etas_core::id_type!(HirPatId);

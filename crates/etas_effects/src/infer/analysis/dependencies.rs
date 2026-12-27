@@ -1,6 +1,9 @@
 //! Inputs actually consulted by each item's effect transfers. The scheduling
 //! unit includes its handler arms, parameter defaults and anonymous flows,
 //! which share expression facts and lexical captures.
+mod metrics;
+pub(super) use metrics::Causes;
+
 use super::{EffectAnalysisInput, delta::EffectDelta};
 use crate::{EffectUnit, facts::CallableEnvironmentId};
 use etas_hir::{HirExprId, HirItemId, SymbolId};
@@ -22,6 +25,7 @@ pub(crate) enum InputFact {
     HeapState(etas_types::TypeId),
     Projection(etas_code::CodeFingerprint),
     ExternalProjection(etas_code::CodeFingerprint),
+    MissingExternalProjection(etas_code::CodeFingerprint),
     CallInput(u32),
     MethodEvidence,
 }
@@ -85,7 +89,7 @@ pub(crate) struct RoundDependencies {
     recipes: RefCell<HashSet<u32>>,
     /// A diagnostic may be anchored in a callee even though it was emitted
     /// when applying that callee at this caller. Revisit its actual producer.
-    revisit: RefCell<HashSet<HirItemId>>,
+    revisit: RefCell<HashSet<(HirItemId, &'static str)>>,
     message_counts: (usize, usize, usize),
 }
 
@@ -219,15 +223,24 @@ impl RoundDependencies {
         self.read_frame(id);
     }
 
-    pub(crate) fn revisit_current(&self) {
+    pub(crate) fn reader(&self) -> Option<HirItemId> {
+        self.current
+    }
+
+    pub(crate) fn revisit_current(&self, reason: &'static str) {
         if let Some(item) = self.current {
-            self.revisit.borrow_mut().insert(item);
+            self.revisit.borrow_mut().insert((item, reason));
         }
     }
 
     pub(crate) fn select(&mut self, item: Option<HirItemId>, counts: (usize, usize, usize)) {
         if counts != self.message_counts {
-            self.revisit_current();
+            if counts.0 != self.message_counts.0 || counts.1 != self.message_counts.1 {
+                self.revisit_current("diagnostic");
+            }
+            if counts.2 != self.message_counts.2 {
+                self.revisit_current("requested_type");
+            }
             self.message_counts = counts;
         }
         self.current = item;
@@ -240,6 +253,7 @@ impl RoundDependencies {
         graph: &CallGraph<EffectUnit>,
         previous_dirty: &HashSet<HirItemId>,
         components: &[etas_hir_analysis::interprocedural::ComponentConvergence<EffectUnit>],
+        mut causes: Option<&mut Causes>,
     ) -> (HashSet<HirItemId>, bool) {
         let readers = self.readers.borrow();
         let readers_of = |fact| {
@@ -249,14 +263,29 @@ impl RoundDependencies {
                 .flat_map(Readers::iter)
                 .copied()
         };
-        let mut dirty = self.revisit.borrow().clone();
-        dirty.extend(self.changed_frames.borrow().iter().copied());
+        let mut dirty = HashSet::new();
+        let mut invalidate = |owner, reason| {
+            dirty.insert(owner);
+            if let Some(log) = causes.as_deref_mut() {
+                log.entry(owner).or_default().insert(reason);
+            }
+        };
+        for &(owner, reason) in self.revisit.borrow().iter() {
+            invalidate(owner, reason);
+        }
+        for &owner in self.changed_frames.borrow().iter() {
+            invalidate(owner, "frame");
+        }
         for &fact in &delta.facts {
-            dirty.extend(readers_of(fact));
+            for owner in readers_of(fact) {
+                invalidate(owner, fact.kind());
+            }
             if let InputFact::Capture(unit) = fact
                 && let Some(captures) = new.captured_values.get(&unit)
             {
-                dirty.extend(unit.owner());
+                if let Some(owner) = unit.owner() {
+                    invalidate(owner, "capture");
+                }
                 // Only a newly captured callable can change the graph.
                 if captures.values.values().flatten().any(|source| {
                     source
@@ -276,7 +305,9 @@ impl RoundDependencies {
                 .flat_map(|p| p.call_inputs.keys().copied())
                 .collect::<HashSet<_>>();
             for &id in self.recipes.borrow().difference(&retained) {
-                dirty.extend(readers_of(InputFact::CallInput(id)));
+                for owner in readers_of(InputFact::CallInput(id)) {
+                    invalidate(owner, "recipe");
+                }
             }
         }
         let mut pending_summaries = false;
@@ -292,7 +323,7 @@ impl RoundDependencies {
                 for caller in callers(owner) {
                     if !previous_dirty.contains(&caller) {
                         pending_summaries = true;
-                        dirty.insert(caller);
+                        invalidate(caller, "summary");
                     }
                 }
             }
@@ -305,7 +336,9 @@ impl RoundDependencies {
                     }
                 }
             }
-            dirty.extend(delta.topology);
+            for owner in delta.topology {
+                invalidate(owner, "topology");
+            }
         }
         if !dirty.is_empty() {
             self.close_dependencies(&mut dirty, components, HashMap::new());
@@ -416,5 +449,43 @@ impl RoundDependencies {
         self.revisit.get_mut().clear();
         self.message_counts = (0, 0, 0);
         self.current = None;
+    }
+}
+
+impl RoundDependencies {
+    /// Cross-revision slices replay direct summary edges, but never mutable
+    /// equations or a dependency on another owner's intermediate body facts.
+    pub(crate) fn revision_barriers(
+        &self,
+        hir: &etas_hir::HirRevision,
+        graph: &CallGraph<EffectUnit>,
+    ) -> std::collections::BTreeSet<HirItemId> {
+        let mut shared = HashSet::new();
+        // Lexical frames with no value inputs can be re-generated by
+        // a slice. The publisher requires exact equality of every such
+        // frame, including the complete set for the affected owners.
+        for (&reader, reads) in self.reads.borrow().iter() {
+            for read in reads {
+                let peer = match *read {
+                    InputFact::BodyFacts(owner) => Some(owner),
+                    InputFact::Capture(unit) => unit.owner(),
+                    InputFact::Value(expr) | InputFact::ValueProjections(expr) => {
+                        hir.index().expr_item.get(&expr).copied()
+                    }
+                    InputFact::Owner(owner)
+                        if !graph.has_call(EffectUnit::Item(reader), EffectUnit::Item(owner)) =>
+                    {
+                        Some(owner)
+                    }
+                    _ => None,
+                };
+                if let Some(owner) = peer
+                    && owner != reader
+                {
+                    shared.extend([owner, reader]);
+                }
+            }
+        }
+        shared.into_iter().collect()
     }
 }

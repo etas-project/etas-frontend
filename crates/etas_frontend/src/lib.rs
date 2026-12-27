@@ -71,8 +71,8 @@ pub use output::{
     ProjectExternalTypeInput, ProjectExternalTypeSpecSatisfactionInput, ProjectId, ProjectInput,
     ProjectOutput, ProjectStableSourceKeyInput, ProjectStandaloneSourcePackage,
     ProjectToolBindingInput, SOURCE_FILE_UNIT_KIND, SharedEffectOutput, SourcePackageOriginError,
-    StandardLibrary, StandardLibraryBehaviors, StandardLibraryInterface, StandardLibraryMode,
-    TopLevelLetFact, TopLevelLetFacts, UnitId,
+    StandardLibrary, StandardLibraryBehaviors, StandardLibraryContracts, StandardLibraryInterface,
+    StandardLibraryMode, TopLevelLetFact, TopLevelLetFacts, UnitId,
 };
 pub use package_metadata::{
     PackageMetadataArtifact, PackageMetadataBinInput, PackageMetadataBuildInput,
@@ -102,6 +102,7 @@ pub use residual::{
     CheckedResidualApplication, CheckedResidualBinding, CheckedResidualPlan, CheckedResidualPlans,
     ResidualActionError, ResidualBindingError,
 };
+pub use session::fir_cache::FirSnapshot;
 pub use session::{
     AllocationSnapshot, CheckMemoryReport, DefinitionTarget, DiagnosticDelta,
     FrontendArtifactStore, FrontendCacheConfig, FrontendMemoryProbe, FrontendSession,

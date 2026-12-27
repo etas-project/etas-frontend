@@ -6,7 +6,9 @@ use super::{ActionTraceDomain, EffectUnit};
 #[derive(
     Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, etas_core::RetainedSize,
 )]
-pub struct FrozenSourceLocation(etas_core::Span);
+pub struct FrozenSourceLocation(
+    #[serde(deserialize_with = "etas_hir::deserialize_revision_span")] etas_core::Span,
+);
 
 impl From<etas_core::Span> for FrozenSourceLocation {
     fn from(span: etas_core::Span) -> Self {

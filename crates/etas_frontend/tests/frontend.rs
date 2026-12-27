@@ -13044,3 +13044,91 @@ fn frontend_dump_diagnostics_preserves_structured_fields() {
             && diagnostic.suggestions.is_empty()
     }));
 }
+
+#[test]
+fn context_free_imported_method_reuses_checked_specializations() {
+    let mut producer = ProjectInput::single_source(SourceInput::anonymous(
+        r#"module dep.math;
+public type Number = { value: i32 };
+impl Number {
+    public flow project<T>(self, x: T) -> T ![] { return x; }
+}
+"#,
+    ));
+    producer.options.entry_policy = EntryPolicy::Optional;
+    let library = Frontend.check_project(producer);
+    assert!(library.diagnostics.is_empty(), "{:?}", library.diagnostics);
+    let artifact = build_package_metadata_artifact_from_checked(
+        PackageMetadataBuildInput {
+            definition_origin: Some(
+                etas_code::PackageKey::from_name_and_version("dep", "1.0.0").unwrap(),
+            ),
+            package_id: "dep".into(),
+            package_version: "1.0.0".into(),
+            package_edition: "2026".into(),
+            compiler_version: etas_frontend::FRONTEND_COMPILER_VERSION.into(),
+            source_payload_hash: "source".into(),
+            manifest_hash: "manifest".into(),
+            dependency_lock_hash: "lock".into(),
+            bins: vec![],
+            dependencies: vec![],
+            tool_bindings: vec![],
+        },
+        &library.checked.unwrap(),
+    )
+    .unwrap();
+    let (_, metadata) =
+        package_metadata_from_artifact(std::path::Path::new("dep.etasmeta"), &artifact.bytes)
+            .unwrap();
+    let mut input = ProjectInput::single_source(SourceInput::anonymous(
+        r#"module app.main;
+import dep.math.Number;
+flow first(n: Number) -> i32 ![] { return n.project(12); }
+flow second(n: Number) -> i32 ![] { return n.project(13); }
+flow text(n: Number) -> string ![] { return n.project("ok"); }
+flow main() -> i32 { return 0; }"#,
+    ));
+    input.environment = external_environment();
+    let public = metadata.public_metadata;
+    input.environment.external_public_metadata[0].methods = public.methods;
+    let decl = &mut input.environment.external_public_metadata[0].types[0];
+    decl.ty = Some(ProjectExternalTypeInput::Nominal {
+        path: decl.path.clone(),
+        representation: decl.ty.take().map(Box::new),
+    });
+    input.environment.external_public_metadata[0].constructor_contracts =
+        public.constructor_contracts;
+    input.environment.external_definition_origins.push(
+        etas_frontend::ProjectExternalDefinitionOriginsInput {
+            package: ExternalPackageId(0),
+            origins: public.definition_origins.unwrap(),
+            descriptors: public.definition_descriptors.map(std::sync::Arc::new),
+        },
+    );
+    let mut session = FrontendSession::new();
+    let project = session.open_project(input);
+    let output = session
+        .check(project, CheckRequest::one_shot().with_pipeline_timing(true))
+        .unwrap()
+        .output;
+    assert!(output.checked.is_some(), "{:?}", output.diagnostics);
+    let round = &output.effect_pipeline_artifacts.unwrap().rounds[0];
+    // Each mode needs one checked specialization per concrete type. The
+    // other i32 call has a different owner, frame and diagnostic span.
+    assert_eq!(round.method_core_entries, 4, "{round:?}");
+    assert_eq!(round.method_core_hits, 2, "{round:?}");
+    assert_eq!(round.metadata_specializations, 4, "{round:?}");
+    assert_eq!(round.solved_components, 4, "{round:?}");
+    let checked = output.checked.unwrap();
+    assert_eq!(checked.effects.metadata_call_targets.len(), 3);
+    for (call, sources) in &checked.effects.metadata_call_targets {
+        let expected = checked.types.expr_types[call];
+        let source = sources.first().unwrap();
+        let etas_effects::facts::MetadataCallableAnalysis::Solved { type_bindings, .. } =
+            &checked.effects.metadata_callables[source]
+        else {
+            panic!("published method descriptor should be solved")
+        };
+        assert!(type_bindings.iter().any(|(_, ty)| *ty == expected));
+    }
+}

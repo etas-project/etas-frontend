@@ -2,6 +2,8 @@ mod anchors;
 mod body_artifacts;
 mod external_metadata;
 mod json_codec;
+#[cfg(test)]
+mod ready_batches;
 pub(super) mod residual_identity;
 mod task_rows;
 
@@ -226,12 +228,6 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
             }
             context.type_environment = None;
         }
-        let methods = Instant::now();
-        if let Err(error) = context.load_standard_method_behaviors() {
-            return PassResult::failed(error);
-        }
-
-        let standard_methods_ns = methods.elapsed().as_nanos() as u64;
         // A source-library bundle requires valid declarations and types before
         // whole-library effect/provenance analysis can produce usable facts.
         if context.input.options.standard_library_mode
@@ -293,7 +289,7 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                 || (context.input.options.execution_target == crate::ExecutionTarget::Abc
                     && context.candidate.is_none()));
         let matching = Instant::now();
-        let previous = cache.as_ref().and_then(|c| c.effects.as_deref());
+        let previous = cache.as_ref().and_then(|c| c.effects());
         let capture_revision =
             revision.is_some() || cache.as_ref().is_some_and(|c| c.writer.is_some());
         let key = (capture_revision || previous.is_some())
@@ -305,32 +301,58 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
         let mut lookup = Lookup {
             key,
             record: previous,
+            capture: capture_revision,
             hit,
         };
         let diagnostics_before = context.diagnostics.len();
         let mut session = EffectRoundSession::default();
         session.metrics().revision_match_ns = matching.elapsed().as_nanos() as u64;
-        session.metrics().standard_methods_ns = standard_methods_ns;
+        let methods = Instant::now();
+        if let Some(verified) = lookup.hit.as_ref().and_then(|hit| hit.verified.as_ref()) {
+            context.validated_external_environment = verified.environment.clone();
+        } else if let Err(error) = context.load_standard_method_behaviors() {
+            return PassResult::failed(error);
+        }
+        session.metrics().standard_methods_ns = methods.elapsed().as_nanos() as u64;
         for round in 0..limit {
             #[cfg(test)]
             if tests::FRESH.get() {
                 session = EffectRoundSession::default();
             }
+            session.set_query_profiling(manager.config().collect_timing);
             let started = Instant::now();
             let mut requested = None;
-            let mut prepared = std::sync::OnceLock::new();
+            let prepared = std::sync::OnceLock::new();
             let first = round == 0;
-            let mode = if (first && capture_revision && lookup.key.is_some())
-                || matches!(
-                    library_analysis,
-                    Some(LibraryEffectAnalysisMode::Capture(_))
-                ) {
+            let mode = if matches!(
+                library_analysis,
+                Some(LibraryEffectAnalysisMode::Capture(_))
+            ) {
                 EffectAnalysisMode::CapturePrepared(&prepared)
             } else {
                 analysis_mode
             };
             let before = context.types.as_ref().map_or(0, |types| types.store.len());
-            let result = if materialize_substitutions {
+            let result = if let Some(verified) =
+                lookup.hit.as_ref().and_then(|hit| hit.verified.as_ref())
+            {
+                // The complete validated input is unchanged, including the
+                // SDK, entry, spans and typed observations. No trace plans
+                // can be transferred between project revisions.
+                if let Err(error) = record_reused_effect_body_artifacts(context) {
+                    return PassResult::failed(error);
+                }
+                context.effects = Some(verified.output.clone());
+                context.effect_pipeline_artifacts = Some(verified.artifacts.clone());
+                context.residual_plans = Some(Arc::default());
+                context.effect_body_outputs.clear();
+                session.metrics().revision_shared_facts = 1;
+                session.metrics().revision_replayed_units = verified.artifacts.units.len();
+                PassResult::changed(
+                    PreservedArtifacts::All,
+                    ArtifactSet::from([TYPE_OUTPUT, EFFECT_OUTPUT, VERIFIED_RESIDUAL_PLANS]),
+                )
+            } else if materialize_substitutions {
                 let Some(mut input_types) = context.types.clone() else {
                     return PassResult::failed("effect checking requires finalized type output");
                 };
@@ -396,6 +418,13 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                     }
                     let artifacts =
                         Arc::make_mut(context.effect_pipeline_artifacts.as_mut().unwrap());
+                    let equivalents = first_hit.as_ref().map_or(0, |hit| {
+                        hit.equivalents
+                            .difference(session.transferred())
+                            .filter(|id| artifacts.units.iter().any(|u| u.owner() == Some(**id)))
+                            .count()
+                    });
+                    let saved = session.take_revision();
                     session.publish(artifacts);
                     // The revision store may find matching projection metadata
                     // even when the solver ran. Only analysis replay skips work.
@@ -405,16 +434,20 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                         .filter_map(|unit| unit.owner())
                         .collect::<std::collections::HashSet<_>>()
                         .len();
-                    if let Some(hit) = first_hit.as_ref() {
-                        context.body_counts.effect_checked = hit.checked;
-                        context.body_counts.effect_reused = owners - hit.checked;
+                    let profile = artifacts.rounds.last_mut().unwrap();
+                    if first_hit.is_some() && profile.revision_replayed_units > 0 {
+                        profile.revision_equivalent_owners = equivalents;
+                        context.body_counts.effect_checked =
+                            (equivalents + profile.revision_transferred_owners).min(owners);
+                        context.body_counts.effect_reused =
+                            owners - context.body_counts.effect_checked;
                     } else if replaying {
                         context.body_counts.effect_reused = owners;
                     } else {
                         context.body_counts.effect_checked = owners;
+                        profile.revision_transferred_owners = owners;
                     }
                     let save = Instant::now();
-                    let profile = artifacts.rounds.last_mut().unwrap();
                     profile.revision_checked_owners = context.body_counts.effect_checked;
                     profile.revision_reused_owners = if replaying {
                         0
@@ -432,11 +465,37 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                         record = key.save(
                             revision.as_deref(),
                             first_hit.as_ref(),
-                            prepared.take(),
-                            previous,
+                            saved,
+                            (revision.is_some()
+                                && context
+                                    .residual_plans
+                                    .as_ref()
+                                    .is_some_and(|plans| plans.is_empty())
+                                && context
+                                    .types
+                                    .as_ref()
+                                    .unwrap()
+                                    .facts
+                                    .trace_spec_conformances
+                                    .is_empty()
+                                && context.residual_identities.is_none())
+                            .then(|| crate::session::effect_revision::Verified {
+                                environment: context.validated_external_environment.clone(),
+                                output: context.effects.as_ref().unwrap().clone(),
+                                artifacts: context
+                                    .effect_pipeline_artifacts
+                                    .as_ref()
+                                    .unwrap()
+                                    .clone(),
+                            }),
                         );
                     }
-                    profile.revision_save_ns = save.elapsed().as_nanos() as u64;
+                    if let Some(artifacts) =
+                        Arc::get_mut(context.effect_pipeline_artifacts.as_mut().unwrap())
+                    {
+                        artifacts.rounds.last_mut().unwrap().revision_save_ns +=
+                            save.elapsed().as_nanos() as u64;
+                    }
                     if let Some(cache) = cache {
                         cache.capture(context, record);
                         context.type_body_outputs.clear();
@@ -543,6 +602,7 @@ impl RunEffectPipelinePass {
         let external_effect_metadata = prepared.dependencies().clone();
         let registry = &context.std_registry;
         let interface = context.standard_library_interface();
+        let installed_only = context.uses_installed_environment();
         let result = lookup.prepare(manager.execution_control(), || {
             let started = Instant::now();
             let mut anchors =
@@ -551,8 +611,12 @@ impl RunEffectPipelinePass {
                 anchors.add_standard_library(package, &hir.hir, registry);
             }
             let mut diagnostics = Vec::new();
-            let mut contracts =
-                external_metadata::ExternalContractIndex::new(environment, registry, interface)?;
+            let mut contracts = external_metadata::ExternalContractIndex::new(
+                environment,
+                registry,
+                interface,
+                installed_only,
+            )?;
             let summaries = external_effect_summaries(
                 environment,
                 types,
@@ -596,9 +660,14 @@ impl RunEffectPipelinePass {
         };
         session.metrics().external_metadata_ns = elapsed;
         session.metrics().revision_match_ns += decode_ns;
-        let analysis_mode = lookup.hit.as_ref().map_or(analysis_mode, |hit| {
-            EffectAnalysisMode::ReplayRevision(&hit.facts)
-        });
+        let capture = std::mem::take(&mut lookup.capture)
+            && lookup.key.is_some()
+            && !lookup.hit.as_ref().is_some_and(|hit| hit.unchanged());
+        let prior = lookup
+            .hit
+            .as_mut()
+            .and_then(|hit| Some((hit.analysis.take()?, hit.dirty.clone())));
+        session.prepare_revision(capture, prior);
         let reachable_items = (context.check_scope == CheckScope::EntryReachable)
             .then_some(context.reachability.as_ref())
             .flatten()

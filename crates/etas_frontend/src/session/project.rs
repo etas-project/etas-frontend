@@ -124,11 +124,56 @@ impl<S: FrontendArtifactStore> super::FrontendSession<S> {
         persist: bool,
         profile: &etas_utils::ProfileHandle,
     ) -> Result<(CheckResponse, Option<Vec<u8>>), FrontendSessionError> {
+        let previous = previous.and_then(|bytes| crate::FirSnapshot::unpack(bytes, profile));
+        let (response, next) = self.check_entry_with_snapshot(
+            input,
+            collect_timing,
+            previous,
+            persist,
+            true,
+            profile,
+        )?;
+        Ok((response, next.and_then(|snapshot| snapshot.pack(profile))))
+    }
+
+    /// Check an entry against an authenticated snapshot. The returned revision
+    /// retains unchanged segments and is published only after backend success.
+    pub fn check_entry_for_fir_snapshot(
+        &self,
+        input: ProjectInput,
+        collect_timing: bool,
+        previous: Option<crate::FirSnapshot>,
+        persist: bool,
+        profile: &etas_utils::ProfileHandle,
+    ) -> Result<(CheckResponse, Option<crate::FirSnapshot>), FrontendSessionError> {
+        // An exact source product is looked up before this entry. With one
+        // file, a source edit always invalidates its entire parse record.
+        let keep_parses = input.sources.len() > 1;
+        self.check_entry_with_snapshot(
+            input,
+            collect_timing,
+            previous,
+            persist,
+            keep_parses,
+            profile,
+        )
+    }
+
+    fn check_entry_with_snapshot(
+        &self,
+        input: ProjectInput,
+        collect_timing: bool,
+        previous: Option<crate::FirSnapshot>,
+        persist: bool,
+        keep_parses: bool,
+        profile: &etas_utils::ProfileHandle,
+    ) -> Result<(CheckResponse, Option<crate::FirSnapshot>), FrontendSessionError> {
         let cache = super::fir_cache::EntryCache::prepare(
             &input,
             &self.std_registry,
             previous,
             persist,
+            keep_parses,
             profile,
         );
         let writer = cache.as_ref().and_then(|cache| cache.writer.clone());

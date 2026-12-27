@@ -601,6 +601,7 @@ where
     Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, etas_core::RetainedSize,
 )]
 pub struct TraceSpecConformanceModelFact {
+    #[serde(deserialize_with = "etas_hir::deserialize_revision_span")]
     pub span: Span,
     /// Present only when the declaration and all static source bindings have
     /// stable identities. This is not a verified residual plan.
@@ -683,6 +684,7 @@ pub struct PerformedActionFact {
     pub action: String,
     pub action_symbol: Option<SymbolId>,
     pub args: Vec<HirExprId>,
+    #[serde(deserialize_with = "etas_hir::deserialize_revision_span")]
     pub span: Span,
     pub summary: EffectSummary,
 }
@@ -872,6 +874,7 @@ pub struct HandlerActionFact {
     pub action: String,
     pub action_symbol: Option<SymbolId>,
     pub effect_type_args: Vec<etas_types::TypeId>,
+    #[serde(deserialize_with = "etas_hir::deserialize_revision_span")]
     pub span: Span,
 }
 

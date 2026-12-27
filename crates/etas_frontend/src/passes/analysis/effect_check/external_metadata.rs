@@ -32,6 +32,17 @@ mod defaults;
 mod descriptor_paths;
 pub(super) use defaults::external_parameter_defaults;
 
+fn method_graph_key(method: &etas_package_metadata::PublishedMethod) -> etas_code::CodeFingerprint {
+    let graph = etas_package_metadata::published_method_input_fingerprint(method);
+    etas_code::CodeFingerprint::of_parts(
+        "etas.effects.external-implementation.v1",
+        [
+            method.identity.fingerprint().as_bytes().as_slice(),
+            graph.as_bytes().as_slice(),
+        ],
+    )
+}
+
 pub(super) fn external_implementations(
     environment: &ProjectEnvironmentInput,
     types: &TypeOutput,
@@ -45,7 +56,7 @@ pub(super) fn external_implementations(
     let mut result: Vec<
         etas_effects::AnchoredExternalMetadata<etas_effects::ExternalSpecImplementationMetadata>,
     > = Vec::new();
-    let mut signatures = HashMap::new();
+    let mut signatures = HashMap::with_capacity(types.facts.external_methods.len());
     for fact in &types.facts.external_methods {
         let signature = signatures.entry(&fact.identity).or_insert(Some(fact));
         if signature.is_some_and(|prior| prior.signature != fact.signature) {
@@ -69,15 +80,12 @@ pub(super) fn external_implementations(
                         }
                         return Ok(None);
                     }
-                    let graph_fingerprint =
-                        etas_package_metadata::published_method_input_fingerprint(method);
-                    let graph_key = etas_code::CodeFingerprint::of_parts(
-                        "etas.effects.external-implementation.v1",
-                        [
-                            method.identity.fingerprint().as_bytes().as_slice(),
-                            graph_fingerprint.as_bytes().as_slice(),
-                        ],
-                    );
+                    let callable = etas_code::CallableId::method(method.identity.clone());
+                    let graph_key = contracts
+                        .installed
+                        .as_ref()
+                        .and_then(|installed| installed.method_graph_key(&callable))
+                        .unwrap_or_else(|| method_graph_key(method));
                     Ok(Some(etas_effects::ExternalSpecImplementationMetadata {
                         identity: method.identity.clone(),
                         owner_params: signature.owner_params.clone(),
@@ -89,9 +97,7 @@ pub(super) fn external_implementations(
                             &method.requirements,
                             types,
                         )?,
-                        callable_contract: contracts.get_callable(
-                            &etas_code::CallableId::method(method.identity.clone()),
-                        )?,
+                        callable_contract: contracts.get_callable(&callable)?,
                     }))
                 })();
             match checked {
@@ -315,7 +321,7 @@ pub(super) fn external_effect_summaries(
     String,
 > {
     let mut summaries = Vec::new();
-    let mut seen = HashSet::<(Option<String>, Vec<String>)>::new();
+    let mut seen = HashSet::<(Option<String>, &[String])>::new();
     for metadata in &environment.external_public_metadata {
         if anchors.package_span(metadata.package).is_none() {
             continue;
@@ -336,7 +342,7 @@ pub(super) fn external_effect_summaries(
             let Some(summary_span) = anchors.item_span(metadata.package, &summary.item) else {
                 continue;
             };
-            seen.insert((package_identity.clone(), summary.item.clone()));
+            seen.insert((package_identity.clone(), &summary.item));
             let contract = match &summary.definition {
                 Some(definition) => etas_code::CallableId::declaration(definition.clone())
                     .map_err(|error| error.to_string())
@@ -390,7 +396,7 @@ pub(super) fn external_effect_summaries(
             let Some(item_span) = anchors.item_span(metadata.package, item) else {
                 continue;
             };
-            if !seen.insert((package_identity.clone(), item.clone())) {
+            if !seen.insert((package_identity.clone(), item)) {
                 continue;
             }
             diagnostics.push(Diagnostic::effect_check(
@@ -412,7 +418,77 @@ type ContractCandidate<'a> = (
     &'a etas_code::descriptor::CallableHeaderInfo,
 );
 
+impl crate::StandardLibraryInterface {
+    /// Compile the SDK-only import index before splitting callable behaviors.
+    /// Resolve all action aliases and check duplicate headers in the producer.
+    pub fn prepare_effect_contracts(
+        &self,
+        registry: &etas_std::StdRegistry,
+    ) -> Result<crate::StandardLibraryContracts, String> {
+        let mut environment = ProjectEnvironmentInput::default();
+        self.append_environment(&mut environment);
+        let index = ExternalContractIndex::new(&environment, registry, None, false)?;
+        let mut slots = BTreeMap::new();
+        if let Some(headers) = &self.descriptors.headers {
+            for (slot, header) in headers.callables.iter().enumerate() {
+                if let Some(previous) = slots.insert(&header.id, slot)
+                    && &headers.callables[previous] != header
+                {
+                    return Err("conflicting installed callable contracts".into());
+                }
+            }
+        }
+        let mut method_graph_keys = self
+            .metadata
+            .methods
+            .iter()
+            .filter_map(|method| {
+                let callable = etas_code::CallableId::method(method.identity.clone());
+                let slot = slots.get(&callable)?;
+                Some((*slot, method_graph_key(method)))
+            })
+            .collect::<Vec<_>>();
+        method_graph_keys.sort_unstable_by_key(|&(slot, _)| slot);
+        Ok(crate::StandardLibraryContracts {
+            method_graph_keys,
+            headers: slots.into_values().collect(),
+            definition_paths: index.definition_paths,
+            graph: Default::default(),
+        })
+    }
+}
+
+struct InstalledContracts<'a> {
+    index: &'a crate::StandardLibraryContracts,
+    descriptors: &'a etas_code::descriptor::DefinitionDescriptorSet,
+    fingerprint: etas_code::CodeFingerprint,
+}
+
+impl InstalledContracts<'_> {
+    fn header_slot(&self, identity: &etas_code::CallableId) -> Option<usize> {
+        let headers = &self.descriptors.headers.as_ref()?.callables;
+        let position = self
+            .index
+            .headers
+            .binary_search_by(|&i| headers[i].id.cmp(identity))
+            .ok()?;
+        Some(self.index.headers[position])
+    }
+
+    fn method_graph_key(
+        &self,
+        identity: &etas_code::CallableId,
+    ) -> Option<etas_code::CodeFingerprint> {
+        let slot = self.header_slot(identity)?;
+        let records = &self.index.method_graph_keys;
+        let i = records.binary_search_by_key(&slot, |&(i, _)| i).ok()?;
+        Some(records[i].1)
+    }
+}
+
+#[derive(Default)]
 pub(super) struct ExternalContractIndex<'a> {
+    installed: Option<InstalledContracts<'a>>,
     paths: HashMap<crate::ExternalPackageId, HashMap<Vec<String>, &'a etas_code::DefinitionKey>>,
     candidates: HashMap<&'a etas_code::CallableId, Vec<ContractCandidate<'a>>>,
     graphs: HashMap<usize, Arc<etas_code::descriptor::DescriptorGraphInput>>,
@@ -424,8 +500,31 @@ impl<'a> ExternalContractIndex<'a> {
     pub(super) fn new(
         environment: &'a ProjectEnvironmentInput,
         std_registry: &etas_std::StdRegistry,
-        library: Option<&crate::StandardLibraryInterface>,
+        library: Option<&'a crate::StandardLibraryInterface>,
+        installed_only: bool,
     ) -> Result<Self, String> {
+        // Only the single, authenticated package has the installer's complete
+        // alias set. Other origins and path-only inputs use the normal merge.
+        if installed_only
+            && let Some(library) = library
+            && let Some(fingerprint) = library.installed_fingerprint(&library.descriptors)
+            && let Some(index) = library.installed_contracts(std_registry)
+            && environment.external_public_metadata.iter().all(|metadata| {
+                metadata
+                    .effect_summaries
+                    .iter()
+                    .all(|s| s.definition.is_some())
+            })
+        {
+            return Ok(Self {
+                installed: Some(InstalledContracts {
+                    index,
+                    descriptors: &library.descriptors,
+                    fingerprint,
+                }),
+                ..Self::default()
+            });
+        }
         let mut fingerprints = HashMap::new();
         let mut paths = HashMap::new();
         let mut candidates = HashMap::<_, Vec<_>>::new();
@@ -502,6 +601,7 @@ impl<'a> ExternalContractIndex<'a> {
             }
         }
         Ok(Self {
+            installed: None,
             paths,
             candidates,
             graphs: HashMap::new(),
@@ -530,6 +630,27 @@ impl<'a> ExternalContractIndex<'a> {
         &mut self,
         identity: &etas_code::CallableId,
     ) -> Result<Option<etas_effects::ExternalCallableContract>, String> {
+        if let Some(installed) = &self.installed {
+            let Some(slot) = installed.header_slot(identity) else {
+                return Ok(None);
+            };
+            let descriptors = installed.descriptors;
+            let header = &descriptors
+                .headers
+                .as_ref()
+                .expect("installed callable")
+                .callables[slot];
+            return Ok(Some(etas_effects::ExternalCallableContract {
+                definition_paths: installed.index.definition_paths.clone(),
+                descriptor_fingerprint: installed.fingerprint,
+                header: Arc::new(header.clone()),
+                graph: installed
+                    .index
+                    .graph
+                    .get_or_init(|| Arc::new(descriptors.graph.clone()))
+                    .clone(),
+            }));
+        }
         let Some(candidates) = self.candidates.get(identity) else {
             return Ok(None);
         };

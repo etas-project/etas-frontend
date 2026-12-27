@@ -1,4 +1,5 @@
 //! Select a callable's returned payload before binding the caller's arguments.
+use super::callable_summary::CacheClear;
 use std::collections::{BTreeMap, BTreeSet};
 
 use etas_code::descriptor::ValueProjectionStep as Step;
@@ -355,7 +356,9 @@ impl EffectSemantics<'_> {
                     return Some(result);
                 }
                 // A returned payload can refine the exits of a captured callable.
-                self.callable_summaries.borrow_mut().invalidate();
+                self.callable_summaries
+                    .borrow_mut()
+                    .invalidate(CacheClear::Projection);
             }
         })();
         let mut solver = self.projection_evaluation.borrow_mut();

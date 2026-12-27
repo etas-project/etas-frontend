@@ -19,7 +19,12 @@ impl EffectSemantics<'_> {
             self.external_summaries,
             self.query_control,
         )?;
-        let mut sources = self.discovered_external_method_sources.borrow().clone();
+        let mut sources = self
+            .discovered_external_method_sources
+            .borrow()
+            .iter()
+            .map(|&(_, source)| source)
+            .collect::<BTreeSet<_>>();
         let mut object_sources = BTreeSet::new();
         for witness in self
             .types

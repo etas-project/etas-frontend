@@ -5,6 +5,8 @@ use crate::{
 
 #[derive(Default)]
 pub(crate) struct EffectSourceSnapshots<'a> {
+    opaque_equations: std::sync::atomic::AtomicBool,
+    pub(crate) equation_types: std::sync::Mutex<std::collections::BTreeSet<etas_types::TypeId>>,
     sources: std::collections::HashMap<etas_core::SourceId, crate::EffectSourceSnapshot<'a>>,
     checked: std::sync::Mutex<
         std::collections::HashMap<
@@ -25,10 +27,43 @@ impl<'a> EffectSourceSnapshots<'a> {
                 .iter()
                 .map(|source| (source.source, *source))
                 .collect(),
+            opaque_equations: Default::default(),
+            equation_types: Default::default(),
             checked: Default::default(),
         })
     }
 
+    pub(crate) fn record_exit_inputs(&self, exits: &crate::CallableExitSummary) {
+        use crate::{CallableOutcome::*, ReturnObservation};
+        let mut ids = self.equation_types.lock().unwrap();
+        for exit in &exits.exits {
+            match &exit.outcome {
+                Returned { ty, observation }
+                | HandlerFinished { ty, observation }
+                | HandlerResumed { ty, observation } => {
+                    if matches!(observation, ReturnObservation::CallableSources(_)) {
+                        self.mark_opaque_equation();
+                    }
+                    ids.insert(*ty);
+                }
+                Raised { error } => {
+                    ids.insert(*error);
+                }
+                NonReturn => {}
+            }
+        }
+        if !exits.parameter_exits.is_empty() {
+            self.mark_opaque_equation();
+        }
+    }
+    pub(crate) fn mark_opaque_equation(&self) {
+        self.opaque_equations
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+    }
+    pub(crate) fn opaque_equations(&self) -> bool {
+        self.opaque_equations
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
     pub(crate) fn read_source_identity(&self) -> bool {
         self.checked
             .lock()

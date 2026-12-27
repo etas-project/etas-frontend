@@ -1,3 +1,4 @@
+use super::callable_summary::CacheClear;
 use super::engine::EffectSemantics;
 use super::shared::*;
 
@@ -47,7 +48,9 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
         for fact in self.inputs.std_callable_values.values_mut() {
             self.trace_equations.close_summary(&mut fact.summary);
         }
-        self.callable_summaries.get_mut().invalidate();
+        self.callable_summaries
+            .get_mut()
+            .invalidate(CacheClear::Component);
     }
 
     fn body_of(&self, unit: Self::Unit) -> HirAnalysisBody {
@@ -154,7 +157,9 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
             ));
             summary.support = InterpreterSupport::Rejected(FrontendRejectionReason::EscapedEffect);
         }
-        self.callable_summaries.get_mut().invalidate();
+        self.callable_summaries
+            .get_mut()
+            .invalidate(CacheClear::Unit);
         summary
     }
 
@@ -164,6 +169,14 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
         mut summary: Self::Summary,
         current: Option<&Self::Summary>,
     ) -> Self::Summary {
+        if self.trace_equations.has_active_component() {
+            if !matches!(context.unit, EffectUnit::Item(_)) {
+                self.source_snapshots.mark_opaque_equation();
+            }
+            if let Some(exits) = &summary.exits {
+                self.source_snapshots.record_exit_inputs(exits);
+            }
+        }
         self.trace_equations.summarize(context.unit, &mut summary);
         self.snapshots.canonicalize_rows(&mut summary);
         self.inputs
@@ -389,7 +402,9 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
                     self.inputs
                         .unit_effects
                         .insert(context.unit, summary.clone());
-                    self.callable_summaries.get_mut().invalidate();
+                    self.callable_summaries
+                        .get_mut()
+                        .invalidate(CacheClear::Unit);
                     return summary;
                 }
                 if matches!(

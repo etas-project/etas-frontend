@@ -11,6 +11,7 @@ use crate::infer::unit::EffectUnit;
 pub fn output_from_result(
     mut semantics: EffectSemantics<'_>,
     result: SummarySolverResult<EffectUnit, EffectSummary>,
+    round: Option<&mut crate::pipeline::EffectRound>,
 ) -> Result<(EffectAnalysisOutput, CallGraph<EffectUnit>), EffectPipelineError> {
     let SummarySolverResult {
         summaries: summary_store,
@@ -23,6 +24,9 @@ pub fn output_from_result(
     }
     semantics.materialize_captured_callable_analyses()?;
     semantics.materialize_metadata_callable_analyses()?;
+    if let Some(round) = round {
+        semantics.callable_summaries.get_mut().publish(round);
+    }
     let hir = semantics.hir;
     let interprocedural_diagnostics = solver_diagnostics
         .into_iter()

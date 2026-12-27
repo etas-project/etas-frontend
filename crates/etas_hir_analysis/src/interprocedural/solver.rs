@@ -97,9 +97,9 @@ impl SummarySolver {
         })
     }
 
-    /// Offer independent dirty SCCs to a semantic scheduler after discovery.
-    /// The scheduler can decline any component. Accepted components must be
-    /// fully solved and their body facts published before callers run.
+    /// Offer the canonical callee-first SCC partition after discovery.
+    /// A scheduler may decline any component. It can release a caller only
+    /// after solving its dependencies and publishing their verified facts.
     pub fn solve_partitioned<S, E>(
         &self,
         units: impl IntoIterator<Item = S::Unit>,

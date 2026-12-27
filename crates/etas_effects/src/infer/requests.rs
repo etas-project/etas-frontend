@@ -31,6 +31,7 @@ mod tests;
 pub struct ParameterRequest {
     pub target: ParameterCallTarget,
     pub parameter: String,
+    #[serde(deserialize_with = "etas_hir::deserialize_revision_span")]
     pub span: etas_core::Span,
     /// Lexically installed total handlers, not default-provider fallbacks.
     pub excluded: EffectSet,

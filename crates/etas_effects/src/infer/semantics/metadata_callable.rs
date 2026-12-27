@@ -27,6 +27,22 @@ pub(crate) struct MethodTemplate {
     summary: EffectSummary,
 }
 
+/// A unique checked implementation graph fixes its witness. Only a
+/// data-only frame can drop the application identity. Keep the receiver's
+/// type arguments separate from the method generics and preserve the lexical
+/// owner when resolving open effect rows.
+#[derive(PartialEq, Eq, Hash)]
+pub(super) struct MethodKey {
+    graph: etas_code::CodeFingerprint,
+    value: u32,
+    analysis: crate::CallableAnalysisKind,
+    mode: CallableSummaryMode,
+    types: Vec<(String, TypeId)>,
+    receiver: Vec<(TypeId, TypeId)>,
+    rows: Vec<(String, EffectRow)>,
+    row_owner: Option<etas_hir::HirItemId>,
+}
+
 fn context_free(
     node: &etas_package_metadata::CallableValueNode,
     checked: &crate::ExternalCallableValueMetadata,
@@ -319,9 +335,11 @@ impl EffectSemantics<'_> {
             .filter(|_| context_free(node, checked))
             .and_then(|_| self.external.method_template(source.graph, graph));
         let cached = slot.and_then(|slot| slot.get());
-        let mut summary = match cached {
-            Some(template) => template.summary.clone(),
-            None => self.metadata_summary_template(source, span, graph, node, checked)?,
+        let template = match cached {
+            Some(template) => std::borrow::Cow::Borrowed(&template.summary),
+            None => std::borrow::Cow::Owned(
+                self.metadata_summary_template(source, span, graph, node, checked)?,
+            ),
         };
         // Resolve pending origins once for this application. Both generic
         // namespaces and the specialization owner refer to this same frame.
@@ -343,6 +361,47 @@ impl EffectSemantics<'_> {
             }
             None => Default::default(),
         };
+        // Re-read the current frame even on a hit so dependency tracking,
+        // projection resolution and scope validation remain site-local.
+        let data_only = slot.is_some()
+            && environment.as_ref().is_none_or(|frame| {
+                frame.parameters.values().all(BTreeSet::is_empty)
+                    && source.environment.is_some_and(|id| {
+                        self.callable_environments
+                            .borrow()
+                            .get(&id)
+                            .is_some_and(|stored| std::sync::Arc::ptr_eq(stored, frame))
+                    })
+            });
+        let key = data_only.then(|| {
+            let mut receiver = type_parameters
+                .iter()
+                .map(|(&k, &v)| (k, v))
+                .collect::<Vec<_>>();
+            receiver.sort_unstable();
+            MethodKey {
+                graph: source.graph,
+                value: source.value,
+                analysis: source.analysis,
+                mode,
+                types: types.clone(),
+                receiver,
+                rows: rows.clone(),
+                row_owner: environment
+                    .as_ref()
+                    .filter(|_| !rows.is_empty())
+                    .map(|env| env.owner),
+            }
+        });
+        let core = key
+            .as_ref()
+            .and_then(|k| self.callable_summaries.borrow().methods.get(k).cloned());
+        if let Some(core) = core {
+            self.metadata_callable_scopes(source)?;
+            self.callable_summaries.borrow_mut().metrics.method_hits += 1;
+            return Ok(CallableSummaryPlan::Leaf(core));
+        }
+        let mut summary = template.into_owned();
         if let Some(method) = method {
             if cached.is_none() {
                 let (requirements, obligations) = self.method_requirements(&method.requirements)?;
@@ -387,6 +446,12 @@ impl EffectSemantics<'_> {
                 }));
             }
         }
+        let started = self
+            .callable_summaries
+            .borrow()
+            .metrics
+            .enabled
+            .then(std::time::Instant::now);
         summary = self
             .specialize_summary_with_residual_bindings(
                 &summary,
@@ -405,22 +470,20 @@ impl EffectSemantics<'_> {
                 }
                 other => other,
             })?;
-        // No callback in the declaration means no request or exit can
-        // need an argument. A data-only frame already present unchanged
-        // has no origin refinement to publish either. Validate its lexical
-        // scopes as usual, then let the solver stabilize the leaf directly.
-        if slot.is_some()
-            && environment.as_ref().is_none_or(|frame| {
-                frame.parameters.values().all(BTreeSet::is_empty)
-                    && source.environment.is_some_and(|id| {
-                        self.callable_environments
-                            .borrow()
-                            .get(&id)
-                            .is_some_and(|stored| std::sync::Arc::ptr_eq(stored, frame))
-                    })
-            })
-        {
+        self.callable_summaries.borrow_mut().metrics.specialize(
+            source,
+            mode,
+            started.map_or(0, |start| start.elapsed().as_nanos() as u64),
+        );
+        if let Some(key) = key {
             self.metadata_callable_scopes(source)?;
+            // No trace, request parameter, callback exit or selector in a
+            // context-free template can carry the application's span. The
+            // enclosing call still applies its own handlers and authority.
+            self.callable_summaries
+                .borrow_mut()
+                .methods
+                .insert(key, summary.clone());
             return Ok(CallableSummaryPlan::Leaf(summary));
         }
         let invocation_state = EffectState {
