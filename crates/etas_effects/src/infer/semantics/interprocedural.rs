@@ -57,6 +57,11 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
         unit.analysis_body_with_context(&self.context)
     }
 
+    fn refresh_edges(&self, unit: Self::Unit) -> bool {
+        unit.owner()
+            .is_some_and(|owner| self.relink.contains(&owner))
+    }
+
     fn needs_body_discovery(&self, unit: Self::Unit) -> bool {
         !self.spec_method_targets.is_empty() || self.work.needs_discovery(unit)
     }

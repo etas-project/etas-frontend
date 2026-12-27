@@ -72,6 +72,16 @@ pub trait HirAnalysisSemantics {
 
     fn incomplete_facts(&mut self, state: Self::Domain) -> Self::Domain;
 
+    /// Opt in only when repeating a body on the same abstract input is
+    /// idempotent. A change to any additional input must advance this epoch.
+    fn loop_transfer_epoch(&self) -> Option<u64> {
+        None
+    }
+
+    fn same_loop_input(&self, _first: &Self::Domain, _last: &Self::Domain) -> bool {
+        false
+    }
+
     fn join_loop_state(
         &mut self,
         _body: HirBlockId,

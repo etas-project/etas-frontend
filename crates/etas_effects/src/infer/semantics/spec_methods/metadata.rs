@@ -1,4 +1,3 @@
-use crate::infer::analysis::dependencies::InputFact;
 use std::collections::{BTreeMap, HashMap};
 
 use etas_code::CodeFingerprint;
@@ -34,7 +33,8 @@ impl EffectSemantics<'_> {
         generics: &[(String, CallableGenericParamKind)],
         span: Span,
     ) -> Result<ParameterCallTarget, EffectSpecializationError> {
-        self.dependencies.read(InputFact::MethodEvidence);
+        self.dependencies
+            .read(crate::infer::analysis::dependencies::InputFact::MethodEvidence);
         let declaration = self
             .types
             .facts
@@ -84,6 +84,7 @@ impl EffectSemantics<'_> {
                     "metadata method evidence exceeds its resource budget",
                 ));
             }
+            self.loop_traces.input_changed();
             self.dependencies.produces_input();
             std::sync::Arc::make_mut(&mut definitions).insert(key, std::sync::Arc::new(definition));
         }
@@ -102,7 +103,8 @@ impl EffectSemantics<'_> {
         state: &EffectState,
         generics: GenericArguments<'_>,
     ) -> Result<CallableEnvironmentId, EffectSpecializationError> {
-        self.dependencies.read(InputFact::MethodEvidence);
+        self.dependencies
+            .read(crate::infer::analysis::dependencies::InputFact::MethodEvidence);
         let types = generics.types;
         let rows = generics.rows;
         if let Some(environment) = environment {
@@ -416,14 +418,15 @@ impl EffectSemantics<'_> {
         invocation: CodeFingerprint,
         environment: CallableEnvironmentId,
     ) -> Result<super::MethodEvidence, EffectSpecializationError> {
-        self.dependencies.read(InputFact::MethodEvidence);
+        self.dependencies
+            .read(crate::infer::analysis::dependencies::InputFact::MethodEvidence);
         let definition = self
             .method_evidence
             .borrow()
             .get(&invocation)
             .cloned()
             .ok_or_else(|| invalid("metadata method has no evidence definition"))?;
-        let snapshot = self.callable_environment(environment)?;
+        let snapshot = self.shared_callable_environment(environment)?;
         let mut types = HashMap::new();
         let mut rows = Vec::new();
         for (position, (name, kind)) in definition.generics.iter().enumerate() {
@@ -546,7 +549,7 @@ impl EffectSemantics<'_> {
                 .capture_spec_implementation(
                     item,
                     environment,
-                    snapshot,
+                    &snapshot,
                     signature,
                     fact,
                     super::MethodInstantiation {
@@ -566,7 +569,7 @@ impl EffectSemantics<'_> {
                 .capture_external_spec_implementation(
                     implementation.declaration,
                     environment,
-                    snapshot,
+                    &snapshot,
                     signature,
                     fact,
                     super::MethodInstantiation {

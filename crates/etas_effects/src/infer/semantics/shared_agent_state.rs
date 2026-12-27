@@ -16,6 +16,25 @@ use crate::infer::analysis::dependencies::InputFact;
 use crate::{EffectUnit, ParameterCallTarget as Target};
 
 impl EffectSemantics<'_> {
+    // The solver can revisit an already published heap fact without
+    // changing it. An absent slot and a known empty slot remain distinct.
+    fn extend_shared_origins<K: Ord, V: Ord>(
+        &self,
+        slot: std::collections::btree_map::Entry<'_, K, BTreeSet<V>>,
+        incoming: impl IntoIterator<Item = V>,
+    ) {
+        use std::collections::btree_map::Entry;
+        let before = match &slot {
+            Entry::Occupied(slot) => Some(slot.get().len()),
+            Entry::Vacant(_) => None,
+        };
+        let values = slot.or_default();
+        values.extend(incoming);
+        if before != Some(values.len()) {
+            self.loop_traces.input_changed();
+        }
+    }
+
     pub(super) fn observe_heap_arguments(
         &self,
         callee: EffectUnit,
@@ -58,13 +77,14 @@ impl EffectSemantics<'_> {
                 continue;
             }
             if let Ok(sources) = self.trace_argument_origins(binding, state) {
-                self.discovered_call_results
-                    .borrow_mut()
-                    .origins
-                    .heap_arguments
-                    .entry(symbol)
-                    .or_default()
-                    .extend(sources);
+                self.extend_shared_origins(
+                    self.discovered_call_results
+                        .borrow_mut()
+                        .origins
+                        .heap_arguments
+                        .entry(symbol),
+                    sources,
+                );
             }
             let mut paths = self.value_input_paths(ty).unwrap_or_default();
             if let Some(etas_hir::SymbolDef::Param { owner, .. }) =
@@ -94,22 +114,24 @@ impl EffectSemantics<'_> {
                         path: suffix,
                     } = &binding
                     {
-                        self.discovered_call_results
-                            .borrow_mut()
-                            .origins
-                            .heap_argument_edges
-                            .entry((symbol, path.clone()))
-                            .or_default()
-                            .extend(sources.iter().map(|source| (*source, suffix.clone())));
+                        self.extend_shared_origins(
+                            self.discovered_call_results
+                                .borrow_mut()
+                                .origins
+                                .heap_argument_edges
+                                .entry((symbol, path.clone())),
+                            sources.iter().map(|source| (*source, suffix.clone())),
+                        );
                     }
                     if let Ok(sources) = self.trace_argument_origins(&binding, state) {
-                        self.discovered_call_results
-                            .borrow_mut()
-                            .origins
-                            .heap_argument_projections
-                            .entry((symbol, path))
-                            .or_default()
-                            .extend(sources);
+                        self.extend_shared_origins(
+                            self.discovered_call_results
+                                .borrow_mut()
+                                .origins
+                                .heap_argument_projections
+                                .entry((symbol, path)),
+                            sources,
+                        );
                     }
                 }
             }
@@ -135,13 +157,14 @@ impl EffectSemantics<'_> {
         for path in self.value_payload_paths(layout).unwrap_or_default() {
             if let Some(sources) = self.projected_sources(value, &path, state) {
                 self.dependencies.produces_input();
-                self.discovered_call_results
-                    .borrow_mut()
-                    .origins
-                    .heap_states
-                    .entry((component, path))
-                    .or_default()
-                    .extend(sources);
+                self.extend_shared_origins(
+                    self.discovered_call_results
+                        .borrow_mut()
+                        .origins
+                        .heap_states
+                        .entry((component, path)),
+                    sources,
+                );
             }
         }
     }
@@ -169,12 +192,13 @@ impl EffectSemantics<'_> {
                 break;
             }
             self.dependencies.produces_input();
-            discovered
-                .origins
-                .heap_states
-                .entry((component, path.clone()))
-                .or_default()
-                .extend(sources);
+            self.extend_shared_origins(
+                discovered
+                    .origins
+                    .heap_states
+                    .entry((component, path.clone())),
+                sources.iter().copied(),
+            );
         }
     }
 
@@ -290,12 +314,14 @@ impl EffectSemantics<'_> {
             };
             if let Some(parameter) = parameter {
                 self.dependencies.read(InputFact::HeapArgument(parameter));
-                self.discovered_call_results
-                    .borrow_mut()
-                    .origins
-                    .heap_arguments
-                    .entry(parameter)
-                    .or_default();
+                self.extend_shared_origins(
+                    self.discovered_call_results
+                        .borrow_mut()
+                        .origins
+                        .heap_arguments
+                        .entry(parameter),
+                    std::iter::empty(),
+                );
                 if let Some(component) = self.symbol_value_type(parameter)
                     && self
                         .types

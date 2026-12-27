@@ -22,6 +22,8 @@ pub enum EffectStage {
 pub enum EffectPipelineError {
     /// The type phase must intern this solved request ABI before analysis resumes.
     TypeMaterializationRequired(Vec<etas_types::Type>),
+    /// The first, provisional fixed point closes a checked task result.
+    TaskRowRefinementRequired,
     InvalidSourceIdentity {
         source: etas_core::SourceId,
         reason: String,
@@ -75,6 +77,9 @@ impl std::fmt::Display for EffectPipelineError {
                 formatter,
                 "effect request requires a materialized type: {ty:?}"
             ),
+            Self::TaskRowRefinementRequired => {
+                formatter.write_str("effect analysis requires checked task row refinement")
+            }
             Self::InvalidSourceIdentity { source, reason } => write!(
                 formatter,
                 "invalid effect source identity for {source:?}: {reason}"

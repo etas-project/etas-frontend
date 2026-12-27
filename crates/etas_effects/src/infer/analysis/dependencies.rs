@@ -28,6 +28,7 @@ pub(crate) enum InputFact {
     MissingExternalProjection(etas_code::CodeFingerprint),
     CallInput(u32),
     MethodEvidence,
+    CallbackGraph(etas_code::CodeFingerprint),
 }
 
 /// A local origin usually has a single reader. Avoid allocating a separate
@@ -86,7 +87,7 @@ pub(crate) struct RoundDependencies {
     /// unique edges so an owner can unlink its old reads on re-analysis.
     readers: RefCell<HashMap<InputFact, Readers>>,
     reads: RefCell<HashMap<HirItemId, Vec<InputFact>>>,
-    recipes: RefCell<HashSet<u32>>,
+    changed_recipes: RefCell<HashSet<HirItemId>>,
     /// A diagnostic may be anchored in a callee even though it was emitted
     /// when applying that callee at this caller. Revisit its actual producer.
     revisit: RefCell<HashSet<(HirItemId, &'static str)>>,
@@ -120,9 +121,6 @@ impl RoundDependencies {
             .insert(item)
         {
             self.reads.borrow_mut().entry(item).or_default().push(fact);
-            if let InputFact::CallInput(id) = fact {
-                self.recipes.borrow_mut().insert(id);
-            }
         }
     }
 
@@ -143,26 +141,16 @@ impl RoundDependencies {
                     .expr_item
                     .get(expr)
                     .is_some_and(|item| owners.contains(item)),
-                InputFact::Parameter(symbol)
-                | InputFact::Global(symbol)
-                | InputFact::GlobalProjections(symbol) => {
-                    match hir.symbols.get(*symbol).map(|s| &s.def) {
-                        // Resolving a direct callable path probes globals
-                        // before falling back to its immutable declaration.
-                        Some(etas_hir::SymbolDef::Item { item })
-                            if matches!(hir.items[*item], etas_hir::HirItem::Flow(_)) =>
-                        {
-                            owners.contains(item) || imported.contains(item)
-                        }
-                        Some(etas_hir::SymbolDef::Param { owner, .. }) => owners.contains(owner),
-                        Some(etas_hir::SymbolDef::Local { binding, .. }) => hir
-                            .index()
-                            .stmt_item
-                            .get(binding)
-                            .is_some_and(|item| owners.contains(item)),
-                        _ => false,
-                    }
-                }
+                // Resolving a path probes globals even for imports, enum
+                // constructors and declarations. Only a top-level binding
+                // can publish to the global value map within this sweep.
+                // Cross-owner summary and body reads are checked above.
+                InputFact::Global(symbol) | InputFact::GlobalProjections(symbol) => hir
+                    .symbols
+                    .get(*symbol)
+                    .is_some_and(|s| !matches!(s.def, etas_hir::SymbolDef::TopLevelLet { .. })),
+                // Callback parameter effects are immutable until publication.
+                InputFact::Parameter(_) => true,
                 InputFact::HeapArgument(_) => true,
                 _ => false,
             })
@@ -196,12 +184,38 @@ impl RoundDependencies {
                 reads.extend(facts);
             }
         }
-        self.recipes.get_mut().extend(worker.recipes.into_inner());
+        self.changed_recipes
+            .get_mut()
+            .extend(worker.changed_recipes.into_inner());
     }
 
     pub(crate) fn produces_input(&self) {
         if let Some(owner) = self.current {
             self.producers.borrow_mut().insert(owner);
+        }
+    }
+
+    pub(crate) fn has_recipe_reader(&self, id: u32) -> bool {
+        self.readers
+            .borrow()
+            .contains_key(&InputFact::CallInput(id))
+    }
+
+    pub(crate) fn pending_recipes(&self) -> bool {
+        !self.changed_recipes.borrow().is_empty()
+    }
+
+    pub(crate) fn wrote_recipe(&self, id: u32) {
+        if let Some(owners) = self.readers.borrow().get(&InputFact::CallInput(id)) {
+            // The active invocation is computing the equation (it reads
+            // its own placeholder during binding). Only a different reader
+            // may have committed a transfer against the old arguments.
+            self.changed_recipes.borrow_mut().extend(
+                owners
+                    .iter()
+                    .copied()
+                    .filter(|item| Some(*item) != self.current),
+            );
         }
     }
 
@@ -220,7 +234,6 @@ impl RoundDependencies {
         if let Some(readers) = self.frame_readers.borrow_mut().remove(&id) {
             self.changed_frames.borrow_mut().extend(readers);
         }
-        self.read_frame(id);
     }
 
     pub(crate) fn reader(&self) -> Option<HirItemId> {
@@ -254,7 +267,7 @@ impl RoundDependencies {
         previous_dirty: &HashSet<HirItemId>,
         components: &[etas_hir_analysis::interprocedural::ComponentConvergence<EffectUnit>],
         mut causes: Option<&mut Causes>,
-    ) -> (HashSet<HirItemId>, bool) {
+    ) -> (HashSet<HirItemId>, bool, HashSet<HirItemId>) {
         let readers = self.readers.borrow();
         let readers_of = |fact| {
             readers
@@ -287,29 +300,22 @@ impl RoundDependencies {
                     invalidate(owner, "capture");
                 }
                 // Only a newly captured callable can change the graph.
-                if captures.values.values().flatten().any(|source| {
-                    source
-                        .captured_call_target()
-                        .is_some_and(|target| !graph.has_call(unit, target))
-                }) {
-                    delta.topology.extend(unit.owner());
+                for source in captures.values.values().flatten() {
+                    if let Some(target) = source.captured_call_target()
+                        && !graph.has_call(unit, target)
+                    {
+                        delta.endpoints.insert(target);
+                        delta.topology.extend(unit.owner());
+                    }
                 }
             }
         }
-        // A sweep-local recipe ID is reusable only if a retained projection
-        // restores the recipe on the next sweep.
-        if !self.recipes.borrow().is_empty() {
-            let retained = new
-                .parameter_projections
-                .values()
-                .flat_map(|p| p.call_inputs.keys().copied())
-                .collect::<HashSet<_>>();
-            for &id in self.recipes.borrow().difference(&retained) {
-                for owner in readers_of(InputFact::CallInput(id)) {
-                    invalidate(owner, "recipe");
-                }
-            }
+        // A retained application has a stable slot for this solve. Invalidate
+        // observers of writes made after their reads, not all application sites.
+        for &owner in self.changed_recipes.borrow().iter() {
+            invalidate(owner, "recipe");
         }
+        let mut relink = HashSet::new();
         let mut pending_summaries = false;
         if !delta.summaries.is_empty() || !delta.topology.is_empty() {
             let callers = |item| {
@@ -327,26 +333,68 @@ impl RoundDependencies {
                     }
                 }
             }
-            // Newly discovered dispatch edges may merge formerly disjoint SCCs.
+            // A new edge u -> v can only close a cycle through old paths
+            // from a new destination back to a changed caller. Intersect
+            // both cones across the whole batch (cycles can use multiple
+            // new edges). Other callers need only summary notifications.
+            // A typed reset has no endpoints: take the full reverse closure.
+            let mut downstream = HashSet::new();
+            let mut stack: Vec<_> = delta.endpoints.iter().copied().collect();
+            let mut seen = HashSet::new();
+            while let Some(unit) = stack.pop() {
+                if seen.insert(unit) {
+                    downstream.extend(unit.owner());
+                    stack.extend(graph.iter_dependencies(unit));
+                }
+            }
             let mut pending: Vec<_> = delta.topology.iter().copied().collect();
             while let Some(item) = pending.pop() {
-                for caller in callers(item).chain(readers_of(InputFact::BodyFacts(item))) {
-                    if delta.topology.insert(caller) {
+                for caller in std::iter::once(EffectUnit::Item(item))
+                    .chain(self.nested.get(&item).into_iter().flatten().copied())
+                    .flat_map(|unit| graph.iter_dependents(unit))
+                    .filter_map(EffectUnit::owner)
+                {
+                    if (delta.endpoints.is_empty() || downstream.contains(&caller))
+                        && delta.topology.insert(caller)
+                    {
                         pending.push(caller);
                     }
                 }
             }
+            // Dispatch discovered while instantiating another body only
+            // contributes edges here. Recollect the lexical body's calls,
+            // but recompute its transfer only for true input changes or
+            // a possible change in recursive component membership.
+            for component in components {
+                if component.units.len() > 1 {
+                    for unit in &component.units {
+                        if let Some(owner) = unit.owner() {
+                            delta.remote_edges.remove(&owner);
+                        }
+                    }
+                }
+            }
             for owner in delta.topology {
-                invalidate(owner, "topology");
+                if delta.remote_edges.contains(&owner) && !downstream.contains(&owner) {
+                    relink.insert(owner);
+                } else {
+                    invalidate(owner, "topology");
+                }
             }
         }
         if !dirty.is_empty() {
             self.close_dependencies(&mut dirty, components, HashMap::new());
         }
-        (dirty, pending_summaries)
+        (dirty, pending_summaries, relink)
     }
 
     pub(crate) fn add_shared_inputs(&self, dirty: &mut HashSet<HirItemId>) {
+        // Typed retries restart the mutable graph and application equations.
+        for (input, readers) in self.readers.borrow().iter() {
+            if matches!(input, InputFact::CallInput(_) | InputFact::CallbackGraph(_)) {
+                dirty.extend(readers.iter().copied());
+            }
+        }
         dirty.extend(self.producers.borrow().iter().copied());
         dirty.extend(self.frame_readers.borrow().values().flatten().copied());
     }
@@ -435,9 +483,6 @@ impl RoundDependencies {
                 owners.remove(item);
                 if owners.first.is_none() {
                     readers.remove(&fact);
-                    if let InputFact::CallInput(id) = fact {
-                        self.recipes.get_mut().remove(&id);
-                    }
                 }
             }
         }
@@ -446,6 +491,7 @@ impl RoundDependencies {
             !readers.is_empty()
         });
         self.changed_frames.get_mut().clear();
+        self.changed_recipes.get_mut().clear();
         self.revisit.get_mut().clear();
         self.message_counts = (0, 0, 0);
         self.current = None;

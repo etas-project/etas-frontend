@@ -261,6 +261,45 @@ impl std::ops::DerefMut for LocalValues {
 }
 
 impl LocalValues {
+    fn join_shared(&mut self, other: &Self) -> bool {
+        if Rc::ptr_eq(&self.0, &other.0) {
+            return false;
+        }
+        // At a control-flow join the two states often differ only by facts
+        // discovered on one branch. Reuse that branch's frame when possible.
+        // less_equal requires every key, including known empty payloads.
+        if Rc::strong_count(&self.0) > 1 {
+            if other.less_equal(self) {
+                return false;
+            }
+            if self.less_equal(other) {
+                self.0 = Rc::clone(&other.0);
+                return true;
+            }
+        }
+        self.join_assign(other)
+    }
+
+    pub(super) fn extend_projection(
+        &mut self,
+        key: &(HirExprId, Vec<etas_code::descriptor::ValueProjectionStep>),
+        sources: &BTreeSet<LatentSource>,
+        refine: bool,
+    ) {
+        let pending = LatentSource::Unavailable { expr: key.0 };
+        if let Some(current) = self.value_projections.get(key)
+            && (!refine || !current.contains(&pending))
+            && sources.is_subset(current)
+        {
+            return;
+        }
+        let position = self.value_projections.entry(key.clone()).or_default();
+        if refine {
+            position.remove(&pending);
+        }
+        position.extend(sources);
+    }
+
     pub(crate) fn join_assign(&mut self, other: &LatentEnv) -> bool {
         if std::ptr::eq(self.0.as_ref(), other) || other == &LatentEnv::default() {
             return false;
@@ -358,10 +397,10 @@ impl JoinSemiLattice for EffectState {
         changed |= self.summary.join_branch(&other.summary);
         changed |= self
             .local_latent_values
-            .join_assign(&other.local_latent_values);
+            .join_shared(&other.local_latent_values);
         changed |= self
             .local_latent_containers
-            .join_assign(&other.local_latent_containers);
+            .join_shared(&other.local_latent_containers);
         for (slot, incoming) in &other.agent_state {
             changed |= !self.agent_state.contains_key(slot);
             let origins = self.agent_state.entry(slot.clone()).or_default();
@@ -457,8 +496,10 @@ where
     K: Ord,
     V: Ord,
 {
-    left.iter()
-        .all(|(key, values)| right.get(key).is_some_and(|other| values.is_subset(other)))
+    left.len() <= right.len()
+        && left
+            .iter()
+            .all(|(key, values)| right.get(key).is_some_and(|other| values.is_subset(other)))
 }
 
 #[cfg(test)]

@@ -354,27 +354,16 @@ impl EffectSemantics<'_> {
                         Some(all)
                     })
             };
-            let sources = found
-                .unwrap_or_else(|| [LatentSource::Unavailable { expr: site.call }].into())
-                .into_iter()
-                .collect::<Vec<_>>();
-            let key = (site.call, path.clone());
-            let position = state
+            let sources =
+                found.unwrap_or_else(|| [LatentSource::Unavailable { expr: site.call }].into());
+            let key = (site.call, path);
+            let complete = !sources
+                .iter()
+                .any(|source| matches!(source, LatentSource::Unavailable { .. }));
+            state
                 .local_latent_values
-                .value_projections
-                .entry(key.clone())
-                .or_default();
-            if !sources
-                .iter()
-                .any(|source| matches!(source, LatentSource::Unavailable { .. }))
-            {
-                position.retain(|source| !matches!(source, LatentSource::Unavailable { expr } if *expr == site.call));
-            }
-            position.extend(sources.iter().copied());
-            if !sources
-                .iter()
-                .any(|source| matches!(source, LatentSource::Unavailable { .. }))
-            {
+                .extend_projection(&key, &sources, complete);
+            if complete {
                 self.discovered_call_results
                     .borrow_mut()
                     .extend_projection(key, sources);
@@ -498,14 +487,18 @@ impl EffectSemantics<'_> {
                 });
             }
         }
-        if complete && let Some(previous) = state.local_latent_values.values.get_mut(&call) {
-            previous.retain(
-                |source| !matches!(source, LatentSource::Unavailable { expr } if *expr == call),
-            );
+        let pending = LatentSource::Unavailable { expr: call };
+        if let Some(previous) = state.local_latent_values.values.get(&call)
+            && (!complete || !previous.contains(&pending))
+            && sources.iter().all(|source| previous.contains(source))
+        {
+            return Ok(());
         }
-        state
-            .local_latent_values
-            .record_value_sources(call, sources);
+        let current = state.local_latent_values.values.entry(call).or_default();
+        if complete {
+            current.remove(&pending);
+        }
+        current.extend(sources);
         Ok(())
     }
 }

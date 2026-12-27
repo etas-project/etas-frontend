@@ -1,3 +1,5 @@
+mod task_rows;
+
 use std::time::Instant;
 
 use etas_types::pipeline::finalize::task_rows::TaskRowChanges;
@@ -105,6 +107,7 @@ pub struct EffectRound {
 /// checked task facts, but HIR, declarations, imports and roots stay fixed.
 #[derive(Default)]
 pub struct EffectRoundSession {
+    task_rows: task_rows::EarlyRefinement,
     pub(crate) profile_queries: bool,
     pub(super) prior: Option<(
         super::RevisionAnalysis,

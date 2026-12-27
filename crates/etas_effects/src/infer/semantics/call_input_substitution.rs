@@ -97,7 +97,13 @@ impl EffectSemantics<'_> {
                     .map_or(target, |(root, _)| root);
                 if bindings.contains_key(&target) || bindings.contains_key(&root) {
                     let binding = self
-                        .trace_argument(target, "callback input", bindings, state)?
+                        .trace_argument_in_context(
+                            target,
+                            "callback input",
+                            bindings,
+                            state,
+                            &mut Some(context),
+                        )?
                         .ok_or_else(|| invalid("callback input binding is missing"))?;
                     self.selected_input_binding(binding, path, state, call)?
                 } else if path.is_empty() {
@@ -400,13 +406,24 @@ impl EffectSemantics<'_> {
         path: &mut [Step],
         bindings: &TraceArgumentBindings,
         state: &EffectState,
+        binding_context: &mut Option<CodeFingerprint>,
     ) -> Result<(), Error> {
         if Step::call_inputs(path).is_empty() {
             return Ok(());
         }
-        let bytes = serde_json::to_vec(&bindings.iter().collect::<Vec<_>>())
-            .map_err(|_| invalid("callback input bindings have no checked encoding"))?;
-        let context = CodeFingerprint::of_bytes("etas.effects.input-substitution.v1", &bytes);
+        // The equation key covers the entire binding map, not the selected
+        // path. Reuse the same fingerprint until a binding changes.
+        let context = match *binding_context {
+            Some(context) => context,
+            None => {
+                let bytes = serde_json::to_vec(&bindings.iter().collect::<Vec<_>>())
+                    .map_err(|_| invalid("callback input bindings have no checked encoding"))?;
+                let context =
+                    CodeFingerprint::of_bytes("etas.effects.input-substitution.v1", &bytes);
+                *binding_context = Some(context);
+                context
+            }
+        };
         let outer = self.call_input_substitution.borrow().depth == 0;
         self.call_input_substitution.borrow_mut().depth += 1;
         let original_path = path.to_vec();

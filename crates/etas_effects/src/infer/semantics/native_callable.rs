@@ -264,49 +264,29 @@ impl EffectSemantics<'_> {
                         parameters.insert(target, origins);
                     }
                 }
-                LatentSource::Metadata(source) => {
-                    if let Some(id) = source.environment {
-                        for origins in self.callable_environment(id)?.parameters.into_values() {
-                            pending.extend(origins);
-                        }
-                    }
-                }
-                LatentSource::FrozenContract {
+                LatentSource::Metadata(crate::MetadataCallableSource {
+                    environment: Some(environment),
+                    ..
+                })
+                | LatentSource::FrozenContract {
                     environment: Some(environment),
                     ..
                 }
-                | LatentSource::Captured { environment, .. } => {
-                    for origins in self
-                        .callable_environment(environment)?
-                        .parameters
-                        .into_values()
-                    {
-                        pending.extend(origins);
-                    }
+                | LatentSource::Captured { environment, .. }
+                | LatentSource::Existential { environment, .. }
+                | LatentSource::MetadataObject(crate::MetadataObjectSource {
+                    environment: Some(environment),
+                    ..
+                }) => {
+                    let frame = self.shared_callable_environment(environment)?;
+                    pending.extend(frame.parameters.values().flatten().copied());
                 }
                 LatentSource::MethodResultProjection(id) => {
                     let environment = self.method_result_environment(id).ok_or_else(|| {
                         invalid("captured method result has no checked environment")
                     })?;
-                    pending.extend(
-                        self.callable_environment(environment)?
-                            .parameters
-                            .into_values()
-                            .flatten(),
-                    );
-                }
-                LatentSource::Existential { environment, .. }
-                | LatentSource::MetadataObject(crate::MetadataObjectSource {
-                    environment: Some(environment),
-                    ..
-                }) => {
-                    for origins in self
-                        .callable_environment(environment)?
-                        .parameters
-                        .into_values()
-                    {
-                        pending.extend(origins);
-                    }
+                    let frame = self.shared_callable_environment(environment)?;
+                    pending.extend(frame.parameters.values().flatten().copied());
                 }
                 _ => {}
             }
@@ -356,7 +336,7 @@ impl EffectSemantics<'_> {
         span: etas_core::Span,
         mode: CallableSummaryMode,
     ) -> Result<CallableSummaryPlan, EffectSpecializationError> {
-        let snapshot = self.callable_environment(environment)?;
+        let snapshot = self.shared_callable_environment(environment)?;
         let owner = unit
             .owner()
             .ok_or_else(|| invalid("captured callable has no checked owner"))?;
@@ -376,8 +356,8 @@ impl EffectSemantics<'_> {
         )?;
         let mut bindings = snapshot
             .parameters
-            .into_iter()
-            .map(|(target, sources)| (target, TraceArgumentBinding::Origins(sources)))
+            .iter()
+            .map(|(target, sources)| (*target, TraceArgumentBinding::Origins(sources.clone())))
             .collect::<TraceArgumentBindings>();
         let mut invocation_state = EffectState::for_unit(unit);
         invocation_state.owner = Some(snapshot.owner);
@@ -567,10 +547,12 @@ impl EffectSemantics<'_> {
         id: CallableEnvironmentId,
     ) -> Result<TraceArgumentBindings, EffectSpecializationError> {
         Ok(self
-            .callable_environment(id)?
+            .shared_callable_environment(id)?
             .parameters
-            .into_iter()
-            .map(|(parameter, sources)| (parameter, TraceArgumentBinding::Origins(sources)))
+            .iter()
+            .map(|(parameter, sources)| {
+                (*parameter, TraceArgumentBinding::Origins(sources.clone()))
+            })
             .collect())
     }
 }

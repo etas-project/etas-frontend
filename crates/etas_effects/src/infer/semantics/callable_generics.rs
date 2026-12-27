@@ -306,9 +306,12 @@ impl EffectSemantics<'_> {
             rows.insert(name, row);
         }
         let rows = rows.into_iter().collect::<Vec<_>>();
-        self.generic_effect_rows
-            .borrow_mut()
-            .insert(call, rows.clone());
+        if self.generic_effect_rows.borrow().get(&call) != Some(&rows) {
+            self.loop_traces.input_changed();
+            self.generic_effect_rows
+                .borrow_mut()
+                .insert(call, rows.clone());
+        }
         Ok((checked.types, rows))
     }
 

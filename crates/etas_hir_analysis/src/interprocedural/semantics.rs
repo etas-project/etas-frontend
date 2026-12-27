@@ -50,6 +50,12 @@ pub trait InterproceduralSemantics {
         true
     }
 
+    /// Recollect edges for an otherwise reusable transfer. Implementations
+    /// must invalidate bodies whose summaries or recursive inputs can change.
+    fn refresh_edges(&self, _unit: Self::Unit) -> bool {
+        false
+    }
+
     fn unit_dependencies(&self, _unit: Self::Unit) -> Vec<Self::Unit> {
         Vec::new()
     }

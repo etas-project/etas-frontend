@@ -46,6 +46,14 @@ impl HirAnalysisSemantics for EffectSemantics<'_> {
         control
     }
 
+    fn loop_transfer_epoch(&self) -> Option<u64> {
+        Some(self.loop_traces.epoch())
+    }
+
+    fn same_loop_input(&self, first: &Self::Domain, last: &Self::Domain) -> bool {
+        !first.incomplete && (std::ptr::eq(first, last) || first == last)
+    }
+
     fn join_loop_state(
         &mut self,
         _body: etas_hir::HirBlockId,
@@ -62,14 +70,21 @@ impl HirAnalysisSemantics for EffectSemantics<'_> {
         if let Some(header) = header {
             state.summary.action_trace = header;
         }
-        self.close_loop_origins(
-            &previous.local_latent_values,
-            &mut state.local_latent_values,
-        );
-        self.close_loop_origins(
-            &previous.local_latent_containers,
-            &mut state.local_latent_containers,
-        );
+        if !std::ptr::eq(&*previous.local_latent_values, &*state.local_latent_values) {
+            self.close_loop_origins(
+                &previous.local_latent_values,
+                &mut state.local_latent_values,
+            );
+        }
+        if !std::ptr::eq(
+            &*previous.local_latent_containers,
+            &*state.local_latent_containers,
+        ) {
+            self.close_loop_origins(
+                &previous.local_latent_containers,
+                &mut state.local_latent_containers,
+            );
+        }
         previous != *state
     }
 

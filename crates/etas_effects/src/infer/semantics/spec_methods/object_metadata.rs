@@ -143,13 +143,13 @@ impl EffectSemantics<'_> {
             MethodTarget::Source { callable, .. } => {
                 self.discovered_spec_targets
                     .borrow_mut()
-                    .entry(input.call)
+                    .entry((self.dependencies.reader(), input.call))
                     .or_default()
                     .insert(crate::EffectUnit::Item(*callable));
                 self.capture_spec_implementation(
                     *callable,
                     input.invocation,
-                    actual,
+                    &actual,
                     input.declaration,
                     input.method,
                     arguments,
@@ -158,7 +158,7 @@ impl EffectSemantics<'_> {
             MethodTarget::External { .. } => self.capture_external_spec_implementation(
                 implementation.declaration,
                 input.invocation,
-                actual,
+                &actual,
                 input.declaration,
                 input.method,
                 arguments,

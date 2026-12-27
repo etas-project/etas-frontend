@@ -288,6 +288,7 @@ impl EffectSemantics<'_> {
             .map_or(Some(0), |id| id.checked_add(1))
             .ok_or_else(|| invalid("callback input index exceeds u32"))?;
         index.insert(nodes);
+        self.loop_traces.input_changed();
         index.input_ids.insert(key, id);
         index.call_inputs.insert(id, Arc::new(inputs));
         self.dependencies.read(InputFact::CallInput(id));
@@ -347,18 +348,21 @@ impl EffectSemantics<'_> {
             }
             index.nodes = nodes;
             let inputs = Arc::new(inputs);
+            self.loop_traces.input_changed();
+            self.dependencies.wrote_recipe(id);
             index.call_inputs.insert(id, inputs.clone());
-            let users = index.input_users.get(&id).cloned().unwrap_or_default();
-            drop(index);
-            let mut projections = self.parameter_projections.borrow_mut();
-            let projections = Arc::make_mut(&mut projections);
-            for user in users {
-                projections
-                    .get_mut(&user)
-                    .ok_or_else(|| invalid("application input user is missing"))?
-                    .call_inputs
-                    .insert(id, inputs.clone());
+            if let Some(users) = index.input_users.get(&id) {
+                let mut projections = self.parameter_projections.borrow_mut();
+                let projections = Arc::make_mut(&mut projections);
+                for user in users {
+                    projections
+                        .get_mut(user)
+                        .ok_or_else(|| invalid("application input user is missing"))?
+                        .call_inputs
+                        .insert(id, inputs.clone());
+                }
             }
+            drop(index);
             self.callable_summaries
                 .borrow_mut()
                 .invalidate(CacheClear::Projection);
@@ -378,6 +382,7 @@ impl EffectSemantics<'_> {
             .map_or(Some(0), |id| id.checked_add(1))
             .ok_or_else(|| invalid("callback input index exceeds u32"))?;
         index.insert(nodes);
+        self.loop_traces.input_changed();
         index.joined_inputs.insert(key, id);
         index.call_inputs.insert(id, Arc::new(inputs));
         self.dependencies.read(InputFact::CallInput(id));

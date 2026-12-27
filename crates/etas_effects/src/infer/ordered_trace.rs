@@ -18,7 +18,10 @@ use crate::{ActionTraceDomain as Trace, CallableExitSummary, EffectSummary, Effe
 type LoopKey = (Option<EffectUnit>, HirBlockId, Option<CodeFingerprint>);
 
 #[derive(Default)]
-pub(crate) struct LoopTraces(Vec<LoopTrace>);
+pub(crate) struct LoopTraces {
+    stack: Vec<LoopTrace>,
+    epoch: std::cell::Cell<u64>,
+}
 
 pub(crate) struct LoopTrace {
     id: CodeFingerprint,
@@ -30,9 +33,17 @@ pub(crate) struct LoopTrace {
 }
 
 impl LoopTraces {
+    pub(super) fn epoch(&self) -> u64 {
+        self.epoch.get()
+    }
+
+    pub(super) fn input_changed(&self) {
+        self.epoch.set(self.epoch.get().wrapping_add(1));
+    }
+
     pub(crate) fn begin(&mut self, key: LoopKey, entry: &Trace) -> Trace {
         let id = super::recursive_trace::identity(&("loop-header", key));
-        self.0.push(LoopTrace {
+        self.stack.push(LoopTrace {
             id,
             entry: entry.clone(),
             back: None,
@@ -44,7 +55,7 @@ impl LoopTraces {
     }
 
     pub(crate) fn join(&mut self, back: &Trace) -> Trace {
-        let equation = self.0.last_mut().expect("entered loop equation");
+        let equation = self.stack.last_mut().expect("entered loop equation");
         let changed = match &mut equation.back {
             Some(previous) => previous.choice_assign(back.clone()),
             None => {
@@ -62,11 +73,11 @@ impl LoopTraces {
     }
 
     pub(crate) fn facts_mut(&mut self) -> Option<&mut HashSet<TraceFact>> {
-        self.0.last_mut().map(|equation| &mut equation.facts)
+        self.stack.last_mut().map(|equation| &mut equation.facts)
     }
 
     pub(crate) fn end(&mut self) -> LoopTrace {
-        let equation = self.0.pop().expect("entered loop equation");
+        let equation = self.stack.pop().expect("entered loop equation");
         // Facts written in an inner loop can still refer to an outer header.
         if let Some(parent) = self.facts_mut() {
             parent.extend(&equation.facts);

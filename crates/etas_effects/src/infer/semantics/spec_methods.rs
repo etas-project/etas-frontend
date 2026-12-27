@@ -27,6 +27,8 @@ impl super::engine::EffectSemantics<'_> {
                 .get(&call)
                 .is_some_and(|method| method.signature.effects.is_none()),
             ParameterCallTarget::MetadataSpecMethod { invocation, .. } => {
+                self.dependencies
+                    .read(crate::infer::analysis::dependencies::InputFact::MethodEvidence);
                 let definitions = self.method_evidence.borrow();
                 let method = &definitions[&invocation].invocation;
                 self.types

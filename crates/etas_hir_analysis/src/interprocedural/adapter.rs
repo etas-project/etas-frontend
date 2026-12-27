@@ -310,6 +310,14 @@ where
         <S as HirAnalysisSemantics>::loop_fixpoint_incomplete(self.semantics, body, state)
     }
 
+    fn loop_transfer_epoch(&self) -> Option<u64> {
+        self.semantics.loop_transfer_epoch()
+    }
+
+    fn same_loop_input(&self, first: &Self::Domain, last: &Self::Domain) -> bool {
+        self.semantics.same_loop_input(first, last)
+    }
+
     fn join_loop_state(
         &mut self,
         body: HirBlockId,

@@ -21,7 +21,10 @@ impl EffectSemantics<'_> {
                 .or_default()
                 .insert(unit);
         }
+        // Discovery may run on a retained body to refresh edges only.
+        // Its empty state cannot replace a solved invocation projection.
         if matches!(target, CallTarget::Dynamic)
+            && context.phase == etas_hir_analysis::interprocedural::AnalysisPhase::SolveSummaries
             && let Some(sources) = self.latent_sources_for_expr(state, callee)
         {
             self.inputs

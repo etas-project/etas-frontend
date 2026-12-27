@@ -15,6 +15,9 @@ use super::fir_cache::{
 };
 use crate::{CheckScope, ProjectContext};
 
+mod agents;
+pub(crate) use agents::Refinements;
+
 type Digest = [u8; 32];
 
 #[derive(Clone, Debug, etas_core::RetainedSize)]
@@ -25,7 +28,7 @@ pub(crate) struct Key {
     slots: Vec<Slot>,
     positions: Positions,
     expr_count: u32,
-    has_agents: bool,
+    pub has_agents: bool,
 }
 
 /// In-process sessions retain the prepared snapshot, never the mutable solver
@@ -45,6 +48,7 @@ pub(crate) struct Session {
 
 pub(crate) struct Match {
     pub analysis: Option<RevisionAnalysis>,
+    pub refinements: Option<Refinements>,
     pub dirty: BTreeSet<HirItemId>,
     pub relocated: bool,
     types_changed: bool,
@@ -98,7 +102,10 @@ impl Key {
             || context.library_effect_analysis.is_some()
             || (context.standard_method_loader.is_some()
                 && context.input.options.standard_library_artifact.is_none())
-            || !context.diagnostics.is_empty()
+            || context
+                .diagnostics
+                .iter()
+                .any(|d| d.severity == etas_core::Severity::Error)
         {
             return None;
         }
@@ -110,9 +117,7 @@ impl Key {
             .items
             .iter()
             .any(|(_, item)| matches!(item, etas_hir::HirItem::Agent(_)));
-        if has_agents && !in_memory {
-            return None;
-        }
+        let private = has_agents && !in_memory;
         // Identity includes the declaration image and all typed call-site
         // witnesses. Only closed scalar trees in value positions get slots.
         // Limits, patterns, selectors and arguments retain their exact tokens.
@@ -130,6 +135,17 @@ impl Key {
                 _ => {}
             }
         }
+        if private {
+            // Only ordinary string-valued block results and local values.
+            // Injection keys and other direct arguments retain their bytes.
+            for (_, block) in hir.blocks.iter() {
+                if let Some(id) = block.final_expr
+                    && matches!(hir.exprs[id], HirExpr::Literal(HirLiteral::String { .. }))
+                {
+                    sites[id.0 as usize] = true;
+                }
+            }
+        }
         let mut operands = vec![false; hir.exprs.len()];
         for (id, node) in hir.exprs.iter() {
             match node {
@@ -140,7 +156,7 @@ impl Key {
                         }
                     }
                 }
-                HirExpr::Record(record) => {
+                HirExpr::Record(record) if !private => {
                     for field in &record.fields {
                         if let etas_hir::HirFieldInit::Named { value, .. } = field {
                             sites[value.0 as usize] = true;
@@ -232,6 +248,13 @@ impl Key {
                 } else {
                     1
                 }
+            } else if private
+                && sites[index]
+                && matches!(hir.exprs[root], HirExpr::Literal(HirLiteral::String { .. }))
+            {
+                5
+            } else if private {
+                continue;
             } else {
                 0
             };
@@ -275,7 +298,7 @@ impl Key {
             .store
             .local_types()
             .iter()
-            .filter(|ty| !matches!(ty, etas_types::Type::Var(_)))
+            .filter(|ty| private || !matches!(ty, etas_types::Type::Var(_)))
             .collect::<Vec<_>>();
         let layout = (
             reachable,
@@ -301,8 +324,16 @@ impl Key {
                 })
                 .collect::<Vec<_>>(),
         );
-        let (type_map, layout) =
-            etas_types::RevisionTypeMap::bind(&types.store, || encode(&layout, SNAPSHOT_BUDGET))?;
+        let (type_map, layout) = if private {
+            hash.update(b"private-agent");
+            hash.update(&(types.store.len() as u64).to_le_bytes());
+            (
+                etas_types::RevisionTypeMap::default(),
+                encode(&layout, SNAPSHOT_BUDGET)?,
+            )
+        } else {
+            etas_types::RevisionTypeMap::bind(&types.store, || encode(&layout, SNAPSHOT_BUDGET))?
+        };
         hash.update(blake3::hash(&layout).as_bytes());
         if in_memory {
             hash.update(&super::fir_cache::revision_environment(
@@ -315,6 +346,22 @@ impl Key {
         for source in &input.sources {
             hash.update(&source.id.0.to_le_bytes());
             let text = source.text.as_bytes();
+            if private {
+                let mut spans = holes.remove(&source.id).unwrap_or_default();
+                spans.sort_unstable();
+                let mut previous = 0;
+                hash.update(&(text.len() as u64).to_le_bytes());
+                hash.update(&(spans.len() as u64).to_le_bytes());
+                for (start, end, _) in spans {
+                    hash.update(&start.to_le_bytes());
+                    hash.update(&end.to_le_bytes());
+                    hash.update(text.get(previous..start as usize)?);
+                    previous = end as usize;
+                    found += 1;
+                }
+                hash.update(text.get(previous..)?);
+                continue;
+            }
             let tokens;
             let stream = if let Some(parse) = context
                 .parsed_sources
@@ -442,6 +489,7 @@ impl Key {
         Some((
             Match {
                 analysis: None,
+                refinements: None,
                 dirty,
                 equivalents,
                 types_changed: map.types_changed,
@@ -495,11 +543,19 @@ impl Key {
             slots: record.decode_slots(&self.slots)?,
             positions: record.decode_positions(&self.positions)?,
             expr_count,
-            has_agents: false,
+            has_agents: self.has_agents,
         };
         let (mut hit, map) = self.compare(&key)?;
-        let (mut analysis, nodes): (RevisionAnalysis, NodeFacts) =
-            self.types.scope(|| map.decode(|| record.decode_facts()))?;
+        let (mut analysis, nodes): (RevisionAnalysis, NodeFacts) = if self.has_agents {
+            if !hit.unchanged() {
+                return None;
+            }
+            let (analysis, nodes, refinements) = agents::unpack(record)?;
+            hit.refinements = Some(refinements);
+            (analysis, nodes)
+        } else {
+            self.types.scope(|| map.decode(|| record.decode_facts()))?
+        };
         nodes.restore(&mut analysis)?;
         hit.analysis = Some(analysis);
         hit.validate()
@@ -511,6 +567,7 @@ impl Key {
         reuse: Option<&Match>,
         analysis: Option<RevisionAnalysis>,
         verified: Option<Verified>,
+        refinements: Option<Refinements>,
     ) -> Option<EffectUpdate> {
         let unchanged = reuse.is_some_and(Match::unchanged);
         if let Some(session) = session {
@@ -541,10 +598,12 @@ impl Key {
         } else {
             let mut analysis = analysis?;
             let nodes = NodeFacts::extract(&mut analysis);
-            Some(
+            Some(if self.has_agents {
+                agents::pack(analysis, nodes, refinements?)?
+            } else {
                 self.types
-                    .scope(|| encode((analysis, nodes), EFFECT_BUDGET - key.len()))?,
-            )
+                    .scope(|| encode((analysis, nodes), EFFECT_BUDGET - key.len()))?
+            })
         };
         Some(EffectUpdate {
             key,

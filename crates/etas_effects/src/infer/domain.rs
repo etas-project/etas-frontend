@@ -7,6 +7,7 @@ use crate::{Effect, EffectRow, EffectSet, RequirementSet};
 
 mod snapshots;
 pub(crate) use snapshots::SummarySnapshots;
+pub mod revision_codec;
 pub mod trace_codec;
 
 #[derive(
@@ -18,7 +19,7 @@ pub struct EffectSummary {
     pub handler_requests: super::RequestInstantiationSummary,
     #[serde(default)]
     pub default_handler_effects: Option<super::DefaultHandlerEffects>,
-    #[serde(default)]
+    #[serde(default, with = "revision_codec")]
     pub exits: Option<super::CallableExitSummary>,
     pub escaping_effects: EffectRow,
     pub requested_actions: EffectRow,
@@ -531,14 +532,37 @@ impl Drop for SharedActionTrace {
     }
 }
 
-/// Cache fixed-width node identities, without retaining every growing sequence
-/// and branch prefix for the entire analysis.
+type TraceJoins =
+    std::collections::HashMap<Box<[etas_code::CodeFingerprint]>, etas_code::CodeFingerprint>;
+
+/// Cache fixed-width nodes and short joins. Use the ordered child identities
+/// directly, without retaining a full trace enum per child.
 #[derive(Default)]
 struct TraceFingerprints {
     fixed_nodes: std::collections::HashMap<ActionTraceDomain, etas_code::CodeFingerprint>,
+    sequences: TraceJoins,
+    choices: TraceJoins,
+    parallels: TraceJoins,
+    buffer: Vec<u8>,
     shared:
         std::collections::HashMap<etas_code::CodeFingerprint, std::sync::Weak<SharedActionTrace>>,
     sweep_at: usize,
+}
+
+impl TraceFingerprints {
+    fn joins(&mut self, trace: &ActionTraceDomain, count: usize) -> Option<&mut TraceJoins> {
+        // Long joins can be growing prefixes. Retaining all of them across
+        // fixpoint sweeps would use quadratic space.
+        if count > 16 {
+            return None;
+        }
+        match trace {
+            ActionTraceDomain::Seq(_) => Some(&mut self.sequences),
+            ActionTraceDomain::Choice(_) => Some(&mut self.choices),
+            ActionTraceDomain::Parallel(_) => Some(&mut self.parallels),
+            _ => None,
+        }
+    }
 }
 
 // Lattice joins and trace specialization both compute the same pure Merkle keys.
@@ -671,36 +695,48 @@ impl ActionTraceDomain {
         if let Self::Shared(shared) = self {
             return shared.fingerprint;
         }
-        TRACE_FINGERPRINTS.with_borrow_mut(|cache| {
-            self.structural_identity_with(cache.as_mut().map(|cache| &mut cache.fixed_nodes))
-        })
+        TRACE_FINGERPRINTS.with_borrow_mut(|cache| self.structural_identity_with(cache.as_mut()))
     }
 
     fn structural_identity_with(
         &self,
-        mut cache: Option<
-            &mut std::collections::HashMap<ActionTraceDomain, etas_code::CodeFingerprint>,
-        >,
+        mut cache: Option<&mut TraceFingerprints>,
     ) -> etas_code::CodeFingerprint {
         use etas_code::CodeFingerprint;
 
         let mut buffer = Vec::new();
-        let mut fingerprint = |node: &ActionTraceDomain| {
-            // Child bodies have already been replaced by fixed-width identities.
-            // Binary joins recur across fixpoint sweeps. Larger arities can be
-            // growing prefixes, whose cumulative size would be quadratic.
-            let fixed = !matches!(node, Self::Seq(parts) | Self::Choice(parts) | Self::Parallel(parts) if parts.len() > 2);
-            if fixed && let Some(id) = cache.as_deref().and_then(|cache| cache.get(node)) {
+        let mut fingerprint = |node: &Self, cache: Option<&mut TraceFingerprints>| {
+            let fixed = !matches!(node, Self::Seq(_) | Self::Choice(_) | Self::Parallel(_));
+            if fixed && let Some(id) = cache.as_ref().and_then(|cache| cache.fixed_nodes.get(node))
+            {
                 return *id;
             }
-            buffer.clear();
-            serde_json::to_writer(&mut buffer, node).expect("checked trace node serializes");
-            let id = CodeFingerprint::of_bytes("etas.effects.trace-structure.v1", &buffer);
-            if fixed && let Some(cache) = cache.as_deref_mut() {
-                cache.insert(node.clone(), id);
+            let mut cache = cache;
+            let bytes = cache
+                .as_mut()
+                .map_or(&mut buffer, |cache| &mut cache.buffer);
+            bytes.clear();
+            serde_json::to_writer(&mut *bytes, node).expect("checked trace node serializes");
+            let id = CodeFingerprint::of_bytes("etas.effects.trace-structure.v1", bytes);
+            if fixed && let Some(cache) = cache {
+                cache.fixed_nodes.insert(node.clone(), id);
             }
             id
         };
+
+        // Leaf comparisons are frequent when factoring a common branch prefix.
+        if matches!(
+            self,
+            Self::Empty
+                | Self::Event(_)
+                | Self::ParameterCall { .. }
+                | Self::TaskAwait { .. }
+                | Self::UnknownOrder(_)
+                | Self::Widened { .. }
+                | Self::Recursive { body: None, .. }
+        ) {
+            return fingerprint(self, cache);
+        }
 
         enum Work<'a> {
             Visit(&'a ActionTraceDomain),
@@ -725,17 +761,32 @@ impl ActionTraceDomain {
                         work.push(Work::Build(trace, 1));
                         work.push(Work::Visit(body));
                     }
-                    leaf => keys.push(fingerprint(leaf)),
+                    leaf => keys.push(fingerprint(leaf, cache.as_deref_mut())),
                 },
                 Work::Build(trace, count) => {
                     let start = keys.len() - count;
-                    let mut children = keys.drain(start..);
-                    let node = trace.map_children(|_| Self::Recursive {
-                        id: children.next().unwrap(),
-                        body: None,
+                    let children = &keys[start..];
+                    let cached = cache
+                        .as_deref_mut()
+                        .and_then(|cache| cache.joins(trace, count))
+                        .and_then(|table| table.get(children).copied());
+                    let id = cached.unwrap_or_else(|| {
+                        let mut ids = children.iter();
+                        let node = trace.map_children(|_| Self::Recursive {
+                            id: *ids.next().unwrap(),
+                            body: None,
+                        });
+                        let id = fingerprint(&node, cache.as_deref_mut());
+                        if let Some(table) = cache
+                            .as_deref_mut()
+                            .and_then(|cache| cache.joins(trace, count))
+                        {
+                            table.insert(children.into(), id);
+                        }
+                        id
                     });
-                    drop(children);
-                    keys.push(fingerprint(&node));
+                    keys.truncate(start);
+                    keys.push(id);
                 }
             }
         }

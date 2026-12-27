@@ -81,7 +81,10 @@ impl EffectSemantics<'_> {
                 arguments.effect_rows.push((name.clone(), row.clone()));
             }
         }
-        self.generic_effect_rows.borrow_mut().insert(call, solved);
+        if self.generic_effect_rows.borrow().get(&call) != Some(&solved) {
+            self.loop_traces.input_changed();
+            self.generic_effect_rows.borrow_mut().insert(call, solved);
+        }
         arguments.deferred_effect_rows.clear();
         Ok(())
     }

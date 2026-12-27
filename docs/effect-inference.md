@@ -22,6 +22,24 @@ that a transfer cannot observe still reach the final metadata. Ordinary
 compilation solves the trace summaries required by monitor contracts.
 Consumers requesting the full trace analysis still get the complete result.
 
+The solver distinguishes an observed dispatch target from an unresolved
+lookup. A new implementation or callback input wakes the readers of the
+affected lookup. Discovering call edges preserves the origins recorded by
+the transfer that solved the body. A converged loop may reuse its body
+when the entry state, shared inputs and remaining expansion budget match.
+
+The first project solve can close an open task result before it projects
+the complete set of facts. This handoff requires a closed binding for the
+result and leaves deferred rows that need contextual projection on the
+ordinary path. Type refinement propagates the binding to aliases and
+consumers. The subsequent round checks the resulting program, including
+contracts, diagnostics and residual plans, before publishing facts.
+
+The retry tracks the owners of changed bindings and their peers. It
+rechecks the generic row bindings against the typed program before
+restoring shared inputs. New type requests, changes to signatures or
+representation, and incomplete diagnostics require a broader solve.
+
 ## Across edits
 
 IDE checks can retain a prepared result with the last successful revision.
@@ -39,10 +57,22 @@ A changed owner is charged for this check. All other reachable owners
 can reuse the fixed point. A successful proof skips the solver while
 contract checks, trace checks and residual plan verification still run.
 
-Edits changing the graph, offsets, call arguments, limit values or other
-observed facts cause a normal solve. Portable replay requires stable HIR
-identities and excludes agent declarations. Failed analyses, type retries
-and computation dependent on a source snapshot do not seed a new entry.
+A project with source Agents uses a private FIR entry record. This record
+preserves receiver origins at method exits while the public SDK format
+still omits these local projections. Replay requires matching source
+coordinates, native type slots and typed operands. Same-width integer edits
+in the same observation class and ordinary string literal edits in local
+values or block results can satisfy this proof. Direct action arguments,
+patterns and limits retain their source bytes. Any unproven change runs
+the ordinary solver.
+
+For a converged sequence of task refinements the entry also records
+derived structural types and the solved row bindings. On a hit, the normal
+refinement pass reconstructs the typed inputs before replay of the final
+fixed point. The compiler rebuilds contracts and residual plans. Earlier
+type warnings remain visible. Failed analyses, missing-type retries and
+computations that require exact source snapshots do not seed this record.
+Compressed Agent facts share the same disk budget as other Effect records.
 
 ## Reading a profile
 

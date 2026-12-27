@@ -221,39 +221,49 @@ impl EffectSemantics<'_> {
     ) -> Result<(), EffectSpecializationError> {
         let previous = self.callable_environments.borrow().get(&id).cloned();
         let previous = previous.as_deref();
-        let mut contributions = previous
-            .map(|previous| previous.invocation_inputs.clone())
-            .unwrap_or_default();
-        if let Some(previous) = contributions.get(&inputs) {
+        let prior = previous.and_then(|frame| frame.invocation_inputs.get(&inputs));
+        if let Some(prior) = prior {
             for (target, sources) in &mut snapshot.parameters {
-                if let Some(previous) = previous.get(target) {
+                if let Some(previous) = prior.get(target) {
                     self.close_origin_set(previous, sources);
                 }
             }
         }
-        contributions.insert(inputs, std::mem::take(&mut snapshot.parameters));
-        for contribution in contributions.values() {
-            for (target, sources) in contribution {
-                snapshot
-                    .parameters
-                    .entry(*target)
-                    .or_default()
-                    .extend(sources);
-            }
-        }
+        // The incoming equation replaces its own contribution. Recompute the
+        // aggregate from the other equations without copying the entire table.
+        let changed = prior != Some(&snapshot.parameters);
+        let contribution = changed.then(|| snapshot.parameters.clone());
         if let Some(previous) = previous {
-            let mut contracts = previous.clone();
-            // Restored frames retain their checked aggregate; fresh analysis
-            // frames have contributions that can be refined independently.
-            if !previous.invocation_inputs.is_empty() {
-                contracts.parameters.clear();
+            if previous.invocation_inputs.is_empty() {
+                // Restored frames may have only a checked aggregate.
+                snapshot.join_assign(previous).map_err(invalid)?;
+            } else {
+                snapshot.join_context(previous).map_err(invalid)?;
+                for (key, other) in &previous.invocation_inputs {
+                    if *key != inputs {
+                        for (target, sources) in other {
+                            snapshot
+                                .parameters
+                                .entry(*target)
+                                .or_default()
+                                .extend(sources);
+                        }
+                    }
+                }
+                if !changed
+                    && snapshot.parameters == previous.parameters
+                    && snapshot.generics == previous.generics
+                {
+                    self.dependencies.produces_input();
+                    return Ok(());
+                }
             }
-            snapshot.join_assign(&contracts).map_err(invalid)?;
         }
-        snapshot.invocation_inputs = contributions;
-        if previous == Some(&snapshot) {
-            self.dependencies.read_frame(id);
-            return Ok(());
+        snapshot.invocation_inputs = previous
+            .map(|frame| frame.invocation_inputs.clone())
+            .unwrap_or_default();
+        if let Some(contribution) = contribution {
+            snapshot.invocation_inputs.insert(inputs, contribution);
         }
         let nodes = self
             .callable_environment_nodes
@@ -265,34 +275,51 @@ impl EffectSemantics<'_> {
                 "callable environment graph exceeds the analysis node budget",
             ));
         }
-        self.dependencies.wrote_frame(id);
+        // Keep the per-equation contributions even when they produce
+        // the same joined arguments. Only a change to the observable
+        // environment can invalidate a summary or a prior frame read.
+        let unchanged = previous.is_some_and(|frame| {
+            frame.owner == snapshot.owner
+                && frame.invocation_origin == snapshot.invocation_origin
+                && frame.parameters == snapshot.parameters
+                && frame.generics == snapshot.generics
+        });
+        self.loop_traces.input_changed();
+        if unchanged {
+            self.dependencies.produces_input();
+        } else {
+            self.dependencies.wrote_frame(id);
+            self.callable_summaries
+                .borrow_mut()
+                .invalidate(CacheClear::Environment);
+        }
         Arc::make_mut(&mut self.callable_environments.borrow_mut()).insert(id, Arc::new(snapshot));
         self.callable_environment_nodes.set(nodes);
-        self.callable_summaries
-            .borrow_mut()
-            .invalidate(CacheClear::Environment);
         Ok(())
     }
 
     pub(crate) fn record_callable_environment(
         &self,
         id: CallableEnvironmentId,
-        snapshot: CallableEnvironment,
+        snapshot: impl std::borrow::Borrow<CallableEnvironment> + Into<Arc<CallableEnvironment>>,
     ) -> Result<(), EffectSpecializationError> {
         let mut environments = self.callable_environments.borrow_mut();
         let existing = environments.get(&id).map(Arc::as_ref);
-        // A repeated data-only application has no origins to resolve or widen.
-        if snapshot.parameters.values().all(BTreeSet::is_empty)
-            && existing == Some(&snapshot)
-            && self.callable_environment_nodes.get()
-                <= etas_package_metadata::MAX_METADATA_GRAPH_NODES
+        // Refinement can only remove prior origins absent from the incoming
+        // set, and loop closure only looks at new origins. Equal frames need
+        // neither operation, including captures with non-empty parameters.
+        if existing.is_some_and(|frame| {
+            std::ptr::eq(frame, snapshot.borrow()) || frame == snapshot.borrow()
+        }) && self.callable_environment_nodes.get()
+            <= etas_package_metadata::MAX_METADATA_GRAPH_NODES
         {
-            self.dependencies.read_frame(id);
+            self.dependencies.produces_input();
             return Ok(());
         }
         let old_nodes = existing.map_or(0, node_count);
-        let mut joined = snapshot;
+        let mut incoming = snapshot.into();
         if let Some(existing) = existing {
+            let joined = Arc::make_mut(&mut incoming);
             let mut previous = existing.clone();
             // Refine only the same checked call's pending origin after a later
             // transfer has supplied its complete, scoped return-source evidence.
@@ -348,21 +375,22 @@ impl EffectSemantics<'_> {
             .callable_environment_nodes
             .get()
             .saturating_sub(old_nodes)
-            .saturating_add(node_count(&joined));
+            .saturating_add(node_count(&incoming));
         if nodes > etas_package_metadata::MAX_METADATA_GRAPH_NODES {
             return Err(invalid(
                 "callable environment graph exceeds the analysis node budget",
             ));
         }
-        if existing != Some(&joined) {
+        if existing != Some(incoming.as_ref()) {
+            self.loop_traces.input_changed();
             self.dependencies.wrote_frame(id);
-            Arc::make_mut(&mut environments).insert(id, Arc::new(joined));
+            Arc::make_mut(&mut environments).insert(id, incoming);
             self.callable_environment_nodes.set(nodes);
             self.callable_summaries
                 .borrow_mut()
                 .invalidate(CacheClear::Environment);
         } else {
-            self.dependencies.read_frame(id);
+            self.dependencies.produces_input();
         }
         Ok(())
     }

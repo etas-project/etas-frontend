@@ -23,6 +23,7 @@ impl InputFact {
             Self::MissingExternalProjection(_) => "missing_projection",
             Self::CallInput(_) => "call_input",
             Self::MethodEvidence => "method_evidence",
+            Self::CallbackGraph(_) => "callback_graph",
         }
     }
 }

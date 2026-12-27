@@ -11,6 +11,7 @@ use std::{
     sync::{Arc, Mutex, OnceLock, Weak},
 };
 
+#[derive(PartialEq)]
 pub(crate) struct MethodCallbackGraph {
     method: Arc<crate::ExternalSpecMethodInvocation>,
     position: usize,
@@ -259,8 +260,7 @@ impl EffectSemantics<'_> {
         &self,
         source: crate::MetadataCallableSource,
     ) -> Option<Vec<(String, CallableGenericParamKind)>> {
-        self.dependencies
-            .read(crate::infer::analysis::dependencies::InputFact::MethodEvidence);
+        // metadata_callable records the dependency on this specific graph.
         let (graph, node, _) = self.metadata_callable(source)?;
         let implementation = self
             .external

@@ -129,9 +129,9 @@ impl EffectSemantics<'_> {
                 continue;
             }
             let environment = self
-                .callable_environment(environment)
+                .shared_callable_environment(environment)
                 .map_err(|_| "returned callable capture environment is unavailable")?;
-            for source in environment.parameters.into_values().flatten() {
+            for source in environment.parameters.values().flatten().copied() {
                 match source {
                     LatentSource::Projection(id)
                         if self.parameter_projection(id).is_some_and(|projection| {

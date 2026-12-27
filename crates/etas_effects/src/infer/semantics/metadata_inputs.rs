@@ -2,7 +2,7 @@
 use super::callable_summary::CacheClear;
 use super::{
     engine::EffectSemantics,
-    specialize::{EffectSpecializationError as Error, TraceArgumentBinding},
+    specialize::{EffectSpecializationError as Error, TraceArgumentBinding, TraceArgumentBindings},
     state::{EffectState, LatentSource},
 };
 use crate::infer::analysis::dependencies::InputFact;
@@ -26,7 +26,11 @@ fn invalid(reason: &str) -> Error {
 type InputEquation = (CallableValueParameter, Vec<Step>);
 #[derive(Default)]
 struct InputSolution {
-    active: BTreeSet<InputEquation>,
+    // A solve uses one graph and one lexical frame. Only the projected
+    // parameters below are refined while the input equations converge.
+    bindings: Option<TraceArgumentBindings>,
+    binding_context: Option<CodeFingerprint>,
+    contexts: BTreeMap<u32, CodeFingerprint>,
     expanded: BTreeSet<InputEquation>,
     values: BTreeMap<InputEquation, BTreeSet<LatentSource>>,
     changed: bool,
@@ -98,13 +102,17 @@ impl EffectSemantics<'_> {
                     call,
                     &mut solution,
                 )? {
-                    environment.parameters.insert(
-                        Target::Graph {
-                            graph: key,
-                            parameter: *parameter,
-                        },
-                        sources,
-                    );
+                    let target = Target::Graph {
+                        graph: key,
+                        parameter: *parameter,
+                    };
+                    if environment.parameters.get(&target) != Some(&sources) {
+                        if let Some(bindings) = &mut solution.bindings {
+                            bindings.insert(target, TraceArgumentBinding::Origins(sources.clone()));
+                            solution.binding_context = None;
+                        }
+                        environment.parameters.insert(target, sources);
+                    }
                 }
             }
             if !solution.changed {
@@ -195,11 +203,14 @@ impl EffectSemantics<'_> {
         let (graph, _, _, _) = self
             .callable_graph(key)
             .ok_or_else(|| invalid("callback inputs have no checked graph"))?;
-        let mut path = graph
+        let path = graph
             .projection_path(parameter)
-            .map_err(|error| invalid(&error.to_string()))?
-            .to_vec();
-        path.extend_from_slice(suffix);
+            .map_err(|error| invalid(&error.to_string()))?;
+        let original_path = if suffix.is_empty() {
+            std::borrow::Cow::Borrowed(path)
+        } else {
+            std::borrow::Cow::Owned([path, suffix].concat())
+        };
         let root = Target::Graph {
             graph: key,
             parameter: CallableValueParameter {
@@ -207,17 +218,17 @@ impl EffectSemantics<'_> {
                 ..parameter
             },
         };
-        if path.is_empty() {
+        if original_path.is_empty() {
             return Ok(environment.parameters.get(&root).cloned());
         }
-        if Step::call_inputs(&path).is_empty() {
+        if Step::call_inputs(&original_path).is_empty() {
             let target = if suffix.is_empty() {
                 Target::Graph {
                     graph: key,
                     parameter,
                 }
             } else {
-                self.intern_external_parameter_projection(root, path.clone())
+                self.intern_external_parameter_projection(root, original_path.to_vec())
                     .ok_or_else(|| invalid("callback input path exceeds analysis budget"))?
             };
             if let Some(sources) = environment.parameters.get(&target) {
@@ -225,28 +236,29 @@ impl EffectSemantics<'_> {
             }
         }
         let equation = (parameter, suffix.to_vec());
-        if solution.active.contains(&equation) || !solution.expanded.insert(equation.clone()) {
+        if !solution.expanded.insert(equation.clone()) {
             return Ok(Some(
                 solution.values.get(&equation).cloned().unwrap_or_default(),
             ));
         }
-        solution.active.insert(equation.clone());
         if let Some(control) = self.query_control {
             control.checkpoint().map_err(Error::Interrupted)?;
         }
         let result = (|| {
-            let original_path = path.clone();
+            let mut path = original_path.to_vec();
             let mut missing = false;
             Step::map_call_inputs(&mut path, &mut |id| {
                 let inputs = graph
                     .call_inputs
                     .get(id as usize)
                     .ok_or_else(|| invalid("callback input reference is out of range"))?;
-                let context = CodeFingerprint::of_bytes(
-                    "etas.effects.metadata-input-equation.v1",
-                    &serde_json::to_vec(&(key, environment_id, id))
-                        .expect("checked metadata input identity serializes"),
-                );
+                let context = *solution.contexts.entry(id).or_insert_with(|| {
+                    CodeFingerprint::of_bytes(
+                        "etas.effects.metadata-input-equation.v1",
+                        &serde_json::to_vec(&(key, environment_id, id))
+                            .expect("checked metadata input identity serializes"),
+                    )
+                });
                 let provisional = NativeCallInputs {
                     call,
                     scope: None,
@@ -273,18 +285,17 @@ impl EffectSemantics<'_> {
                     None => self.join_call_inputs(provisional.clone())?,
                 };
                 self.dependencies.read(InputFact::CallInput(native_id));
-                let prefix = original_path
+                let end = original_path
                     .iter()
-                    .take_while(|step| !Step::call_inputs(std::slice::from_ref(step)).contains(&id))
-                    .cloned()
-                    .collect::<Vec<_>>();
+                    .position(|step| Step::call_inputs(std::slice::from_ref(step)).contains(&id))
+                    .unwrap_or(original_path.len());
                 let callee = self.metadata_parameter_inputs(
                     key,
                     CallableValueParameter {
                         projection: None,
                         ..parameter
                     },
-                    &prefix,
+                    &original_path[..end],
                     environment,
                     environment_id,
                     state,
@@ -379,20 +390,28 @@ impl EffectSemantics<'_> {
             let target = self
                 .intern_external_parameter_projection(root, path)
                 .ok_or_else(|| invalid("callback input path exceeds analysis budget"))?;
-            let bindings = environment
-                .parameters
-                .iter()
-                .map(|(target, origins)| (*target, TraceArgumentBinding::Origins(origins.clone())))
-                .collect();
-            let Some(binding) =
-                self.trace_argument(target, "metadata callback input", &bindings, state)?
+            let bindings = solution.bindings.get_or_insert_with(|| {
+                environment
+                    .parameters
+                    .iter()
+                    .map(|(target, origins)| {
+                        (*target, TraceArgumentBinding::Origins(origins.clone()))
+                    })
+                    .collect()
+            });
+            let Some(binding) = self.trace_argument_in_context(
+                target,
+                "metadata callback input",
+                bindings,
+                state,
+                &mut solution.binding_context,
+            )?
             else {
                 return Ok(None);
             };
             self.trace_argument_origins_at(&binding, state, call)
                 .map(Some)
         })();
-        solution.active.remove(&equation);
         let Some(found) = result? else {
             return Ok(None);
         };

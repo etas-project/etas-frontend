@@ -13,181 +13,208 @@ pub(crate) fn map_trace<M: SummaryMapper>(
 pub(super) fn map_trace_with_shared<M: SummaryMapper>(
     mapper: &mut M,
     root: &ActionTraceDomain,
-    mapped_shared: &mut std::collections::HashMap<usize, ActionTraceDomain>,
+    mapped_shared: &mut std::collections::HashMap<usize, Option<Box<ActionTraceDomain>>>,
 ) -> Result<ActionTraceDomain, M::Error> {
-    enum Work<'a> {
-        Visit(&'a ActionTraceDomain),
-        Shared(&'a ActionTraceDomain),
-        Seq(usize),
-        Choice(usize),
-        Parallel(usize),
-        TaskStart(etas_hir::HirExprId),
-        DefaultHandler(EffectSet),
-        Repeat,
-        Recursive(etas_code::CodeFingerprint),
+    use ActionTraceDomain as Trace;
+    // A missing replacement means the input can be reused. A shared node
+    // then needs only a memo entry, not a new trace or a copied child buffer.
+    // Only leaves, shared references and immediate bodies of shared nodes
+    // may be reused. This keeps clone() shallow even on long unshared chains.
+    enum Parent<'a> {
+        Shared(&'a Trace),
+        Children {
+            root: &'a Trace,
+            items: &'a [Trace],
+            index: usize,
+            mapped: Vec<Trace>,
+        },
+        TaskStart(etas_hir::HirExprId, &'a Trace),
+        DefaultHandler(EffectSet, &'a Trace),
+        Repeat(&'a Trace),
+        Recursive(etas_code::CodeFingerprint, &'a Trace),
     }
-    let mut work = vec![Work::Visit(root)];
-    let mut values = Vec::new();
-    while let Some(next) = work.pop() {
+    let mut parents = Vec::new();
+    let mut trace = root;
+    'visit: loop {
         mapper.checkpoint()?;
-        match next {
-            Work::Visit(trace) => match trace {
-                ActionTraceDomain::Shared(body) => {
-                    if let Some(mapped) =
-                        mapped_shared.get(&(std::sync::Arc::as_ptr(body) as usize))
-                    {
-                        values.push(mapped.clone());
-                        continue;
-                    }
-                    work.push(Work::Shared(trace));
-                    work.push(Work::Visit(&body.body));
+        let mut value = match trace {
+            Trace::Shared(body) => {
+                if let Some(mapped) = mapped_shared.get(&(std::sync::Arc::as_ptr(body) as usize)) {
+                    mapped.as_deref().cloned()
+                } else {
+                    parents.push(Parent::Shared(trace));
+                    trace = &body.body;
+                    continue;
                 }
-                ActionTraceDomain::DefaultHandler { guards, body } => {
-                    if let Some(guards) = mapper.default_guards(guards)? {
-                        work.push(Work::DefaultHandler(guards));
-                        work.push(Work::Visit(body));
-                    } else {
-                        values.push(ActionTraceDomain::Empty);
-                    }
+            }
+            Trace::DefaultHandler { guards, body } => {
+                if let Some(guards) = mapper.default_guards(guards)? {
+                    parents.push(Parent::DefaultHandler(guards, body));
+                    trace = body;
+                    continue;
                 }
-                ActionTraceDomain::Seq(parts)
-                | ActionTraceDomain::Choice(parts)
-                | ActionTraceDomain::Parallel(parts) => {
-                    work.push(match trace {
-                        ActionTraceDomain::Seq(_) => Work::Seq(parts.len()),
-                        ActionTraceDomain::Choice(_) => Work::Choice(parts.len()),
-                        ActionTraceDomain::Parallel(_) => Work::Parallel(parts.len()),
-                        _ => unreachable!("matched compound trace"),
+                Some(Trace::Empty)
+            }
+            Trace::Seq(parts) | Trace::Choice(parts) | Trace::Parallel(parts) => {
+                // Charge the same child edges and join as the substitution
+                // worklist, including the join of an empty compound.
+                for _ in parts {
+                    mapper.checkpoint()?;
+                }
+                if let Some(first) = parts.first() {
+                    parents.push(Parent::Children {
+                        root: trace,
+                        items: parts,
+                        index: 0,
+                        mapped: Vec::new(),
                     });
-                    for part in parts.iter().rev() {
-                        mapper.checkpoint()?;
-                        work.push(Work::Visit(part));
-                    }
+                    trace = first;
+                    continue;
                 }
-                ActionTraceDomain::TaskStart { task_site, body } => {
-                    work.push(Work::TaskStart(*task_site));
-                    work.push(Work::Visit(body));
+                mapper.checkpoint()?;
+                None
+            }
+            Trace::TaskStart { task_site, body } => {
+                parents.push(Parent::TaskStart(*task_site, body));
+                trace = body;
+                continue;
+            }
+            Trace::Recursive {
+                id,
+                body: Some(body),
+            } => {
+                parents.push(Parent::Recursive(*id, body));
+                trace = body;
+                continue;
+            }
+            Trace::Repeat(body) => {
+                parents.push(Parent::Repeat(body));
+                trace = body;
+                continue;
+            }
+            Trace::Event(event) => Some(mapper.event(event)?),
+            Trace::UnknownOrder(actions) => Some(Trace::UnknownOrder(
+                actions
+                    .iter()
+                    .cloned()
+                    .map(|effect| mapper.effect(effect))
+                    .collect::<Result<_, _>>()?,
+            )),
+            Trace::Widened {
+                actions,
+                parameter_calls,
+            } => {
+                let mut calls = Vec::with_capacity(parameter_calls.len());
+                for parameter in parameter_calls {
+                    mapper.checkpoint()?;
+                    let mut parameter = parameter.clone();
+                    parameter.target = mapper.parameter_target(parameter.target)?;
+                    calls.push(parameter);
                 }
-                ActionTraceDomain::Recursive { id, body } => {
-                    if let Some(body) = body {
-                        work.push(Work::Recursive(*id));
-                        work.push(Work::Visit(body));
-                    } else {
-                        values.push(trace.clone());
-                    }
-                }
-                ActionTraceDomain::Repeat(part) => {
-                    work.push(Work::Repeat);
-                    work.push(Work::Visit(part));
-                }
-                ActionTraceDomain::Event(event) => {
-                    values.push(mapper.event(event)?);
-                }
-                ActionTraceDomain::UnknownOrder(actions) => {
-                    values.push(ActionTraceDomain::UnknownOrder(
-                        actions
-                            .iter()
-                            .cloned()
-                            .map(|effect| mapper.effect(effect))
-                            .collect::<Result<Vec<_>, _>>()?
-                            .into_iter()
-                            .collect::<EffectSet>(),
-                    ))
-                }
-                ActionTraceDomain::Widened {
-                    actions,
-                    parameter_calls,
-                } => {
-                    let mut calls = Vec::new();
-                    for parameter in parameter_calls {
-                        mapper.checkpoint()?;
-                        let mut parameter = parameter.clone();
-                        parameter.target = mapper.parameter_target(parameter.target)?;
-                        calls.push(parameter);
-                    }
-                    values.push(ActionTraceDomain::Widened {
-                        actions: actions
-                            .iter()
-                            .cloned()
-                            .map(|effect| mapper.effect(effect))
-                            .collect::<Result<Vec<_>, _>>()?
-                            .into_iter()
-                            .collect(),
-                        parameter_calls: calls,
-                    });
-                }
-                ActionTraceDomain::ParameterCall {
-                    target,
-                    parameter,
-                    span,
-                } => values.push(ActionTraceDomain::ParameterCall {
-                    target: mapper.parameter_target(*target)?,
+                Some(Trace::Widened {
+                    actions: actions
+                        .iter()
+                        .cloned()
+                        .map(|effect| mapper.effect(effect))
+                        .collect::<Result<_, _>>()?,
+                    parameter_calls: calls,
+                })
+            }
+            Trace::ParameterCall {
+                target,
+                parameter,
+                span,
+            } => {
+                let new = mapper.parameter_target(*target)?;
+                (new != *target).then(|| Trace::ParameterCall {
+                    target: new,
                     parameter: parameter.clone(),
                     span: *span,
-                }),
-                ActionTraceDomain::Empty | ActionTraceDomain::TaskAwait { .. } => {
-                    values.push(trace.clone())
+                })
+            }
+            Trace::Recursive { body: None, .. } | Trace::Empty | Trace::TaskAwait { .. } => None,
+        };
+        while let Some(parent) = parents.last_mut() {
+            if let Parent::Children {
+                items,
+                index,
+                mapped,
+                ..
+            } = parent
+            {
+                if let Some(child) = value.take() {
+                    if mapped.is_empty() {
+                        // First rewritten child. Copy the unchanged prefix once.
+                        mapped.reserve_exact(items.len());
+                        mapped.extend_from_slice(&items[..*index]);
+                    }
+                    mapped.push(child);
+                } else if !mapped.is_empty() {
+                    mapped.push(items[*index].clone());
                 }
-            },
-            Work::Seq(count) | Work::Choice(count) | Work::Parallel(count) => {
-                let start = values
-                    .len()
-                    .checked_sub(count)
-                    .ok_or_else(|| mapper.invalid_structure())?;
-                let parts = values.split_off(start);
-                values.push(match next {
-                    Work::Seq(_) => ActionTraceDomain::Seq(parts),
-                    Work::Choice(_) => ActionTraceDomain::Choice(parts),
-                    Work::Parallel(_) => ActionTraceDomain::Parallel(parts),
-                    _ => unreachable!("matched compound trace"),
-                });
+                *index += 1;
+                if let Some(next) = items.get(*index) {
+                    trace = next;
+                    continue 'visit;
+                }
             }
-            Work::Shared(original) => {
-                let body = values.pop().ok_or_else(|| mapper.invalid_structure())?;
-                let ActionTraceDomain::Shared(shared) = original else {
-                    unreachable!()
-                };
-                let mapped = if body == shared.body {
-                    original.clone()
-                } else {
-                    body.shared()
-                };
-                mapped_shared.insert(std::sync::Arc::as_ptr(shared) as usize, mapped.clone());
-                values.push(mapped);
-            }
-            Work::Recursive(id) => {
-                let body = values.pop().ok_or_else(|| mapper.invalid_structure())?;
-                values.push(ActionTraceDomain::Recursive {
+            mapper.checkpoint()?;
+            let parent = parents.pop().unwrap();
+            value = match parent {
+                Parent::Children { root, mapped, .. } => {
+                    if mapped.is_empty() && matches!(parents.last(), Some(Parent::Shared(_))) {
+                        None
+                    } else if mapped.is_empty() {
+                        Some(root.clone())
+                    } else {
+                        Some(match root {
+                            Trace::Seq(_) => Trace::Seq(mapped),
+                            Trace::Choice(_) => Trace::Choice(mapped),
+                            Trace::Parallel(_) => Trace::Parallel(mapped),
+                            _ => unreachable!(),
+                        })
+                    }
+                }
+                Parent::Shared(original) => {
+                    let Trace::Shared(shared) = original else {
+                        unreachable!()
+                    };
+                    let key = std::sync::Arc::as_ptr(shared) as usize;
+                    if let Some(value) = value
+                        && value != shared.body
+                    {
+                        let mapped = value.shared();
+                        mapped_shared.insert(key, Some(Box::new(mapped.clone())));
+                        Some(mapped)
+                    } else {
+                        mapped_shared.insert(key, None);
+                        None
+                    }
+                }
+                Parent::Recursive(id, body) => Some(Trace::Recursive {
                     id,
-                    body: Some(Box::new(body)),
-                });
-            }
-            Work::Repeat => {
-                let value = values.pop().ok_or_else(|| mapper.invalid_structure())?;
-                values.push(ActionTraceDomain::Repeat(Box::new(value)));
-            }
-            Work::TaskStart(task_site) => {
-                let body = values.pop().ok_or_else(|| mapper.invalid_structure())?;
-                values.push(ActionTraceDomain::TaskStart {
+                    body: Some(Box::new(value.unwrap_or_else(|| body.clone()))),
+                }),
+                Parent::Repeat(body) => Some(Trace::Repeat(Box::new(
+                    value.unwrap_or_else(|| body.clone()),
+                ))),
+                Parent::TaskStart(task_site, body) => Some(Trace::TaskStart {
                     task_site,
-                    body: Box::new(body),
-                });
-            }
-            Work::DefaultHandler(guards) => {
-                let body = values.pop().ok_or_else(|| mapper.invalid_structure())?;
-                if body == ActionTraceDomain::Empty {
-                    values.push(body);
-                } else {
-                    values.push(ActionTraceDomain::DefaultHandler {
-                        guards,
-                        body: Box::new(body),
-                    });
+                    body: Box::new(value.unwrap_or_else(|| body.clone())),
+                }),
+                Parent::DefaultHandler(guards, body) => {
+                    let body = value.unwrap_or_else(|| body.clone());
+                    Some(if matches!(body, Trace::Empty) {
+                        Trace::Empty
+                    } else {
+                        Trace::DefaultHandler {
+                            guards,
+                            body: Box::new(body),
+                        }
+                    })
                 }
-            }
+            };
         }
+        return Ok(value.unwrap_or_else(|| root.clone()));
     }
-    if values.len() != 1 {
-        return Err(mapper.invalid_structure());
-    }
-    values.pop().ok_or_else(|| mapper.invalid_structure())
 }

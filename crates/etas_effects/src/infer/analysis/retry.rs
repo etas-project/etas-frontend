@@ -1,7 +1,7 @@
-//! Only closed transfers may seed a new typed round. Shared input equations
-//! restart from the original external seeds, so provisional callback behavior
-//! cannot be joined back into a refined result.
-use std::collections::HashSet;
+//! A closed local task row continues the same fixpoint. Type requests,
+//! parameter equations, signature and representation changes take the
+//! general retry path with the original external seeds.
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
 use etas_hir::{HirItemId, HirRevision, SymbolDef};
@@ -14,7 +14,53 @@ use crate::{EffectSummary, EffectUnit};
 
 type Solved = SummarySolverResult<EffectUnit, EffectSummary>;
 
+/// A local task row only closes an effect variable. Reuse immutable
+/// definition inputs, and retain equations disjoint from the changed
+/// owners. New types, signature changes and ABI changes take the general path.
+struct LocalRows {
+    origins: Arc<crate::infer::semantics::state::LatentEnv>,
+    globals: Arc<crate::infer::semantics::state::LatentEnv>,
+    frames: super::input::CallableEnvironments,
+    projections: Arc<BTreeMap<etas_code::CodeFingerprint, crate::facts::NativeParameterProjection>>,
+    external: Arc<BTreeMap<etas_code::CodeFingerprint, crate::facts::ExternalParameterProjection>>,
+    evidence:
+        Arc<BTreeMap<etas_code::CodeFingerprint, Arc<crate::facts::MetadataSpecMethodDefinition>>>,
+    captures: Arc<HashMap<EffectUnit, crate::infer::semantics::state::LatentEnv>>,
+    targets: Arc<HashMap<etas_hir::HirExprId, BTreeSet<EffectUnit>>>,
+    unit_targets: Arc<HashMap<HirItemId, BTreeSet<EffectUnit>>>,
+}
+
+impl LocalRows {
+    fn capture(input: &EffectAnalysisInput<'_>) -> Self {
+        Self {
+            origins: input.call_results.clone(),
+            globals: input.global_values.clone(),
+            frames: input.callable_environments.clone(),
+            projections: input.parameter_projections.clone(),
+            external: input.external_parameter_projections.clone(),
+            evidence: input.method_evidence.clone(),
+            captures: input.captured_values.clone(),
+            targets: input.spec_method_targets.clone(),
+            unit_targets: input.spec_unit_targets.clone(),
+        }
+    }
+
+    fn restore(self, input: &mut EffectAnalysisInput<'_>) {
+        input.call_results = self.origins;
+        input.global_values = self.globals;
+        input.captured_values = self.captures;
+        input.spec_method_targets = self.targets;
+        input.spec_unit_targets = self.unit_targets;
+        input.method_evidence = self.evidence;
+        input.parameter_projections = self.projections;
+        input.external_parameter_projections = self.external;
+        input.callable_environments = self.frames;
+    }
+}
+
 pub(crate) struct Retry {
+    local: Option<LocalRows>,
+    bindings: HashSet<etas_hir::HirExprId>,
     projection_ids: crate::infer::semantics::type_queries::ExternalProjectionIds,
     hir: HirRevision,
     units: Vec<EffectUnit>,
@@ -31,6 +77,7 @@ impl Retry {
         initial: &EffectAnalysisInput<'_>,
         units: &[EffectUnit],
         solved: &Solved,
+        handoff: bool,
     ) -> Option<Self> {
         let types = input.types;
         if !solved.diagnostics.is_empty()
@@ -38,18 +85,18 @@ impl Retry {
             || (!semantics.needs_types()
                 && !types.facts.generic_instantiations.keys().any(|call| {
                     types.facts.expr_types.get(call).is_some_and(|ty| {
-                        etas_types::source_execution::task(
+                        etas_types::pipeline::finalize::task_rows::value_row(
                             &types.store,
-                            &types.facts.known_std_types,
+                            &types.facts,
                             *ty,
                         )
-                        .is_some()
+                        .is_some_and(|row| row.tail.is_some())
                     })
                 }))
         {
             return None;
         }
-        let (mut dirty, _) = semantics.dependencies.invalidated(
+        let (mut dirty, _, _) = semantics.dependencies.invalidated(
             super::delta::EffectDelta::reset(input, initial),
             initial,
             &solved.call_graph,
@@ -83,10 +130,19 @@ impl Retry {
         let projection_ids =
             std::mem::take(&mut *semantics.type_queries.external_projection_ids.borrow_mut());
         Some(Self {
+            local: (handoff
+                && input.parameter_effects.is_empty()
+                && semantics.diagnostics.is_empty())
+            .then(|| LocalRows::capture(input)),
+            bindings: HashSet::new(),
             projection_ids,
             hir: input.hir.clone(),
             units: units.to_vec(),
-            transfers: semantics.snapshot(),
+            transfers: if handoff {
+                semantics.take_transfers()
+            } else {
+                semantics.snapshot()
+            },
             solved: solved.clone(),
             dirty,
             origins: input.memory_provenance.solved(),
@@ -101,6 +157,13 @@ impl Retry {
         // arbitrary requested representation does not have that guarantee.
         if changes.is_none() {
             self.origins = None;
+        }
+        if changes.is_none_or(|c| !c.signatures.is_empty() || c.payload_abi_changed) {
+            self.local = None;
+        }
+        if let (Some(_), Some(changes)) = (&self.local, changes) {
+            self.bindings.clone_from(&changes.bindings);
+            self.dirty.clear();
         }
         if let Some(changes) = changes {
             let index = self.hir.index();
@@ -152,11 +215,19 @@ impl Retry {
         {
             return None;
         }
+        if self.local.is_some() && !self.transfers.matches_bindings(input, &self.bindings) {
+            return None;
+        }
         *queries.external_projection_ids.borrow_mut() = self.projection_ids;
         if let Some(origins) = self.origins {
             input.memory_provenance.reuse(origins);
         }
-        self.transfers.resume_values(input, &self.dirty);
+        if let Some(local) = self.local {
+            local.restore(input);
+        } else {
+            self.transfers.reset_recipes();
+            self.transfers.resume_values(input, &self.dirty);
+        }
         *dirty = self.dirty;
         Some((self.transfers, self.solved))
     }

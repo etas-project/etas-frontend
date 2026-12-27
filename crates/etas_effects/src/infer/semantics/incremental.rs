@@ -9,6 +9,11 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 pub(super) type MethodSources =
     RefCell<BTreeSet<(Option<HirItemId>, crate::MetadataCallableSource)>>;
 
+// An application may select a witness for an expression in a different
+// body. Retain each contribution until its actual reader is restarted.
+pub(super) type SpecTargets =
+    RefCell<HashMap<(Option<HirItemId>, HirExprId), BTreeSet<EffectUnit>>>;
+
 /// A transfer snapshot has no references to the type store or projector.
 /// Each sweep binds the current inputs and reuses only facts of clean owners.
 pub(crate) struct Transfers {
@@ -17,8 +22,9 @@ pub(crate) struct Transfers {
     pure_stmts: super::pure_sites::PureSites<etas_hir::HirStmtId>,
     generic_effect_rows: RefCell<HashMap<HirExprId, Vec<(String, crate::EffectRow)>>>,
     frozen_call_targets: HashMap<HirExprId, HirItemId>,
+    pub(super) recipes: Option<super::parameter_projection::NativeParameterProjectionIndex>,
     discovered_external_method_sources: MethodSources,
-    discovered_spec_targets: RefCell<HashMap<HirExprId, BTreeSet<EffectUnit>>>,
+    discovered_spec_targets: SpecTargets,
     discovered_call_results: RefCell<super::state::DiscoveredCallResults>,
     trace_equations: crate::infer::recursive_trace::TraceEquations,
     pub(crate) dependencies: crate::infer::analysis::dependencies::RoundDependencies,
@@ -29,6 +35,7 @@ impl EffectSemantics<'_> {
         use std::mem::take;
         Transfers {
             inputs: take(&mut self.inputs),
+            recipes: Some(take(self.parameter_projection_index.get_mut())),
             pure_exprs: take(&mut self.pure_exprs),
             pure_stmts: take(&mut self.pure_stmts),
             generic_effect_rows: take(&mut self.generic_effect_rows),
@@ -127,6 +134,10 @@ impl EffectSemantics<'_> {
         true
     }
 
+    pub(crate) fn ready_for_refinement(&self) -> bool {
+        self.diagnostic_materialization_errors.is_empty() && !self.needs_types()
+    }
+
     pub(crate) fn needs_types(&self) -> bool {
         !self.requested_types.borrow().is_empty()
     }
@@ -135,6 +146,8 @@ impl EffectSemantics<'_> {
         // Only the fields needed by output projection remain live.
         Transfers {
             inputs: self.inputs.clone(),
+            // A new typed round starts from its original projection seeds.
+            recipes: None,
             pure_exprs: self.pure_exprs.clone(),
             pure_stmts: self.pure_stmts.clone(),
             generic_effect_rows: self.generic_effect_rows.clone(),
@@ -280,7 +293,7 @@ impl EffectSemantics<'_> {
         self.discovered_spec_targets = old.discovered_spec_targets;
         self.discovered_spec_targets
             .get_mut()
-            .retain(|key, _| clean_expr(key));
+            .retain(|(owner, _), _| owner.is_some_and(|id| !dirty.contains(&id)));
         self.discovered_call_results = old.discovered_call_results;
         if filter {
             self.discovered_call_results
@@ -291,11 +304,52 @@ impl EffectSemantics<'_> {
             .reuse_closed_equations(old.trace_equations, dirty);
         self.dependencies = old.dependencies;
         self.dependencies.retain(dirty);
+        {
+            // Preserve the numbering and reverse projection uses of live
+            // recipes. Discard unobserved scratch inputs of restarted bodies
+            // so their new transfer does not join stale alternatives.
+            self.parameter_projection_index
+                .get_mut()
+                .retain_live(|id| self.dependencies.has_recipe_reader(id));
+        }
         invalidated_summaries
     }
 }
 
 impl Transfers {
+    /// Closing a local row must agree with the earlier solution. A changed
+    /// callee binding could otherwise retain a provisional closure frame.
+    pub(crate) fn matches_bindings(
+        &self,
+        input: &crate::infer::analysis::EffectAnalysisInput<'_>,
+        calls: &HashSet<HirExprId>,
+    ) -> bool {
+        let rows = self.generic_effect_rows.borrow();
+        for call in calls {
+            let Some(binding) = input.types.facts.generic_instantiations.get(call) else {
+                return false;
+            };
+            for (name, row) in &binding.effect_row_bindings {
+                if row.tail.is_some() {
+                    continue;
+                }
+                let prior = rows
+                    .get(call)
+                    .and_then(|rows| rows.iter().find(|(n, _)| n == name))
+                    .and_then(|(_, old)| {
+                        crate::facts::checked_type_effect_row(old, input.registry, &[]).ok()
+                    });
+                if prior.as_ref() != Some(row) {
+                    return false;
+                }
+            }
+        }
+        true
+    }
+
+    pub(crate) fn reset_recipes(&mut self) {
+        self.recipes = None;
+    }
     pub(crate) fn resume_values(
         &mut self,
         input: &mut crate::infer::analysis::EffectAnalysisInput<'_>,

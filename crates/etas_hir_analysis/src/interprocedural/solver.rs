@@ -131,7 +131,13 @@ impl SummarySolver {
         let dirty = |unit| rebuild_all || dirty(unit);
         let mut diagnostics = Vec::new();
         let (mut call_graph, mut summaries, prior) = match previous {
-            Some(previous) if !repartition && !units.iter().copied().any(&dirty) => {
+            Some(previous)
+                if !repartition
+                    && !units
+                        .iter()
+                        .copied()
+                        .any(|u| dirty(u) || semantics.refresh_edges(u)) =>
+            {
                 return Ok(previous);
             }
             Some(previous) => (
@@ -374,7 +380,10 @@ impl SummarySolver {
             graph.add_unit(*unit);
         }
 
-        for unit in units.iter().filter(|unit| dirty(**unit)) {
+        for unit in units {
+            if !dirty(*unit) && !semantics.refresh_edges(*unit) {
+                continue;
+            }
             checkpoint()?;
             semantics.select_unit(*unit);
             let previous = graph.clear_dependencies(*unit);

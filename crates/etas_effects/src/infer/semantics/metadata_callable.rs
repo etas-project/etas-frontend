@@ -156,7 +156,7 @@ impl EffectSemantics<'_> {
         Span,
     )> {
         self.dependencies
-            .read(crate::infer::analysis::dependencies::InputFact::MethodEvidence);
+            .read(crate::infer::analysis::dependencies::InputFact::CallbackGraph(key));
         if let Some(default) = self.external.default_graphs.get(&key).copied() {
             let graph = default.graph.as_ref()?;
             return (graph.values.len() == default.values.len()
@@ -256,13 +256,13 @@ impl EffectSemantics<'_> {
             .iter()
             .filter(|binding| {
                 binding.parameter.scope == CallableValueScope::Value(source.value)
-                    && metadata_trace_mentions_parameter(&node.action_trace, &binding.label)
                     && node.handler_requests.as_ref().is_some_and(|requests| {
                         requests
                             .parameters
                             .iter()
                             .any(|request| matches!(&request.parameter, etas_package_metadata::CallableRequestTarget::Parameter(name) if name == &binding.label))
                     })
+                    && metadata_trace_mentions_parameter(&node.action_trace, &binding.label)
             })
             .filter_map(|binding| {
                 let ty = *checked.params.get(binding.parameter.position as usize)?;
@@ -501,6 +501,8 @@ impl EffectSemantics<'_> {
                 if let crate::ParameterCallTarget::MetadataSpecMethod { invocation, .. } =
                     reference.target
                 {
+                    self.dependencies
+                        .read(crate::infer::analysis::dependencies::InputFact::MethodEvidence);
                     if let Some(definition) = self.method_evidence.borrow().get(&invocation) {
                         parameters.extend(definition.parameters.iter().filter_map(
                             |(_, target)| match target {
@@ -786,10 +788,7 @@ impl EffectSemantics<'_> {
             let key = (output, projection.path.clone());
             state
                 .local_latent_values
-                .value_projections
-                .entry(key.clone())
-                .or_default()
-                .extend(found.iter().copied());
+                .extend_projection(&key, &found, false);
             if projection.sources.is_some() {
                 self.discovered_call_results
                     .borrow_mut()

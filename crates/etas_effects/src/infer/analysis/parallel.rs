@@ -21,6 +21,7 @@ use crate::{EffectSummary, EffectUnit};
 struct Work {
     weight: usize,
     shared: bool,
+    speculative: bool,
     needs_discovery: bool,
 }
 
@@ -145,13 +146,18 @@ impl WorkIndex {
                         4 * (generic.type_bindings.len() + generic.effect_row_bindings.len());
                 }
             }
-            // A handler, callback or late-bound target may need body facts
-            // from a different owner, not just an immutable summary.
-            HirExpr::Call { .. }
-            | HirExpr::MethodCall { .. }
-            | HirExpr::SpecMethodCall { .. }
-            | HirExpr::Perform { .. }
-            | HirExpr::Infer { .. }
+            // Checked calls often need just the immutable SDK descriptor
+            // and solved predecessors. Account for the extra specialization
+            // work, then verify the transfer before publishing it.
+            HirExpr::Call { .. } | HirExpr::MethodCall { .. } => {
+                work.weight += 64;
+                work.speculative = true;
+            }
+            HirExpr::Perform { .. } | HirExpr::Infer { .. } => {
+                work.weight += 16;
+                work.speculative = true;
+            }
+            HirExpr::SpecMethodCall { .. }
             | HirExpr::Handle { .. }
             | HirExpr::Handler { .. }
             | HirExpr::Lambda { .. }
@@ -168,10 +174,22 @@ impl WorkIndex {
         types: &etas_types::TypeOutput,
     ) {
         let facts = &types.facts;
+        for (expr, call) in &facts.checked_method_calls {
+            if let Some(&owner) = hir.index().expr_item.get(expr) {
+                let work = self.entry(owner);
+                work.needs_discovery = true;
+                // External dispatch may publish a metadata target and lexical
+                // frame. Keep it on the ordered path from the outset.
+                work.shared |= matches!(
+                    call.target,
+                    etas_types::method::MethodTarget::External { .. }
+                        | etas_types::method::MethodTarget::BoundSpec { .. }
+                );
+            }
+        }
         for expr in facts
-            .checked_method_calls
+            .declared_call_arguments
             .keys()
-            .chain(facts.declared_call_arguments.keys())
             .chain(facts.existential_packs.keys())
             .chain(facts.reflections.keys())
             .chain(facts.agent_inferences.keys())
@@ -362,19 +380,33 @@ pub(super) fn solve<'a>(
         let mut scheduled = 0;
         let total = ready.len();
         for (offset, (id, weight)) in ready.drain(..).enumerate() {
-            if next + 1 < jobs
-                && !chunks[next].is_empty()
-                && (scheduled >= work * (next + 1) / jobs || total - offset == jobs - next - 1)
+            let component = components[id].as_slice();
+            // Keep a speculative call separate so one rejected transfer
+            // cannot invalidate an entire chunk of unrelated ready leaves.
+            if !serial
+                && component.iter().any(|unit| {
+                    unit.owner()
+                        .and_then(|id| indexes.work.get(id))
+                        .is_some_and(|work| work.speculative)
+                })
             {
-                next += 1;
+                chunks.push(vec![component]);
+            } else {
+                if next + 1 < jobs
+                    && !chunks[next].is_empty()
+                    && (scheduled >= work * (next + 1) / jobs || total - offset == jobs - next - 1)
+                {
+                    next += 1;
+                }
+                chunks[next].push(component);
             }
             scheduled += weight;
-            chunks[next].push(components[id].as_slice());
         }
+        chunks.retain(|chunk| !chunk.is_empty());
         let profiling = semantics.callable_summaries.get_mut().metrics.enabled;
         let units = &semantics.analysis_units;
         let published = &semantics.inputs.unit_effects;
-        let batches = executor.try_map(chunks, control, |chunk| {
+        let batches = executor.limited(jobs).try_map(chunks, control, |chunk| {
             let _fingerprints = crate::infer::domain::TraceFingerprintScope::enter();
             let checkpoint = || control.map_or(Ok(()), |control| control.checkpoint());
             let mut worker = EffectSemantics::from_input(

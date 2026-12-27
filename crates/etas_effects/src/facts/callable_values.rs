@@ -386,7 +386,7 @@ impl CallableEnvironment {
         ))
     }
 
-    pub(crate) fn join_assign(&mut self, other: &Self) -> Result<bool, &'static str> {
+    pub(crate) fn join_context(&mut self, other: &Self) -> Result<bool, &'static str> {
         if self.owner != other.owner {
             return Err("callable environment has conflicting checked owners");
         }
@@ -406,6 +406,11 @@ impl CallableEnvironment {
                 }
             }
         }
+        Ok(changed)
+    }
+
+    pub(crate) fn join_assign(&mut self, other: &Self) -> Result<bool, &'static str> {
+        let mut changed = self.join_context(other)?;
         for (parameter, sources) in &other.parameters {
             let entry = self.parameters.entry(*parameter).or_default();
             let before = entry.len();

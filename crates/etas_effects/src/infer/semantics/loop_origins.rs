@@ -108,6 +108,9 @@ impl EffectSemantics<'_> {
         previous: &BTreeSet<LatentSource>,
         current: &mut BTreeSet<LatentSource>,
     ) {
+        if previous.is_empty() || current.is_empty() || previous == current {
+            return;
+        }
         let mut roots = previous
             .iter()
             .filter_map(|source| self.origin_position(*source))

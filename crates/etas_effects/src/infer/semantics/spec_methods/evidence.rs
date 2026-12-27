@@ -1,4 +1,3 @@
-use crate::infer::analysis::dependencies::InputFact;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use etas_hir::{HirExprId, HirItemId};
@@ -103,7 +102,7 @@ impl EffectSemantics<'_> {
                     // Substitute those inputs before exporting its summary.
                     if let ParameterCallTarget::Projection(id) = reference.target {
                         let mut selected = path.clone();
-                        self.bind_projection_inputs(&mut selected, bindings, state)?;
+                        self.bind_projection_inputs(&mut selected, bindings, state, &mut None)?;
                         if selected != path {
                             let projection = self.parameter_projection(id).ok_or_else(|| {
                                 invalid("symbolic invocation has no checked projection")
@@ -153,7 +152,8 @@ impl EffectSemantics<'_> {
                 environment,
             } = reference.target
             {
-                self.dependencies.read(InputFact::MethodEvidence);
+                self.dependencies
+                    .read(crate::infer::analysis::dependencies::InputFact::MethodEvidence);
                 let definition = self
                     .method_evidence
                     .borrow()
@@ -420,7 +420,7 @@ impl EffectSemantics<'_> {
             .expr_item
             .get(&call)
             .ok_or_else(|| invalid("method evidence has no checked lexical owner"))?;
-        let snapshot = self.callable_environment(environment)?;
+        let snapshot = self.shared_callable_environment(environment)?;
         let (types, rows) = self.native_environment_generics(lexical_owner, &snapshot.generics)?;
         let type_parameters =
             self.native_environment_type_parameters(lexical_owner, &snapshot.generics)?;
@@ -448,7 +448,7 @@ impl EffectSemantics<'_> {
                 .capture_source_method_implementation(
                     callable,
                     environment,
-                    snapshot,
+                    &snapshot,
                     super::MethodInstantiation {
                         owner_bindings,
                         generics: etas_types::GenericInstantiationFact {
@@ -471,7 +471,7 @@ impl EffectSemantics<'_> {
                     identity,
                     &fact.signature,
                     environment,
-                    snapshot,
+                    &snapshot,
                     &owner_bindings,
                     (
                         arguments.types,
@@ -555,14 +555,14 @@ impl EffectSemantics<'_> {
         {
             self.discovered_spec_targets
                 .borrow_mut()
-                .entry(call)
+                .entry((self.dependencies.reader(), call))
                 .or_default()
                 .insert(EffectUnit::Item(item));
             return self
                 .capture_spec_implementation(
                     item,
                     environment,
-                    snapshot,
+                    &snapshot,
                     declaration,
                     method_fact,
                     super::MethodInstantiation {
@@ -586,7 +586,7 @@ impl EffectSemantics<'_> {
                 .capture_external_spec_implementation(
                     witness.declaration,
                     environment,
-                    snapshot,
+                    &snapshot,
                     declaration,
                     method_fact,
                     super::MethodInstantiation {
@@ -721,7 +721,7 @@ impl EffectSemantics<'_> {
         &self,
         item: HirItemId,
         invocation: CallableEnvironmentId,
-        snapshot: CallableEnvironment,
+        snapshot: &CallableEnvironment,
         declaration: &etas_types::CallableSignature,
         method: &etas_types::SpecMethodFact,
         arguments: super::MethodInstantiation,
@@ -750,7 +750,7 @@ impl EffectSemantics<'_> {
         &self,
         item: HirItemId,
         invocation: CallableEnvironmentId,
-        snapshot: CallableEnvironment,
+        snapshot: &CallableEnvironment,
         arguments: super::MethodInstantiation,
     ) -> Result<LatentSource, EffectSpecializationError> {
         let Some(etas_types::ItemSignature::Flow(implementation)) =

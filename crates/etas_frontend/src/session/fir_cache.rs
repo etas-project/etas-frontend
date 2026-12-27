@@ -38,14 +38,23 @@ pub(crate) struct EffectRecord<'a> {
 
 impl<'a> EffectRecord<'a> {
     pub fn decode_key<T: Deserialize<'a>>(&self) -> Option<T> {
-        self.read("key", self.key)
+        self.read("key", self.key, decode)
+    }
+
+    pub fn decode_agent_facts<T>(&self, decode: impl FnOnce(&[u8]) -> Option<T>) -> Option<T> {
+        self.read("facts", self.facts, decode)
     }
 
     pub fn decode_facts<T: Deserialize<'a>>(&self) -> Option<T> {
-        self.read("facts", self.facts)
+        self.read("facts", self.facts, decode)
     }
 
-    fn read<T: Deserialize<'a>>(&self, kind: &str, bytes: &'a [u8]) -> Option<T> {
+    fn read<T>(
+        &self,
+        kind: &str,
+        bytes: &'a [u8],
+        decode: impl FnOnce(&'a [u8]) -> Option<T>,
+    ) -> Option<T> {
         let Some(start) = self.profile.is_enabled().then(Instant::now) else {
             return decode(bytes);
         };

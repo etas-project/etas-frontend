@@ -15,6 +15,8 @@ pub(super) struct EffectDelta {
     pub facts: HashSet<InputFact>,
     pub summaries: HashSet<HirItemId>,
     pub topology: HashSet<HirItemId>,
+    pub remote_edges: HashSet<HirItemId>,
+    pub endpoints: HashSet<EffectUnit>,
     frames_changed: bool,
     targets_changed: usize,
 }
@@ -39,6 +41,22 @@ macro_rules! diff {
 impl EffectDelta {
     pub fn changed_inputs(&self) -> usize {
         self.facts.len() + self.targets_changed + usize::from(self.frames_changed)
+    }
+
+    /// A method definition can add nested callback roots. Re-resolve them
+    /// only after a publication, and invalidate only the keys that changed
+    /// (including a missing or newly ambiguous graph).
+    pub fn callbacks(
+        &mut self,
+        semantics: &EffectSemantics<'_>,
+        indexes: &crate::infer::semantics::engine::EffectIndexes<'_>,
+    ) {
+        if self.facts.contains(&InputFact::MethodEvidence) {
+            let next = indexes.callbacks.get(semantics);
+            diff!(self.facts, semantics.method_callback_graphs, next, |id| {
+                InputFact::CallbackGraph(*id)
+            });
+        }
     }
 
     pub fn only_value_origins(&self) -> bool {
@@ -74,6 +92,11 @@ impl EffectDelta {
             }
         }
         for (&unit, captures) in &semantics.discovered_value_captures {
+            // No origins enter an empty lexical closure. An absent capture
+            // already denotes bottom for the reader and its initial state.
+            if captures == &LatentEnv::default() {
+                continue;
+            }
             if !input
                 .captured_values
                 .get(&unit)
@@ -117,30 +140,42 @@ impl EffectDelta {
                 .get(&owner)
                 .is_some_and(|old| targets.is_subset(old))
             {
-                Arc::make_mut(&mut input.spec_unit_targets)
+                let old = Arc::make_mut(&mut input.spec_unit_targets)
                     .entry(owner)
-                    .or_default()
-                    .extend(targets);
+                    .or_default();
+                delta.endpoints.extend(targets.difference(old));
+                old.extend(targets);
                 delta.topology.insert(owner);
                 delta.targets_changed += 1;
             }
         }
-        for (&expr, targets) in semantics.discovered_spec_targets.borrow().iter() {
-            if !input
+        let mut local_edges = delta.topology.clone();
+        for (&(by, expr), targets) in semantics.discovered_spec_targets.borrow().iter() {
+            if input
                 .spec_method_targets
                 .get(&expr)
                 .is_some_and(|old| targets.is_subset(old))
             {
-                Arc::make_mut(&mut input.spec_method_targets)
-                    .entry(expr)
-                    .or_default()
-                    .extend(targets);
-                delta
-                    .topology
-                    .extend(input.hir.index().expr_item.get(&expr));
-                delta.targets_changed += 1;
+                continue;
             }
+            let old = Arc::make_mut(&mut input.spec_method_targets)
+                .entry(expr)
+                .or_default();
+            delta.endpoints.extend(targets.difference(old));
+            old.extend(targets);
+            if let Some(&owner) = input.hir.index().expr_item.get(&expr) {
+                delta.topology.insert(owner);
+                if by.is_some_and(|reader| reader != owner) {
+                    delta.remote_edges.insert(owner);
+                } else {
+                    local_edges.insert(owner);
+                }
+            }
+            delta.targets_changed += 1;
         }
+        delta
+            .remote_edges
+            .retain(|owner| !local_edges.contains(owner));
         let mut results = semantics.discovered_call_results.borrow_mut();
         let before = delta.facts.len();
         let mut origins_changed = false;

@@ -53,6 +53,20 @@ impl NativeParameterProjectionIndex {
         index
     }
 
+    pub(super) fn retain_live(&mut self, read: impl Fn(u32) -> bool) {
+        self.call_inputs.retain(|id, inputs| {
+            if self.input_users.contains_key(id) || read(*id) {
+                return true;
+            }
+            self.nodes -= 1 + inputs.nodes();
+            false
+        });
+        self.input_ids
+            .retain(|_, id| self.call_inputs.contains_key(id));
+        self.joined_inputs
+            .retain(|_, id| self.call_inputs.contains_key(id));
+    }
+
     pub(super) fn insert(&mut self, path_length: usize) {
         self.nodes = self.nodes.saturating_add(1 + path_length);
     }
@@ -139,6 +153,7 @@ impl EffectSemantics<'_> {
                 return None;
             }
             self.external_projection_nodes.set(nodes);
+            self.loop_traces.input_changed();
             self.dependencies.produces_input();
             std::sync::Arc::make_mut(&mut projections)
                 .insert(id, crate::facts::ExternalParameterProjection { root, path });
@@ -276,6 +291,7 @@ impl EffectSemantics<'_> {
             index.input_users.entry(input).or_default().insert(id);
         }
         paths.insert(path.clone(), id);
+        self.loop_traces.input_changed();
         self.dependencies.produces_input();
         std::sync::Arc::make_mut(&mut self.parameter_projections.borrow_mut()).insert(
             id,

@@ -29,7 +29,7 @@ pub(crate) struct EffectIndexes<'a> {
     pub(crate) work: Arc<crate::infer::analysis::parallel::WorkIndex>,
     external: Arc<ExternalIndexes<'a>>,
     callables: OnceLock<Arc<CallableIndexes>>,
-    callbacks: super::spec_methods::CallbackIndex,
+    pub(crate) callbacks: super::spec_methods::CallbackIndex,
     deferred_std_paths: Vec<HirExprId>,
     argument_writes: std::sync::Arc<super::argument_values::ArgumentWrites>,
     symbol_lexical_scopes: LexicalScopes,
@@ -133,6 +133,7 @@ pub(crate) struct EffectSemantics<'a> {
         std::collections::HashMap<HirExprId, std::collections::BTreeSet<EffectUnit>>,
     >,
     pub(super) argument_writes: std::sync::Arc<super::argument_values::ArgumentWrites>,
+    pub(crate) relink: std::collections::HashSet<etas_hir::HirItemId>,
     pub(crate) analysis_units: std::sync::Arc<std::collections::BTreeSet<EffectUnit>>,
     pub(super) discovered_external_method_sources: super::incremental::MethodSources,
     pub(crate) external_implementations:
@@ -154,9 +155,7 @@ pub(crate) struct EffectSemantics<'a> {
     >,
     pub(crate) generic_effect_rows:
         std::cell::RefCell<std::collections::HashMap<HirExprId, Vec<(String, EffectRow)>>>,
-    pub(crate) discovered_spec_targets: std::cell::RefCell<
-        std::collections::HashMap<HirExprId, std::collections::BTreeSet<EffectUnit>>,
-    >,
+    pub(crate) discovered_spec_targets: super::incremental::SpecTargets,
     pub(crate) spec_unit_targets: std::sync::Arc<
         std::collections::HashMap<etas_hir::HirItemId, std::collections::BTreeSet<EffectUnit>>,
     >,
@@ -297,6 +296,16 @@ impl<'a> EffectSemantics<'a> {
         type_queries: std::rc::Rc<super::type_queries::EffectTypeQueries>,
         callable_summaries: super::callable_summary::CallableSummaryCache,
     ) -> Self {
+        Self::with_transfers(input, indexes, type_queries, callable_summaries, None)
+    }
+
+    pub(crate) fn with_transfers(
+        input: crate::infer::analysis::EffectAnalysisInput<'a>,
+        indexes: &EffectIndexes<'a>,
+        type_queries: std::rc::Rc<super::type_queries::EffectTypeQueries>,
+        callable_summaries: super::callable_summary::CallableSummaryCache,
+        retained: Option<&mut super::incremental::Transfers>,
+    ) -> Self {
         let crate::infer::analysis::EffectAnalysisInput {
             type_indexes,
             external_defaults,
@@ -337,6 +346,7 @@ impl<'a> EffectSemantics<'a> {
             residual_identity,
             source_snapshots,
             analysis_units: Default::default(),
+            relink: Default::default(),
             discovered_external_method_sources: Default::default(),
             external_implementations,
             method_evidence: std::cell::RefCell::new(method_evidence),
@@ -365,9 +375,11 @@ impl<'a> EffectSemantics<'a> {
             call_input_substitution: Default::default(),
             projection_evaluation: Default::default(),
             parameter_projection_index: std::cell::RefCell::new(
-                super::parameter_projection::NativeParameterProjectionIndex::new(
-                    &parameter_projections,
-                ),
+                retained.and_then(|t| t.recipes.take()).unwrap_or_else(|| {
+                    super::parameter_projection::NativeParameterProjectionIndex::new(
+                        &parameter_projections,
+                    )
+                }),
             ),
             parameter_projections: std::cell::RefCell::new(parameter_projections),
             type_queries,
@@ -497,7 +509,7 @@ impl<'a> EffectSemantics<'a> {
         self.inputs.generic_effect_rows = self.generic_effect_rows.into_inner();
         self.inputs.method_evidence =
             std::sync::Arc::unwrap_or_clone(self.method_evidence.into_inner());
-        for (call, targets) in self.discovered_spec_targets.into_inner() {
+        for ((_, call), targets) in self.discovered_spec_targets.into_inner() {
             self.inputs
                 .native_call_targets
                 .entry(call)

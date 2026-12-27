@@ -65,7 +65,10 @@ where
         initial: S::Domain,
     ) -> Result<Control<S::Domain>, E> {
         let initial = self.semantics.begin_loop(body, initial);
+        let mut stable = None;
         let solved = FixpointEngine::default().try_solve(initial, |state| {
+            let epoch = self.semantics.loop_transfer_epoch();
+            let budget = self.loop_iterations_remaining;
             let body_control = self.block_control(body, state.clone())?;
             let mut back_edge = S::Domain::bottom();
             if let Some(normal) = body_control.normal_state() {
@@ -74,7 +77,16 @@ where
             if let Some(continued) = body_control.continue_state() {
                 back_edge.join_assign(continued);
             }
-            Ok(self.semantics.join_loop_state(body, state, &back_edge))
+            let changed = self.semantics.join_loop_state(body, state, &back_edge);
+            if !changed
+                && budget == self.loop_iterations_remaining
+                && epoch.is_some()
+                && epoch == self.semantics.loop_transfer_epoch()
+                && self.semantics.same_loop_input(state, state)
+            {
+                stable = Some(body_control);
+            }
+            Ok(changed)
         })?;
         let fixed = match solved.status {
             ConvergenceStatus::Converged => solved.value,
@@ -83,7 +95,10 @@ where
             }
         };
 
-        let body_control = self.block_control(body, fixed.clone())?;
+        let body_control = match stable {
+            Some(control) if solved.status == ConvergenceStatus::Converged => control,
+            _ => self.block_control(body, fixed.clone())?,
+        };
         let mut result = Control::normal(fixed);
         if let Some(broken) = body_control.break_state() {
             result.join_normal(broken.clone());
@@ -111,11 +126,14 @@ where
     ) -> Result<Control<S::Domain>, E> {
         let initial = self.semantics.begin_loop(body, initial);
         let mut result = self.expr_control(cond, initial.clone())?;
+        let mut stable = None;
         let solved = FixpointEngine::default().try_solve(initial, |state| {
             let condition = self.expr_control(cond, state.clone())?;
             let Some(condition_state) = condition.normal_state() else {
                 return Ok(false);
             };
+            let epoch = self.semantics.loop_transfer_epoch();
+            let budget = self.loop_iterations_remaining;
             let body_control = self.block_control(body, condition_state.clone())?;
             let mut back_edge = S::Domain::bottom();
             if let Some(normal) = body_control.normal_state() {
@@ -124,7 +142,14 @@ where
             if let Some(continued) = body_control.continue_state() {
                 back_edge.join_assign(continued);
             }
-            Ok(self.semantics.join_loop_state(body, state, &back_edge))
+            let changed = self.semantics.join_loop_state(body, state, &back_edge);
+            if !changed
+                && let Some(epoch) = epoch
+                && budget == self.loop_iterations_remaining
+            {
+                stable = Some((epoch, condition, body_control));
+            }
+            Ok(changed)
         })?;
         let fixed = match solved.status {
             ConvergenceStatus::Converged => solved.value,
@@ -134,8 +159,22 @@ where
         };
 
         result.join_assign(&self.expr_control(cond, fixed)?);
-        if let Some(condition_state) = result.normal_state().cloned() {
-            let body_control = self.block_control(body, condition_state)?;
+        if let Some(condition_state) = result.normal_state() {
+            // Joining the zero-trip path can change the final input even
+            // after the loop header converged. Keep all abrupt exits only
+            // when the last body transfer was for this exact input.
+            let body_control = match stable {
+                Some((epoch, previous, control))
+                    if solved.status == ConvergenceStatus::Converged
+                        && Some(epoch) == self.semantics.loop_transfer_epoch()
+                        && previous.normal_state().is_some_and(|state| {
+                            self.semantics.same_loop_input(state, condition_state)
+                        }) =>
+                {
+                    control
+                }
+                _ => self.block_control(body, condition_state.clone())?,
+            };
             if let Some(broken) = body_control.break_state() {
                 result.join_normal(broken.clone());
             }

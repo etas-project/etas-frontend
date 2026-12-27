@@ -166,6 +166,17 @@ impl EffectSemantics<'_> {
         bindings: &TraceArgumentBindings,
         state: &EffectState,
     ) -> Result<Option<TraceArgumentBinding>, EffectSpecializationError> {
+        self.trace_argument_in_context(target, label, bindings, state, &mut None)
+    }
+
+    pub(in crate::infer::semantics) fn trace_argument_in_context(
+        &self,
+        target: ParameterCallTarget,
+        label: &str,
+        bindings: &TraceArgumentBindings,
+        state: &EffectState,
+        binding_context: &mut Option<etas_code::CodeFingerprint>,
+    ) -> Result<Option<TraceArgumentBinding>, EffectSpecializationError> {
         let reselect = self
             .parameter_projection_target(target)
             .is_some_and(|(root, path)| {
@@ -259,7 +270,7 @@ impl EffectSemantics<'_> {
                 })
                 .max_by_key(|(length, _, _)| *length);
             if let Some((_, mut suffix, binding)) = prefix {
-                self.bind_projection_inputs(&mut suffix, bindings, state)?;
+                self.bind_projection_inputs(&mut suffix, bindings, state, binding_context)?;
                 let suffix = suffix.as_slice();
                 return Ok(Some(match binding {
                     TraceArgumentBinding::Expression(expr) => {
@@ -308,7 +319,7 @@ impl EffectSemantics<'_> {
             }
             if let Some(binding) = bindings.get(&root) {
                 let mut path = path;
-                self.bind_projection_inputs(&mut path, bindings, state)?;
+                self.bind_projection_inputs(&mut path, bindings, state, binding_context)?;
                 let mut binding = binding.clone();
                 match &mut binding {
                     TraceArgumentBinding::Expression(expr) => {

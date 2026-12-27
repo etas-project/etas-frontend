@@ -1,7 +1,7 @@
 //! Select values through checked constructors before their origins are joined.
 //! In particular, an iterator's yielded element is not its returned next call.
 use crate::infer::analysis::dependencies::InputFact;
-use std::collections::BTreeSet;
+use std::{borrow::Cow, collections::BTreeSet};
 
 use etas_code::descriptor::ValueProjectionStep as Step;
 use etas_hir::{HirExpr, HirExprId, HirFieldInit, HirMatchArmBody, ResolveResult};
@@ -10,27 +10,32 @@ use etas_types::Type;
 use super::{engine::EffectSemantics, state::EffectState};
 use crate::{CallableExitSummary, ProjectedReturnSources};
 
-pub(super) fn element_origin_path(
-    path: &[etas_code::descriptor::ValueProjectionStep],
-) -> Vec<etas_code::descriptor::ValueProjectionStep> {
-    use etas_code::descriptor::ValueProjectionStep as Step;
+pub(super) fn element_origin_path(path: &[Step]) -> Cow<'_, [Step]> {
+    if !path
+        .iter()
+        .any(|step| matches!(step, Step::ListHead | Step::ListTail))
+    {
+        return Cow::Borrowed(path);
+    }
     // List origins join all elements. Selecting an element after a tail
     // therefore uses the same checked set of possible callable origins.
-    path.iter()
-        .enumerate()
-        .filter_map(|(position, step)| match step {
-            Step::ListTail
-                if matches!(
-                    path.get(position + 1),
-                    Some(Step::SequenceElement | Step::ListHead | Step::ListTail)
-                ) =>
-            {
-                None
-            }
-            Step::ListHead => Some(Step::SequenceElement),
-            _ => Some(step.clone()),
-        })
-        .collect()
+    Cow::Owned(
+        path.iter()
+            .enumerate()
+            .filter_map(|(position, step)| match step {
+                Step::ListTail
+                    if matches!(
+                        path.get(position + 1),
+                        Some(Step::SequenceElement | Step::ListHead | Step::ListTail)
+                    ) =>
+                {
+                    None
+                }
+                Step::ListHead => Some(Step::SequenceElement),
+                _ => Some(step.clone()),
+            })
+            .collect(),
+    )
 }
 
 impl EffectSemantics<'_> {
@@ -316,15 +321,18 @@ impl EffectSemantics<'_> {
         // A checked collection element set also covers a head or an element
         // selected after any number of tails. Keep the surrounding fields:
         // aggregate roots may contain unrelated callable payloads.
-        let element_key = (expr, element_origin_path(path));
-        if element_key != key
-            && let Some(found) = state
+        if let Cow::Owned(element_path) = element_origin_path(path)
+            && element_path != key.1
+        {
+            let element_key = (expr, element_path);
+            if let Some(found) = state
                 .local_latent_values
                 .value_projections
                 .get(&element_key)
                 .or_else(|| self.call_results.value_projections.get(&element_key))
-        {
-            return Some(found.clone());
+            {
+                return Some(found.clone());
+            }
         }
         for values in [
             &state.local_latent_values.value_projections,
@@ -345,16 +353,19 @@ impl EffectSemantics<'_> {
         let HirExpr::Path(value) = self.hir.exprs.get(expr)? else {
             return None;
         };
-        let (symbol, mut selected) = match &value.resolution {
-            ResolveResult::Resolved(symbol) => (*symbol, Vec::new()),
-            ResolveResult::PartiallyResolved(partial) => (
-                partial.resolved_prefix?,
-                partial.remaining.iter().cloned().map(Step::Field).collect(),
-            ),
-            _ => return None,
-        };
-        selected.extend_from_slice(path);
-        self.known_symbol_projection_sources(state, symbol, &selected, Some(expr))
+        match &value.resolution {
+            ResolveResult::Resolved(symbol) => {
+                self.known_symbol_projection_sources(state, *symbol, path, Some(expr))
+            }
+            ResolveResult::PartiallyResolved(partial) => {
+                let symbol = partial.resolved_prefix?;
+                let mut selected = Vec::with_capacity(partial.remaining.len() + path.len());
+                selected.extend(partial.remaining.iter().cloned().map(Step::Field));
+                selected.extend_from_slice(path);
+                self.known_symbol_projection_sources(state, symbol, &selected, Some(expr))
+            }
+            _ => None,
+        }
     }
 
     pub(super) fn known_symbol_projection_sources(
@@ -379,7 +390,10 @@ impl EffectSemantics<'_> {
             .or_else(|| self.global_values.symbol_projections.get(&key))
             .or_else(|| self.discovered_global_values.symbol_projections.get(&key))
             .or_else(|| {
-                let element_key = (symbol, element_origin_path(&key.1));
+                let Cow::Owned(path) = element_origin_path(&key.1) else {
+                    return None;
+                };
+                let element_key = (symbol, path);
                 state
                     .local_latent_values
                     .symbol_projections
@@ -416,13 +430,12 @@ impl EffectSemantics<'_> {
 
     fn regular_projection_sources<'a>(
         &self,
-        positions: impl IntoIterator<Item = (&'a [Step], &'a BTreeSet<super::state::LatentSource>)>,
+        positions: impl Iterator<Item = (&'a [Step], &'a BTreeSet<super::state::LatentSource>)> + Clone,
         path: &[Step],
         state: &EffectState,
         application: HirExprId,
     ) -> Option<BTreeSet<super::state::LatentSource>> {
-        let positions = positions.into_iter().collect::<Vec<_>>();
-        if !positions.iter().any(|(position, _)| {
+        if !positions.clone().any(|(position, _)| {
             position
                 .iter()
                 .any(|step| matches!(step, Step::Repeat { .. }))

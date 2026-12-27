@@ -122,7 +122,7 @@ impl EffectSemantics<'_> {
                 .existential_packs
                 .get(&pack)
                 .ok_or_else(|| invalid("existential value references a missing checked pack"))?;
-            let packed = self.callable_environment(environment)?;
+            let packed = self.shared_callable_environment(environment)?;
             let owner = *self
                 .context
                 .view()
@@ -224,13 +224,13 @@ impl EffectSemantics<'_> {
                 MethodTarget::Source { callable, .. } => {
                     self.discovered_spec_targets
                         .borrow_mut()
-                        .entry(call)
+                        .entry((self.dependencies.reader(), call))
                         .or_default()
                         .insert(EffectUnit::Item(*callable));
                     self.capture_spec_implementation(
                         *callable,
                         invocation,
-                        actual,
+                        &actual,
                         declaration,
                         method,
                         arguments,
@@ -239,7 +239,7 @@ impl EffectSemantics<'_> {
                 MethodTarget::External { .. } => self.capture_external_spec_implementation(
                     resolved.declaration,
                     invocation,
-                    actual,
+                    &actual,
                     declaration,
                     method,
                     arguments,

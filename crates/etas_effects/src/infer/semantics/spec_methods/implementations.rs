@@ -41,7 +41,7 @@ impl EffectSemantics<'_> {
         &self,
         implementation: &etas_types::method::MethodSignatureFact,
         invocation: CallableEnvironmentId,
-        snapshot: CallableEnvironment,
+        snapshot: &CallableEnvironment,
         declaration: &etas_types::CallableSignature,
         method: &SpecMethodFact,
         arguments: super::MethodInstantiation,
@@ -79,7 +79,7 @@ impl EffectSemantics<'_> {
         identity: &etas_code::MethodId,
         signature: &etas_types::CallableSignature,
         invocation: CallableEnvironmentId,
-        snapshot: CallableEnvironment,
+        snapshot: &CallableEnvironment,
         owner_bindings: &std::collections::HashMap<etas_types::TypeId, etas_types::TypeId>,
         arguments: super::super::callable_generics::GenericSubstitutions,
     ) -> Result<LatentSource, EffectSpecializationError> {
@@ -268,7 +268,7 @@ impl EffectSemantics<'_> {
                 },
                 ..environment
             };
-            self.record_callable_environment(scoped, std::sync::Arc::unwrap_or_clone(frame))?;
+            self.record_callable_environment(scoped, frame)?;
             Some(scoped)
         };
         let source = crate::MetadataCallableSource {
@@ -277,22 +277,9 @@ impl EffectSemantics<'_> {
             value,
             environment,
         };
-        // A static method's materialization root travels with the reader.
-        // Keep dynamic captures on the ordinary refinement path.
-        let stable = graph
-            .checked_body()
-            .is_some_and(|node| node.parameter_bindings.is_empty())
-            && environment.is_none_or(|id| {
-                self.callable_environments
-                    .borrow()
-                    .get(&id)
-                    .is_some_and(|frame| {
-                        frame.parameters.values().all(|origins| origins.is_empty())
-                    })
-            });
-        if !stable {
-            self.dependencies.revisit_current("dynamic_method");
-        }
+        // A retained root belongs to its reader. Both frames above are
+        // tracked by read_frame / wrote_frame. Changes to argument origins,
+        // application inputs and dispatch also notify their actual readers.
         self.discovered_external_method_sources
             .borrow_mut()
             .insert((self.dependencies.reader(), source));

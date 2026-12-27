@@ -18,6 +18,7 @@ pub fn run_effect_analysis<'a>(
 ) -> Result<(EffectAnalysisOutput, CallGraph<EffectUnit>), EffectPipelineError> {
     let _fingerprints = crate::infer::domain::TraceFingerprintScope::enter();
     let mut dirty = HashSet::new();
+    let mut relink = HashSet::new();
     let initial = input.clone();
     let type_queries = std::rc::Rc::new(EffectTypeQueries::default());
     let mut previous = session.as_deref_mut().and_then(|s| {
@@ -55,17 +56,19 @@ pub fn run_effect_analysis<'a>(
                 .map_err(EffectPipelineError::Interrupted)?;
         }
         let mut phase = Instant::now();
-        let mut semantics = EffectSemantics::from_input(
+        let mut semantics = EffectSemantics::with_transfers(
             input.clone(),
             &indexes,
             type_queries.clone(),
             std::mem::take(&mut query_cache),
+            previous.as_mut().map(|(t, _)| t),
         );
         if let Some(session) = session.as_deref_mut() {
             session.current.indexes_ns += phase.elapsed().as_nanos() as u64;
         }
         phase = Instant::now();
         semantics.analysis_units = analysis_units.clone();
+        semantics.relink = std::mem::take(&mut relink);
         semantics.query_control = control;
         semantics.callable_summaries.get_mut().metrics.enabled = profiling;
         let first = previous.is_none() && imports.is_empty();
@@ -176,9 +179,11 @@ pub fn run_effect_analysis<'a>(
             return Err(EffectPipelineError::Interrupted(interruption));
         }
         phase = Instant::now();
-        let delta = super::delta::EffectDelta::publish(input, &semantics, old_summaries);
+        let mut delta = super::delta::EffectDelta::publish(input, &semantics, old_summaries);
+        delta.callbacks(&semantics, &indexes);
         let mut causes = profiling.then(super::dependencies::Causes::default);
-        let stable_inputs = delta.changed_inputs() == 0;
+        let stable_inputs =
+            delta.changed_inputs() == 0 && !semantics.dependencies.pending_recipes();
         let only_origins = delta.only_value_origins();
         if let Some(session) = session.as_deref_mut() {
             session.current.changed_facts += delta.changed_inputs() + delta.summaries.len();
@@ -189,7 +194,7 @@ pub fn run_effect_analysis<'a>(
         let pending_summaries = if stable_inputs && delta.summaries.is_empty() {
             false
         } else {
-            let (next_dirty, pending) = semantics.dependencies.invalidated(
+            let (next_dirty, pending, refresh) = semantics.dependencies.invalidated(
                 delta,
                 input,
                 &result.call_graph,
@@ -197,6 +202,7 @@ pub fn run_effect_analysis<'a>(
                 &result.convergence,
                 causes.as_mut(),
             );
+            relink = refresh;
             dirty = next_dirty;
             pending
         };
@@ -213,13 +219,41 @@ pub fn run_effect_analysis<'a>(
             semantics.call_results = input.call_results.clone();
             phase = Instant::now();
             if let Some(session) = session.as_deref_mut() {
+                if result.diagnostics.is_empty()
+                    && semantics.ready_for_refinement()
+                    && session.try_task_refinement(input, &semantics.generic_effect_rows.borrow())
+                {
+                    semantics
+                        .callable_summaries
+                        .get_mut()
+                        .publish(&mut session.current);
+                    session.current.callable_index_builds += indexes.callable_index_builds();
+                    session.current.descriptor_graphs_validated +=
+                        indexes.descriptor_graphs_validated();
+                    session.retry = super::retry::Retry::capture(
+                        &mut semantics,
+                        input,
+                        &initial,
+                        units,
+                        &result,
+                        true,
+                    );
+                    session.current.materialize_ns += phase.elapsed().as_nanos() as u64;
+                    return Err(EffectPipelineError::TaskRowRefinementRequired);
+                }
                 if session.save_revision || session.checking_slice {
                     session.revision_barriers = semantics
                         .dependencies
-                        .revision_barriers(&input, &result.call_graph);
+                        .revision_barriers(input, &result.call_graph);
                 }
-                session.retry =
-                    super::retry::Retry::capture(&mut semantics, input, &initial, units, &result);
+                session.retry = super::retry::Retry::capture(
+                    &mut semantics,
+                    input,
+                    &initial,
+                    units,
+                    &result,
+                    false,
+                );
             }
             input.callable_environments = Default::default();
             semantics.inputs.inferred_parameter_effects = (*input.parameter_effects).clone();

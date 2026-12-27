@@ -189,6 +189,12 @@ fn bind_overlay_effects(
 
 pub struct RunEffectPipelinePass;
 
+#[derive(Default)]
+struct RoundInputs {
+    requested: Option<Vec<etas_types::Type>>,
+    imports: Option<external_metadata::Inputs>,
+}
+
 impl Pass<ProjectContext> for RunEffectPipelinePass {
     fn descriptor(&self) -> PassDescriptor {
         PassDescriptor::new("RunEffectPipelinePass", PassKind::Transform)
@@ -295,9 +301,24 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
         let key = (capture_revision || previous.is_some())
             .then(|| crate::session::effect_revision::Key::new(context, revision.is_some()))
             .flatten();
-        let hit = key
-            .as_ref()
-            .and_then(|key| key.restore(revision.as_deref(), None));
+        let private = revision.is_none() && key.as_ref().is_some_and(|k| k.has_agents);
+
+        let mut previous = previous;
+        let hit = if private {
+            // Agent snapshots are bound to the original type coordinates.
+            // Rebuild any task-row refinements before specializing this round.
+            key.as_ref().and_then(|key| {
+                let mut hit = key.restore(None, previous.take())?;
+                hit.refinements.take()?.apply(context)?;
+                Some(hit)
+            })
+        } else {
+            key.as_ref()
+                .and_then(|key| key.restore(revision.as_deref(), None))
+        };
+        let mut rows_refined = private && hit.is_some();
+        let mut refinements = (private && capture_revision && hit.is_none())
+            .then(crate::session::effect_revision::Refinements::default);
         let mut lookup = Lookup {
             key,
             record: previous,
@@ -306,6 +327,11 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
         };
         let diagnostics_before = context.diagnostics.len();
         let mut session = EffectRoundSession::default();
+        // Only a fresh project solve can hand off provisional task bindings.
+        // Installed libraries and revision replay always need complete facts.
+        if library_analysis.is_none() && context.candidate.is_none() && lookup.hit.is_none() {
+            session.enable_task_refinement();
+        }
         session.metrics().revision_match_ns = matching.elapsed().as_nanos() as u64;
         let methods = Instant::now();
         if let Some(verified) = lookup.hit.as_ref().and_then(|hit| hit.verified.as_ref()) {
@@ -314,6 +340,7 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
             return PassResult::failed(error);
         }
         session.metrics().standard_methods_ns = methods.elapsed().as_nanos() as u64;
+        let mut inputs = RoundInputs::default();
         for round in 0..limit {
             #[cfg(test)]
             if tests::FRESH.get() {
@@ -321,7 +348,6 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
             }
             session.set_query_profiling(manager.config().collect_timing);
             let started = Instant::now();
-            let mut requested = None;
             let prepared = std::sync::OnceLock::new();
             let first = round == 0;
             let mode = if matches!(
@@ -360,7 +386,7 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                     self.run_once(
                         context,
                         manager,
-                        &mut requested,
+                        &mut inputs,
                         mode,
                         Some(types),
                         &mut session,
@@ -382,7 +408,7 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                 self.run_once(
                     context,
                     manager,
-                    &mut requested,
+                    &mut inputs,
                     mode,
                     None,
                     &mut session,
@@ -391,10 +417,21 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
             };
             let first_hit = lookup.hit.take().filter(|_| first);
             let run_once_ns = started.elapsed().as_nanos() as u64;
-            let Some(requested_types) = requested else {
+            let Some(requested_types) = inputs.requested.take() else {
                 if matches!(&result.control, etas_utils::PassControl::Continue) {
                     let refine = Instant::now();
-                    let changes = match task_rows::refine(context) {
+                    if session.metrics().read_source_identity {
+                        refinements = None;
+                    }
+                    let early = session.take_task_refinement();
+                    let provisional = early.is_some();
+                    let changes = match task_rows::refine(
+                        context,
+                        before,
+                        early,
+                        rows_refined,
+                        refinements.as_mut(),
+                    ) {
                         Ok(changes) => changes,
                         Err(error) => return PassResult::failed(error),
                     };
@@ -405,7 +442,16 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                         (before, context.types.as_ref().unwrap().store.len()),
                         Some(&changes),
                     );
-                    if !changes.is_empty() {
+                    if provisional || !changes.is_empty() {
+                        rows_refined = true;
+                        if changes.payload_abi_changed {
+                            inputs.imports = None;
+                        }
+                        if private {
+                            // A provisional result is never written to disk.
+                            let _ = session.take_revision();
+                            lookup.capture = capture_revision && refinements.is_some();
+                        }
                         if replaying {
                             return PassResult::failed(
                                 "installed Effect analysis changed task rows on replay",
@@ -463,9 +509,8 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                     };
                     let mut record = None;
                     if capture_revision
-                        && first
+                        && ((first && profile.types_before == profile.types_after) || private)
                         && !profile.read_source_identity
-                        && profile.types_before == profile.types_after
                         && context.diagnostics.len() == diagnostics_before
                         && let Some(key) = lookup.key
                     {
@@ -498,6 +543,7 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                                     .unwrap()
                                     .clone(),
                             }),
+                            refinements,
                         );
                     }
                     if let Some(artifacts) =
@@ -531,6 +577,8 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                 }
                 return result;
             };
+            rows_refined = false;
+            refinements = None;
             if replaying {
                 return PassResult::failed(
                     "installed Effect analysis requires a missing materialized type",
@@ -564,7 +612,7 @@ impl RunEffectPipelinePass {
         &mut self,
         context: &mut ProjectContext,
         manager: &mut PassManager<ProjectContext>,
-        requested: &mut Option<Vec<etas_types::Type>>,
+        inputs: &mut RoundInputs,
         analysis_mode: EffectAnalysisMode<'_>,
         specialized_types: Option<&etas_types::TypeOutput>,
         session: &mut EffectRoundSession,
@@ -608,7 +656,7 @@ impl RunEffectPipelinePass {
         let registry = &context.std_registry;
         let interface = context.standard_library_interface();
         let installed_only = context.uses_installed_environment();
-        let result = lookup.prepare(manager.execution_control(), || {
+        let prepare_imports = || {
             let started = Instant::now();
             let mut anchors =
                 ExternalImportAnchorIndex::build(resolved_imports, environment, catalog);
@@ -654,17 +702,20 @@ impl RunEffectPipelinePass {
                 },
                 started.elapsed().as_nanos() as u64,
             ))
-        });
-        let (metadata, decode_ns) = match result {
-            Ok(output) => output,
-            Err(interrupted) => return PassResult::interrupted(interrupted),
         };
-        let (metadata, elapsed) = match metadata {
-            Ok(values) => values,
-            Err(error) => return PassResult::failed(error),
+        let metadata = if let Some(imports) = inputs.imports.take() {
+            imports
+        } else {
+            match lookup.prepare(manager.execution_control(), prepare_imports) {
+                Ok((Ok((metadata, elapsed)), decode_ns)) => {
+                    session.metrics().external_metadata_ns = elapsed;
+                    session.metrics().revision_match_ns += decode_ns;
+                    metadata
+                }
+                Ok((Err(error), _)) => return PassResult::failed(error),
+                Err(interrupted) => return PassResult::interrupted(interrupted),
+            }
         };
-        session.metrics().external_metadata_ns = elapsed;
-        session.metrics().revision_match_ns += decode_ns;
         let capture = std::mem::take(&mut lookup.capture)
             && lookup.key.is_some()
             && !lookup.hit.as_ref().is_some_and(|hit| hit.unchanged());
@@ -807,9 +858,20 @@ impl RunEffectPipelinePass {
         );
         let pipeline_output = match result {
             Ok(output) => output,
+            Err(etas_effects::EffectPipelineError::TaskRowRefinementRequired) => {
+                // The outer loop commits structural specializations before
+                // applying task bindings. No partial effects are published.
+                // Closing local rows preserves the imported declaration ABI.
+                // Reuse only successfully bound external metadata.
+                if metadata.diagnostics.is_empty() {
+                    inputs.imports = Some(metadata);
+                }
+                context.prepared_effect_registry = Some(prepared);
+                return PassResult::unchanged();
+            }
             Err(etas_effects::EffectPipelineError::TypeMaterializationRequired(ty)) => {
                 context.prepared_effect_registry = Some(prepared);
-                *requested = Some(ty);
+                inputs.requested = Some(ty);
                 return PassResult::unchanged();
             }
             Err(error) => return pipeline_failure(error),

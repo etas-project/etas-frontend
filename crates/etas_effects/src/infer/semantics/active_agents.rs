@@ -436,7 +436,7 @@ impl EffectSemantics<'_> {
                     self.capture_source_method_implementation(
                         *callable,
                         invocation,
-                        snapshot,
+                        &snapshot,
                         super::spec_methods::MethodInstantiation {
                             generics: etas_types::GenericInstantiationFact {
                                 type_bindings: Vec::new(),
@@ -458,7 +458,7 @@ impl EffectSemantics<'_> {
                         identity,
                         &method.signature,
                         invocation,
-                        snapshot,
+                        &snapshot,
                         &owner_bindings,
                         (Vec::new(), Vec::new()),
                     )?,
