@@ -25,6 +25,7 @@ pub(crate) struct Key {
     slots: Vec<Slot>,
     positions: Positions,
     expr_count: u32,
+    has_agents: bool,
 }
 
 /// In-process sessions retain the prepared snapshot, never the mutable solver
@@ -105,12 +106,11 @@ impl Key {
         let hir = &context.hir.as_ref()?.hir;
         // Agent exit summaries can contain session-local receiver projections.
         // They do not travel in the portable EffectFacts codec.
-        if !in_memory
-            && hir
-                .items
-                .iter()
-                .any(|(_, item)| matches!(item, etas_hir::HirItem::Agent(_)))
-        {
+        let has_agents = hir
+            .items
+            .iter()
+            .any(|(_, item)| matches!(item, etas_hir::HirItem::Agent(_)));
+        if has_agents && !in_memory {
             return None;
         }
         // Identity includes the declaration image and all typed call-site
@@ -372,6 +372,7 @@ impl Key {
             slots,
             positions,
             expr_count: hir.exprs.len() as u32,
+            has_agents,
         })
     }
 
@@ -458,6 +459,12 @@ impl Key {
     ) -> Option<Match> {
         if let Some(previous) = session.and_then(|s| s.previous.as_ref()) {
             let (mut hit, map) = self.compare(&previous.key)?;
+            // Relocation goes through the portable codec, which omits
+            // receiver projections. Only an intact in-process proof can
+            // preserve these and the shared heap equations they depend on.
+            if (self.has_agents || previous.key.has_agents) && !hit.unchanged() {
+                return None;
+            }
             if hit.unchanged()
                 && let Some(verified) = &previous.verified
             {
@@ -488,6 +495,7 @@ impl Key {
             slots: record.decode_slots(&self.slots)?,
             positions: record.decode_positions(&self.positions)?,
             expr_count,
+            has_agents: false,
         };
         let (mut hit, map) = self.compare(&key)?;
         let (mut analysis, nodes): (RevisionAnalysis, NodeFacts) =

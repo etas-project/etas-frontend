@@ -216,7 +216,7 @@ pub fn run_effect_analysis<'a>(
                 if session.save_revision || session.checking_slice {
                     session.revision_barriers = semantics
                         .dependencies
-                        .revision_barriers(input.hir, &result.call_graph);
+                        .revision_barriers(&input, &result.call_graph);
                 }
                 session.retry =
                     super::retry::Retry::capture(&mut semantics, input, &initial, units, &result);
