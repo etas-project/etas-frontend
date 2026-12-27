@@ -289,7 +289,7 @@ dependencies = [
 
 [[package]]
 name = "etas_hir"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "bincode",
  "etas_core",

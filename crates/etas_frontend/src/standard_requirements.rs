@@ -206,9 +206,23 @@ impl StandardLibraryRequirements {
             .collect::<BTreeMap<_, _>>();
         let mut referenced_symbols = BTreeSet::new();
         for (site, expr) in hir.exprs.iter() {
-            if let HirExpr::Path(path) = expr
-                && let ResolveResult::Resolved(symbol) = path.resolution
-                && let Some(&import) = interface_symbols.get(&symbol)
+            let HirExpr::Path(path) = expr else { continue };
+            // A field projection on an imported constant still evaluates its
+            // initializer, even when there is no independent path expression.
+            let symbol = match &path.resolution {
+                ResolveResult::Resolved(symbol) => *symbol,
+                ResolveResult::PartiallyResolved(partial)
+                    if partial.reason
+                        == etas_hir::PartialResolutionReason::MemberRequiresTypeChecking =>
+                {
+                    let Some(symbol) = partial.resolved_prefix else {
+                        continue;
+                    };
+                    symbol
+                }
+                _ => continue,
+            };
+            if let Some(&import) = interface_symbols.get(&symbol)
                 && (reachability.analysis_items.is_empty()
                     || hir
                         .index()

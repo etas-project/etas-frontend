@@ -354,7 +354,7 @@ pub(crate) fn partial_reason_for_prefix(
         Some(symbol) if symbol.kind == SymbolKind::Module => {
             PartialResolutionReason::ModuleMemberMissing
         }
-        Some(symbol) if import_alias_points_to_std_type(&symbol.def, std_registry) => {
+        Some(symbol) if import_alias_has_std_members(&symbol.def, std_registry) => {
             PartialResolutionReason::MemberRequiresTypeChecking
         }
         Some(symbol) if matches!(symbol.def, crate::SymbolDef::ImportAlias { .. }) => {
@@ -364,7 +364,7 @@ pub(crate) fn partial_reason_for_prefix(
     }
 }
 
-fn import_alias_points_to_std_type(def: &crate::SymbolDef, std_registry: &StdRegistry) -> bool {
+fn import_alias_has_std_members(def: &crate::SymbolDef, std_registry: &StdRegistry) -> bool {
     let crate::SymbolDef::ImportAlias { path, .. } = def else {
         return false;
     };
@@ -376,7 +376,7 @@ fn import_alias_points_to_std_type(def: &crate::SymbolDef, std_registry: &StdReg
     }
     std_registry
         .lookup_qualified(path)
-        .is_some_and(|symbol| matches!(symbol.decl, StdDecl::Type(_)))
+        .is_some_and(|symbol| matches!(symbol.decl, StdDecl::Type(_) | StdDecl::Value(_)))
 }
 
 pub(crate) fn package_resolver_required(path: &ast::Path) -> bool {
