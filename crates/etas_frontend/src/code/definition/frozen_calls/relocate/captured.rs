@@ -270,7 +270,7 @@ impl Relocation<'_> {
                 .find(|(_, item)| **item == source.owner)
                 .map(|(id, _)| super::projection::owner(id))
                 .transpose()?;
-            let mut parameters = BTreeMap::new();
+            let mut parameters = etas_effects::facts::OriginBindings::default();
             for (parameter, origins) in &source.parameters {
                 let parameter = match parameter {
                     ParameterCallTarget::Interface(_) if method_environments.contains(&id) => {
@@ -278,7 +278,7 @@ impl Relocation<'_> {
                     }
                     _ => self.parameter_target(*parameter, generic_scope.as_ref())?,
                 };
-                let mut relocated = BTreeSet::new();
+                let mut relocated = etas_effects::facts::Origins::default();
                 for origin in origins {
                     let origin = self.value_origin(
                         *origin,

@@ -1,7 +1,11 @@
 //! Immutable, independently compressed pages of runtime layout records.
 //! The program owns the archive. Concurrent calls materialize each touched page once.
+use etas_utils::{MemoryBudget, MemoryLease};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use std::sync::OnceLock;
+use std::sync::{
+    Mutex, OnceLock,
+    atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
+};
 
 const DEFAULT_PAGE: usize = 64;
 // Tiny rows already benefit from the outer entry frame. A zero decoded length
@@ -9,10 +13,141 @@ const DEFAULT_PAGE: usize = 64;
 const INLINE_BYTES: usize = 1024;
 const MAX_BYTES: usize = 512 * 1024 * 1024;
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(bound = "")]
 pub struct PagedTable<T, const PAGE: usize = DEFAULT_PAGE> {
     pages: Vec<Page<T>>,
+    /// Only a compiler-owned, re-readable body arena is subject to eviction.
+    /// Installed images keep their existing lifetime and wire representation.
+    #[serde(skip)]
+    resident: Option<Box<Residency>>,
+}
+
+#[derive(Debug)]
+struct Residency {
+    budget: MemoryBudget,
+    bytes: AtomicUsize,
+    loads: Mutex<Loads>,
+    touched: Box<[AtomicBool]>,
+}
+
+#[derive(Debug)]
+struct Loads {
+    frequency: Vec<u8>,
+    active: Vec<(usize, MemoryLease)>,
+}
+
+/// A single byte quota shared by all arenas of the linked program. Each
+/// touched page contributes to one of eight frequency bins. A second pass
+/// spends the quota from highest to lowest reuse without sorting or copying
+/// page handles. Frequencies 0 and 1 never displace a repeatedly used page.
+#[derive(Default)]
+pub(crate) struct BodySweep {
+    bins: [usize; 8],
+    pub(crate) evicting: bool,
+}
+
+impl BodySweep {
+    pub(crate) fn retain_up_to(&mut self, mut remaining: usize) {
+        for bin in self.bins[2..].iter_mut().rev() {
+            *bin = (*bin).min(remaining);
+            remaining -= *bin;
+        }
+        self.evicting = true;
+    }
+}
+
+impl<T: Clone, const PAGE: usize> Clone for PagedTable<T, PAGE> {
+    fn clone(&self) -> Self {
+        // Snapshot clones have a separate lifetime. Don't copy live pages or
+        // charge the same lease to two owners.
+        let pages = if self.resident.is_some() {
+            self.pages
+                .iter()
+                .map(|p| Page {
+                    raw_len: p.raw_len,
+                    data: p.data.clone(),
+                    decoded: OnceLock::new(),
+                })
+                .collect()
+        } else {
+            self.pages.clone()
+        };
+        Self {
+            pages,
+            resident: None,
+        }
+    }
+}
+
+impl<T, const PAGE: usize> PagedTable<T, PAGE> {
+    pub(crate) fn track_body(&mut self, budget: MemoryBudget) {
+        if self.resident.is_none() {
+            for page in &mut self.pages {
+                page.decoded.take();
+            }
+            self.resident = Some(Box::new(Residency {
+                budget,
+                bytes: AtomicUsize::new(0),
+                touched: (0..self.pages.len())
+                    .map(|_| AtomicBool::new(false))
+                    .collect(),
+                loads: Mutex::new(Loads {
+                    frequency: vec![0; self.pages.len()],
+                    active: Vec::new(),
+                }),
+            }));
+        }
+    }
+
+    pub(crate) fn body_bytes(&self) -> usize {
+        self.resident
+            .as_deref()
+            .map_or(0, |r| r.bytes.load(Relaxed))
+    }
+
+    pub(crate) fn sweep_body(&mut self, sweep: &mut BodySweep) -> usize {
+        let Some(state) = self.resident.as_deref_mut() else {
+            return 0;
+        };
+        let loads = state.loads.get_mut().unwrap();
+        if !sweep.evicting {
+            for (slot, lease) in &loads.active {
+                let frequency = &mut loads.frequency[*slot];
+                if std::mem::take(state.touched[*slot].get_mut()) {
+                    *frequency = (*frequency + 1).min((sweep.bins.len() - 1) as u8);
+                    if *frequency >= 2 {
+                        sweep.bins[*frequency as usize] += lease.bytes();
+                    }
+                } else {
+                    // A page left over from the preceding window lost its
+                    // locality. Remember the fault but restart its streak.
+                    *frequency = 1;
+                }
+            }
+            return 0;
+        }
+
+        let mut freed = 0;
+        loads.active.retain(|(slot, lease)| {
+            let frequency = &mut loads.frequency[*slot];
+            let allowance = &mut sweep.bins[*frequency as usize];
+            if *allowance >= lease.bytes() {
+                *allowance -= lease.bytes();
+                return true;
+            }
+            // Forced phase retirement skips the first pass.
+            *frequency = (*frequency).max(1);
+            self.pages[*slot].decoded.take();
+            freed += lease.bytes();
+            false
+        });
+        *state.bytes.get_mut() -= freed;
+        if freed != 0 {
+            state.budget.record_eviction(freed);
+        }
+        freed
+    }
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -31,6 +166,7 @@ impl<T: Serialize, const PAGE: usize> PagedTable<T, PAGE> {
     {
         let mut pages = Vec::with_capacity(rows.len().div_ceil(PAGE));
         let mut compressor = None;
+        let mut compressed = Vec::<u8>::new();
         let mut batch = Vec::with_capacity(PAGE);
         let mut raw = Vec::new();
         while rows.len() > 0 {
@@ -52,10 +188,14 @@ impl<T: Serialize, const PAGE: usize> PagedTable<T, PAGE> {
                     None => compressor
                         .insert(zstd::bulk::Compressor::new(1).map_err(|e| e.to_string())?),
                 };
-                (
-                    raw.len() as u32,
-                    compressor.compress(&raw).map_err(|e| e.to_string())?,
-                )
+                // compress() would retain compress_bound(raw.len()) in every
+                // page. Keep one such scratch buffer and store only the frame.
+                compressed.clear();
+                compressed.reserve(zstd::zstd_safe::compress_bound(raw.len()));
+                compressor
+                    .compress_to_buffer(&raw, &mut compressed)
+                    .map_err(|e| e.to_string())?;
+                (raw.len() as u32, compressed.clone())
             };
             pages.push(Page {
                 raw_len,
@@ -63,7 +203,10 @@ impl<T: Serialize, const PAGE: usize> PagedTable<T, PAGE> {
                 decoded: OnceLock::new(),
             });
         }
-        Ok(Self { pages })
+        Ok(Self {
+            pages,
+            resident: None,
+        })
     }
 }
 
@@ -73,6 +216,12 @@ impl<T: Serialize, const PAGE: usize> PagedTable<T, PAGE> {
 struct PageDecoder {
     context: Option<zstd::bulk::Decompressor<'static>>,
     raw: Vec<u8>,
+}
+
+// Body faults are numerous and small. Reuse scratch space across arenas on
+// the lowering thread, taking it out during decode for nested table lookups.
+thread_local! {
+    static BODY_DECODER: std::cell::Cell<Option<PageDecoder>> = const { std::cell::Cell::new(None) };
 }
 
 impl PageDecoder {
@@ -124,8 +273,42 @@ impl<T: DeserializeOwned, const PAGE: usize> PagedTable<T, PAGE> {
 
     pub(crate) fn page(&self, index: usize) -> Option<&[T]> {
         let page = self.pages.get(index)?;
+        if let Some(state) = self.resident.as_deref() {
+            state.touched[index].store(true, Relaxed);
+        }
         page.decoded
-            .get_or_init(|| page.decode::<PAGE>(&mut PageDecoder::default()))
+            .get_or_init(|| {
+                let values = if self.resident.is_some() && page.raw_len != 0 {
+                    BODY_DECODER.with(|cell| {
+                        let mut decoder = cell.take().unwrap_or_default();
+                        let rows = page.decode::<PAGE>(&mut decoder);
+                        if decoder.raw.capacity() <= 64 * 1024 {
+                            cell.set(Some(decoder));
+                        }
+                        rows
+                    })?
+                } else {
+                    page.decode::<PAGE>(&mut PageDecoder::default())?
+                };
+                if let Some(state) = self.resident.as_deref() {
+                    // Include the node records and an estimate for their variable
+                    // operands. Only the winner of the once-cell charges this page.
+                    let bytes = std::mem::size_of_val(&*values)
+                        + if page.raw_len == 0 {
+                            page.data.0.len()
+                        } else {
+                            page.raw_len as usize
+                        };
+                    let lease = state.budget.reserve_batch(bytes, 1);
+                    let mut loads = state.loads.lock().unwrap();
+                    if loads.frequency[index] != 0 {
+                        state.budget.record_reload(bytes);
+                    }
+                    loads.active.push((index, lease));
+                    state.bytes.fetch_add(bytes, Relaxed);
+                }
+                Some(values)
+            })
             .as_deref()
     }
 

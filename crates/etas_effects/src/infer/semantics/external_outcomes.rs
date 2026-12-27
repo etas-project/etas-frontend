@@ -361,7 +361,7 @@ impl EffectSemantics<'_> {
                 return None;
             }
             let target = ParameterCallTarget::Interface(root_call.position);
-            if !matches!(native_call, ActionTraceDomain::ParameterCall { target: actual, .. } if *actual == target)
+            if !matches!(native_call, ActionTraceDomain::ParameterCall { target: actual, .. } if **actual == target)
             {
                 return None;
             }

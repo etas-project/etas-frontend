@@ -650,7 +650,7 @@ flow inspect() -> unit { let d = ^invoke; return; }
     else {
         panic!("symbolic callback call expected");
     };
-    *target = etas_effects::ParameterCallTarget::Native(foreign_parameter);
+    *target = etas_effects::ParameterCallTarget::Native(foreign_parameter).into();
     let result = DefinitionCatalog::build(checked, &origin, DescriptorLimits::default());
     assert!(
         matches!(result, Err(ProjectionError::CallableContext { source, .. })

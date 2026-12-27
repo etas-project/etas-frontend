@@ -28,8 +28,14 @@ fn known_empty_latent_facts_are_distinct_from_absence_during_fixpoint_join() {
     let mut joined = LatentEnv::default();
     assert!(!known.less_equal(&joined));
     assert!(joined.join_assign(&known));
-    assert_eq!(joined.value_sources(expr), Some(&BTreeSet::new()));
-    assert_eq!(joined.symbol_sources(symbol), Some(&BTreeSet::new()));
+    assert_eq!(
+        joined.value_sources(expr),
+        Some(&crate::facts::Origins::default())
+    );
+    assert_eq!(
+        joined.symbol_sources(symbol),
+        Some(&crate::facts::Origins::default())
+    );
     assert!(known.less_equal(&joined));
     assert!(!joined.join_assign(&known));
 }

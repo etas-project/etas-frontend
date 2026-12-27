@@ -259,6 +259,10 @@ pub(super) fn prepare(
         | instantiation::InstantiationError::Resource { reason, .. } => reason,
         instantiation::InstantiationError::Interrupted(error) => error.reason,
     })?;
+    // A new owner revision cannot hit the catalog keyed by the old
+    // bindings. Older snapshots still own their own complete catalog.
+    owner.definition_catalog_cache =
+        crate::code::definition::DefinitionCatalogCache::invalidated("owner_bindings");
     owner.types = facts;
     owner.reflection_targets = reflection_targets;
     owner.type_store = prepared.store;

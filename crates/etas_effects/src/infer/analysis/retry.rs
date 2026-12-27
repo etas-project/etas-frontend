@@ -77,9 +77,9 @@ impl Retry {
         input: &EffectAnalysisInput<'_>,
         initial: &EffectAnalysisInput<'_>,
         units: &[EffectUnit],
-        solved: &Solved,
-        handoff: bool,
+        solved: std::borrow::Cow<'_, Solved>,
     ) -> Option<Self> {
+        let handoff = matches!(solved, std::borrow::Cow::Owned(_));
         let types = input.types;
         if !solved.diagnostics.is_empty()
             || !input.frozen_calls.is_empty()
@@ -144,7 +144,7 @@ impl Retry {
             } else {
                 semantics.snapshot()
             },
-            solved: solved.clone(),
+            solved: solved.into_owned(),
             dirty,
             origins: input.memory_provenance.solved(),
         })

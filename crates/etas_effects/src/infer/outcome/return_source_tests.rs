@@ -34,7 +34,7 @@ fn parameter_exit_prefixes_join_without_discarding_the_unknown_outcome() {
         enclosing_handled: Some(crate::EffectRow::empty()),
         enclosing_handlers: Some(Vec::new()),
         prefix: ActionTraceDomain::ParameterCall {
-            target,
+            target: target.into(),
             parameter: "f".into(),
             span,
         },

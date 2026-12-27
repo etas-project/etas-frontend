@@ -114,7 +114,7 @@ mod tests {
         let facts = |start, end, site| {
             let span = Span::new(SourceId(3), TextRange::new(TextSize(start), TextSize(end)));
             let callback = ActionTraceDomain::ParameterCall {
-                target: ParameterCallTarget::Interface(0),
+                target: ParameterCallTarget::Interface(0).into(),
                 parameter: "callback".into(),
                 span,
             };

@@ -125,6 +125,18 @@ impl<'de, V: Copy + Eq + Hash + DeserializeOwned> Deserialize<'de> for ExprIndex
             return HashMap::deserialize(d).map(|m| Self(Storage::Building(m)));
         }
         let rows = ImageMap::<HirExprId, V>::decode_sorted_rows(d)?;
+        Ok(Self::from_sorted(rows))
+    }
+}
+impl<V: Copy + Hash + Eq> ExprIndex<V> {
+    pub(crate) fn freeze(&mut self) {
+        if let Storage::Building(map) = &mut self.0 {
+            let mut rows = std::mem::take(map).into_iter().collect::<Vec<_>>();
+            rows.sort_unstable_by_key(|r| r.0);
+            *self = Self::from_sorted(rows);
+        }
+    }
+    fn from_sorted(rows: Vec<(HirExprId, V)>) -> Self {
         let run_count = usize::from(!rows.is_empty())
             + rows
                 .windows(2)
@@ -155,7 +167,7 @@ impl<'de, V: Copy + Eq + Hash + DeserializeOwned> Deserialize<'de> for ExprIndex
             })
         };
         if run_bytes <= rows.len() * size_of::<u32>() {
-            return Ok(runs());
+            return runs();
         }
         let keys = crate::id_directory::IdDirectory::from_sorted(rows.iter().map(|r| r.0.0));
         let mut slots = Vec::with_capacity(rows.len());
@@ -172,13 +184,13 @@ impl<'de, V: Copy + Eq + Hash + DeserializeOwned> Deserialize<'de> for ExprIndex
         let indexed_bytes =
             keys.bytes() + slots.len() * size_of::<u32>() + values.len() * size_of::<V>();
         if run_bytes <= indexed_bytes {
-            Ok(runs())
+            runs()
         } else {
-            Ok(Self(Storage::Indexed {
+            Self(Storage::Indexed {
                 keys,
                 slots: slots.into_boxed_slice(),
                 values: values.into_boxed_slice(),
-            }))
+            })
         }
     }
 }

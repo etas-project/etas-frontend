@@ -896,7 +896,7 @@ fn trace_calls_interface_parameter(trace: &crate::ActionTraceDomain, position: u
     while let Some(trace) = pending.pop() {
         match trace {
             ActionTraceDomain::Shared(body) => pending.push(&body.body),
-            ActionTraceDomain::ParameterCall { target: actual, .. } if *actual == target => {
+            ActionTraceDomain::ParameterCall { target: actual, .. } if **actual == target => {
                 return true;
             }
             ActionTraceDomain::Seq(parts) | ActionTraceDomain::Choice(parts) => {

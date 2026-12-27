@@ -107,9 +107,12 @@ fn collect_action(
     state
         .action_signatures
         .insert(action.symbol, signature.clone());
-    state
-        .symbol_types
-        .insert(action.symbol, SymbolTypeFact::EffectAction { signature });
+    state.symbol_types.insert(
+        action.symbol,
+        SymbolTypeFact::EffectAction {
+            signature: Box::new(signature),
+        },
+    );
 }
 
 fn action_effect_selector_signature(

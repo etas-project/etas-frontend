@@ -22,7 +22,7 @@ impl Builder<'_, '_> {
 
     fn input_origins(
         &mut self,
-        origins: &BTreeSet<etas_effects::facts::CallableValueOrigin>,
+        origins: &etas_effects::facts::Origins,
         scope: CallableValueScope,
     ) -> Result<Option<Vec<CallableValueSource>>, PackageMetadataError> {
         let mut output = BTreeSet::new();

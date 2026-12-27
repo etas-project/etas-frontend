@@ -25,7 +25,7 @@ struct Revision {
 #[derive(Serialize, Deserialize)]
 struct Declarations {
     generics: HashMap<etas_types::TypeId, Vec<etas_types::CallableGenericParam>>,
-    enums: HashMap<etas_types::TypeId, etas_types::EnumLayoutFact>,
+    enums: etas_types::facts::EnumLayouts,
     canonical: etas_types::facts::CanonicalSpecFacts,
     standard: Vec<etas_types::facts::CheckedStdSpecImplFact>,
     checked: Vec<etas_types::facts::specs::CheckedSpecImplementationFact>,
@@ -308,11 +308,12 @@ impl StandardLibrary {
     pub(crate) fn link_for_execution(
         self: &Arc<Self>,
         consumer: &mut CheckedProgramData,
+        transient_fir: bool,
     ) -> Result<Arc<Self>, String> {
         let _link = self.profile.span("std.consumer.link_for_execution", "std");
         let Some(cache) = &self.run_cache else {
             self.materialize_public_abis(consumer)?;
-            return self.for_consumer(consumer);
+            return self.for_consumer(consumer, transient_fir);
         };
         {
             let _span = self.profile.span("std.consumer.restore_link", "std");
@@ -327,7 +328,7 @@ impl StandardLibrary {
         self.profile.counter("std.consumer.link_cache_hit", 0);
         let before = consumer.clone();
         self.materialize_public_abis(consumer)?;
-        let linked = self.for_consumer(consumer)?;
+        let linked = self.for_consumer(consumer, false)?;
         if cache.can_write() {
             let _span = self.profile.span("std.consumer.store_link", "std");
             if let Some(image) =

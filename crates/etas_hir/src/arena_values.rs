@@ -24,6 +24,20 @@ impl<T> Default for ImageRows<T> {
 }
 
 impl<T> ImageRows<T> {
+    pub(crate) fn body_bytes(&self) -> usize {
+        match self {
+            Self::Archived { pages, .. } => pages.body_bytes(),
+            Self::Editable(_) => 0,
+        }
+    }
+
+    pub(crate) fn sweep_body(&mut self, sweep: &mut crate::paged_table::BodySweep) -> usize {
+        match self {
+            Self::Archived { pages, .. } => pages.sweep_body(sweep),
+            Self::Editable(_) => 0,
+        }
+    }
+
     pub fn len(&self) -> usize {
         match self {
             Self::Editable(values) => values.len(),
@@ -53,6 +67,28 @@ impl<T> ImageRows<T> {
             unreachable!()
         };
         values
+    }
+}
+
+impl<T: Serialize + DeserializeOwned> ImageRows<T> {
+    pub(crate) fn freeze_body(&mut self, budget: &etas_utils::MemoryBudget) -> Result<(), String> {
+        if let Self::Editable(rows) = self {
+            if rows.is_empty() {
+                return Ok(());
+            }
+            let len = rows.len();
+            let pages = Pages::encode(rows.iter())?;
+            *self = Self::Archived {
+                len,
+                pages,
+                get: Pages::get,
+                into_vec: Pages::into_vec,
+            };
+        }
+        if let Self::Archived { pages, .. } = self {
+            pages.track_body(budget.clone());
+        }
+        Ok(())
     }
 }
 

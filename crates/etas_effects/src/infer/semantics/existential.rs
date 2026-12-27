@@ -70,7 +70,10 @@ impl EffectSemantics<'_> {
                 invocation_inputs: Default::default(),
                 owner,
                 generics,
-                parameters: BTreeMap::from([(ParameterCallTarget::Interface(0), sources)]),
+                parameters: crate::facts::OriginBindings::from([(
+                    ParameterCallTarget::Interface(0),
+                    sources,
+                )]),
             },
         )?;
         Ok(LatentSource::Existential { pack, environment })

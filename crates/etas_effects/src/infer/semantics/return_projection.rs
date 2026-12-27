@@ -21,7 +21,7 @@ pub(super) struct ProjectionEvaluation {
     nodes: usize,
     active: BTreeSet<ProjectionEquation>,
     expanded: BTreeSet<ProjectionEquation>,
-    values: BTreeMap<ProjectionEquation, BTreeSet<LatentSource>>,
+    values: BTreeMap<ProjectionEquation, crate::facts::Origins>,
 }
 
 /// Select the nearest recorded ancestor, or the leaves contained in the
@@ -181,7 +181,7 @@ impl EffectSemantics<'_> {
         binding: &TraceArgumentBinding,
         state: &EffectState,
         application: HirExprId,
-    ) -> Result<BTreeSet<LatentSource>, super::specialize::EffectSpecializationError> {
+    ) -> Result<crate::facts::Origins, super::specialize::EffectSpecializationError> {
         if let TraceArgumentBinding::InputData { argument, path, .. } = binding {
             return self
                 .input_argument_sources(argument, path, state, application)
@@ -207,14 +207,14 @@ impl EffectSemantics<'_> {
         state: &EffectState,
         application: HirExprId,
         environment: Option<crate::facts::CallableEnvironmentId>,
-    ) -> Option<BTreeSet<LatentSource>> {
+    ) -> Option<crate::facts::Origins> {
         if suffix.is_empty() {
             return self
                 .returned_callable_bindings(returned, bindings, state, application, environment)
                 .ok()
                 .map(|sources| sources.into_iter().collect());
         }
-        let mut result = BTreeSet::new();
+        let mut result = crate::facts::Origins::default();
         for source in returned {
             let target = match source {
                 CallableReturnSource::Projection(id) => crate::ParameterCallTarget::Projection(*id),
@@ -291,11 +291,11 @@ impl EffectSemantics<'_> {
 
     pub(super) fn project_value_origins(
         &self,
-        origins: &BTreeSet<LatentSource>,
+        origins: &crate::facts::Origins,
         path: &[Step],
         state: &EffectState,
         application: HirExprId,
-    ) -> Option<BTreeSet<LatentSource>> {
+    ) -> Option<crate::facts::Origins> {
         if path.is_empty() {
             return Some(origins.clone());
         }
@@ -308,7 +308,7 @@ impl EffectSemantics<'_> {
                     solver.changed = false;
                     solver.expanded.clear();
                 }
-                let mut result = BTreeSet::new();
+                let mut result = crate::facts::Origins::default();
                 for source in origins {
                     let key = (*source, path.to_vec(), state.unit, application);
                     {
@@ -371,11 +371,11 @@ impl EffectSemantics<'_> {
 
     fn project_value_origins_step(
         &self,
-        origins: &BTreeSet<LatentSource>,
+        origins: &crate::facts::Origins,
         path: &[Step],
         state: &EffectState,
         application: HirExprId,
-    ) -> Option<BTreeSet<LatentSource>> {
+    ) -> Option<crate::facts::Origins> {
         if origins.len() == 1
             && let Some(LatentSource::MethodResultProjection(id)) = origins.first()
         {
@@ -393,7 +393,7 @@ impl EffectSemantics<'_> {
         if let [Step::Repeat { alternatives }, rest @ ..] = path {
             let mut pending = origins.iter().copied().collect::<Vec<_>>();
             let mut visited = BTreeSet::new();
-            let mut closure = BTreeSet::new();
+            let mut closure = crate::facts::Origins::default();
             while let Some(source) = pending.pop() {
                 if !visited.insert(source) {
                     continue;
@@ -446,7 +446,7 @@ impl EffectSemantics<'_> {
         path: &[Step],
         state: &EffectState,
         application: HirExprId,
-    ) -> Option<BTreeSet<LatentSource>> {
+    ) -> Option<crate::facts::Origins> {
         self.invoked_value_projection_with_inputs(origins, path, state, application, None)
     }
 
@@ -457,8 +457,8 @@ impl EffectSemantics<'_> {
         state: &EffectState,
         application: HirExprId,
         inputs: Option<u32>,
-    ) -> Option<BTreeSet<LatentSource>> {
-        let mut result = BTreeSet::new();
+    ) -> Option<crate::facts::Origins> {
+        let mut result = crate::facts::Origins::default();
         let mut seen = BTreeSet::new();
         for source in origins {
             if !seen.insert(*source) {

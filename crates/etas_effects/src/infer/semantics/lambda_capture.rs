@@ -58,8 +58,8 @@ impl EffectSemantics<'_> {
         expr: HirExprId,
         state: &EffectState,
         parameters: &BTreeSet<SymbolId>,
-    ) -> Result<BTreeSet<LatentSource>, &'static str> {
-        let mut captures = BTreeSet::new();
+    ) -> Result<crate::facts::Origins, &'static str> {
+        let mut captures = crate::facts::Origins::default();
         for value in self.lambda_references(expr)?.value_paths {
             for source in self
                 .latent_sources_for_expr(state, value)

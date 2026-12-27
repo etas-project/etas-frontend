@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use etas_hir::{HirExprId, HirItemId, SymbolId};
@@ -23,32 +23,32 @@ impl LatentSource {
 pub(crate) struct LatentEnv {
     pub(crate) heap_argument_edges: BTreeMap<
         (SymbolId, Vec<etas_code::descriptor::ValueProjectionStep>),
-        BTreeSet<(
+        crate::SharedSet<(
             LatentSource,
             Vec<etas_code::descriptor::ValueProjectionStep>,
         )>,
     >,
-    pub(crate) heap_arguments: BTreeMap<SymbolId, BTreeSet<LatentSource>>,
+    pub(crate) heap_arguments: BTreeMap<SymbolId, crate::facts::Origins>,
     pub(crate) heap_argument_projections: BTreeMap<
         (SymbolId, Vec<etas_code::descriptor::ValueProjectionStep>),
-        BTreeSet<LatentSource>,
+        crate::facts::Origins,
     >,
     pub(crate) heap_states: BTreeMap<
         (
             etas_types::TypeId,
             Vec<etas_code::descriptor::ValueProjectionStep>,
         ),
-        BTreeSet<LatentSource>,
+        crate::facts::Origins,
     >,
-    pub(crate) values: BTreeMap<HirExprId, BTreeSet<LatentSource>>,
-    pub(crate) symbols: BTreeMap<SymbolId, BTreeSet<LatentSource>>,
+    pub(crate) values: BTreeMap<HirExprId, crate::facts::Origins>,
+    pub(crate) symbols: BTreeMap<SymbolId, crate::facts::Origins>,
     pub(crate) value_projections: BTreeMap<
         (HirExprId, Vec<etas_code::descriptor::ValueProjectionStep>),
-        BTreeSet<LatentSource>,
+        crate::facts::Origins,
     >,
     pub(crate) symbol_projections: BTreeMap<
         (SymbolId, Vec<etas_code::descriptor::ValueProjectionStep>),
-        BTreeSet<LatentSource>,
+        crate::facts::Origins,
     >,
 }
 
@@ -96,12 +96,12 @@ impl DiscoveredCallResults {
     pub(super) fn update_value(
         &mut self,
         expr: HirExprId,
-        update: impl FnOnce(&mut BTreeSet<LatentSource>),
+        update: impl FnOnce(&mut crate::facts::Origins),
     ) {
         self.touched_values.insert(expr);
         let values = self.origins.values.entry(expr).or_insert_with(|| {
             self.value_nodes += 1;
-            BTreeSet::new()
+            Default::default()
         });
         let before = values.len();
         update(values);
@@ -126,7 +126,7 @@ impl DiscoveredCallResults {
             .entry(key)
             .or_insert_with(|| {
                 self.projection_nodes += nodes;
-                BTreeSet::new()
+                Default::default()
             });
         let before = values.len();
         values.extend(sources);
@@ -167,13 +167,13 @@ impl LatentEnv {
             .retain(|(owner, _), _| *owner != symbol);
     }
 
-    pub(crate) fn value_sources(&self, value: HirExprId) -> Option<&BTreeSet<LatentSource>> {
+    pub(crate) fn value_sources(&self, value: HirExprId) -> Option<&crate::facts::Origins> {
         self.values.get(&value)
     }
 
     /// Previous-round reads cannot distinguish a missing origin from a
     /// partially unresolved one. Keep the unfiltered graph for metadata.
-    pub(crate) fn checked_value_sources(&self, expr: HirExprId) -> Option<&BTreeSet<LatentSource>> {
+    pub(crate) fn checked_value_sources(&self, expr: HirExprId) -> Option<&crate::facts::Origins> {
         self.value_sources(expr).filter(|sources| {
             !sources
                 .iter()
@@ -181,7 +181,7 @@ impl LatentEnv {
         })
     }
 
-    pub(crate) fn symbol_sources(&self, symbol: SymbolId) -> Option<&BTreeSet<LatentSource>> {
+    pub(crate) fn symbol_sources(&self, symbol: SymbolId) -> Option<&crate::facts::Origins> {
         self.symbols.get(&symbol)
     }
 
@@ -283,7 +283,7 @@ impl LocalValues {
     pub(super) fn extend_projection(
         &mut self,
         key: &(HirExprId, Vec<etas_code::descriptor::ValueProjectionStep>),
-        sources: &BTreeSet<LatentSource>,
+        sources: &crate::facts::Origins,
         refine: bool,
     ) {
         let pending = LatentSource::Unavailable { expr: key.0 };
@@ -318,7 +318,7 @@ pub(crate) struct EffectState {
     pub(crate) local_latent_containers: LocalValues,
     pub(crate) agent_state: BTreeMap<
         (HirExprId, Vec<etas_code::descriptor::ValueProjectionStep>),
-        BTreeSet<LatentSource>,
+        crate::facts::Origins,
     >,
     pub(crate) handler_depth: usize,
     pub(crate) latent_definition_depth: usize,
@@ -489,8 +489,8 @@ where
 }
 
 fn map_set_less_equal<K, V>(
-    left: &BTreeMap<K, BTreeSet<V>>,
-    right: &BTreeMap<K, BTreeSet<V>>,
+    left: &BTreeMap<K, crate::SharedSet<V>>,
+    right: &BTreeMap<K, crate::SharedSet<V>>,
 ) -> bool
 where
     K: Ord,

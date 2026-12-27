@@ -9,14 +9,14 @@ use etas_types::{CheckedSpecRef, SpecKind, Type, TypeId, TypeOutput};
 struct Shape {
     callable: bool,
     unresolved: bool,
-    parameters: BTreeSet<TypeId>,
+    parameters: crate::SharedSet<TypeId>,
 }
 
 impl Shape {
     fn union(&mut self, other: &Self) {
         self.callable |= other.callable;
         self.unresolved |= other.unresolved;
-        self.parameters.extend(&other.parameters);
+        self.parameters.union_assign(&other.parameters);
     }
 }
 

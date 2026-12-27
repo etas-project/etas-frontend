@@ -83,9 +83,8 @@ pub fn run_effect_analysis<'a>(
         semantics.query_control = control;
         semantics.callable_summaries.get_mut().metrics.enabled = profiling;
         let first = previous.is_none() && imports.is_empty();
-        let mut old_summaries = Default::default();
         let mut cached = previous.take().map(|(prior, solved)| {
-            old_summaries = semantics.reuse_clean(prior, &dirty);
+            semantics.summary_changes.previous = semantics.reuse_clean(prior, &dirty);
             solved
         });
         if cached.is_none() && !imports.is_empty() {
@@ -201,7 +200,8 @@ pub fn run_effect_analysis<'a>(
             return Err(EffectPipelineError::Interrupted(interruption));
         }
         phase = Instant::now();
-        let mut delta = super::delta::EffectDelta::publish(input, &semantics, old_summaries);
+        let changed = std::mem::take(&mut semantics.summary_changes).finish(&semantics.published);
+        let mut delta = super::delta::EffectDelta::publish(input, &semantics, changed);
         delta.callbacks(&semantics, &indexes);
         let mut causes = profiling.then(super::dependencies::Causes::default);
         let stable_inputs =
@@ -257,8 +257,7 @@ pub fn run_effect_analysis<'a>(
                         input,
                         &initial,
                         units,
-                        &result,
-                        true,
+                        std::borrow::Cow::Owned(result),
                     );
                     session.current.materialize_ns += phase.elapsed().as_nanos() as u64;
                     return Err(EffectPipelineError::TaskRowRefinementRequired);
@@ -273,22 +272,10 @@ pub fn run_effect_analysis<'a>(
                     input,
                     &initial,
                     units,
-                    &result,
-                    false,
+                    std::borrow::Cow::Borrowed(&result),
                 );
             }
-            input.callable_environments = Default::default();
-            semantics.inputs.inferred_parameter_effects = (*input.parameter_effects).clone();
-            let materialized = output_from_result(
-                semantics,
-                result,
-                capture_summaries,
-                session.as_deref_mut().map(|s| &mut s.current),
-            );
-            if let Some(session) = session.as_deref_mut() {
-                session.current.materialize_ns += phase.elapsed().as_nanos() as u64;
-            }
-            output = Some(materialized?);
+            output = Some((semantics, result, phase));
             return Ok(false);
         }
         if !result.diagnostics.is_empty() {
@@ -315,18 +302,33 @@ pub fn run_effect_analysis<'a>(
         previous = Some((semantics.take_transfers(), result));
         Ok(true)
     })?;
-    if let Some(session) = session {
-        session.current.callable_index_builds += indexes.callable_index_builds();
-        session.current.descriptor_graphs_validated += indexes.descriptor_graphs_validated();
-    }
     if solved.status != etas_utils::ConvergenceStatus::Converged {
         return Err(EffectPipelineError::AnalysisDidNotConverge {
             stage: crate::EffectStage::SolveSummaries,
             iterations: solved.stats.iterations,
         });
     }
-    output.ok_or(EffectPipelineError::MissingStageArtifact {
-        stage: crate::EffectStage::SolveSummaries,
-        artifact: "converged effect analysis",
-    })
+    let (mut semantics, result, phase) =
+        output.ok_or(EffectPipelineError::MissingStageArtifact {
+            stage: crate::EffectStage::SolveSummaries,
+            artifact: "converged effect analysis",
+        })?;
+    // Any retry now owns its dependency graph. Retire the solver's input
+    // versions and reverse edges before constructing the full node tables.
+    let parameters = solved.value.parameter_effects.clone();
+    drop((solved, initial, type_queries, imports, analysis_units));
+    semantics.dependencies = Default::default();
+    semantics.inputs.inferred_parameter_effects = std::sync::Arc::unwrap_or_clone(parameters);
+    let materialized = output_from_result(
+        semantics,
+        result,
+        capture_summaries,
+        session.as_deref_mut().map(|s| &mut s.current),
+    );
+    if let Some(session) = session {
+        session.current.materialize_ns += phase.elapsed().as_nanos() as u64;
+        session.current.callable_index_builds += indexes.callable_index_builds();
+        session.current.descriptor_graphs_validated += indexes.descriptor_graphs_validated();
+    }
+    materialized
 }

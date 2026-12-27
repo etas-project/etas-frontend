@@ -105,8 +105,8 @@ impl EffectSemantics<'_> {
 
     pub(super) fn close_origin_set(
         &self,
-        previous: &BTreeSet<LatentSource>,
-        current: &mut BTreeSet<LatentSource>,
+        previous: &crate::facts::Origins,
+        current: &mut crate::facts::Origins,
     ) {
         if previous.is_empty() || current.is_empty() || previous == current {
             return;
@@ -118,7 +118,7 @@ impl EffectSemantics<'_> {
         roots.sort_by_key(|(_, path)| path.len());
         let mut closures = BTreeMap::<Closure, BTreeSet<Vec<Step>>>::new();
         let mut replaced = Vec::new();
-        for source in current.difference(previous).copied() {
+        for source in current.iter().filter(|s| !previous.contains(s)).copied() {
             let Some((root, path)) = self.origin_position(source) else {
                 continue;
             };

@@ -54,5 +54,7 @@ pub use retention::ReflectionOptions;
 pub use sources::{BodyExposure, DefinitionSourceUnit, DefinitionSources};
 pub(crate) use sources::{DefinitionSourceCaptureInput, SourceRevisionImage, SourceRevisionsImage};
 
-pub use store::{CheckedReflectionIdentity, DefinitionCatalog, StaticReflectionView};
+pub use store::{
+    CheckedReflectionIdentity, DefinitionCatalog, DefinitionOwners, StaticReflectionView,
+};
 pub(crate) use tools::declared_tools;

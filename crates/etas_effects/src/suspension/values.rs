@@ -6,7 +6,7 @@ use crate::facts::CallableValueOrigin;
 pub(super) fn call(
     context: CallContext<'_>,
     call: HirExprId,
-    sources: &BTreeSet<CallableValueOrigin>,
+    sources: &crate::facts::Origins,
     node: &mut Node,
 ) {
     if sources.is_empty() {
@@ -31,8 +31,8 @@ pub(super) fn call(
         }
         // A checked call boundary may already bind this exact invocation.
         // Use that evidence before expanding its generic parameter recipe.
-        let resolved = instances::resolve(context, &BTreeSet::from([source]));
-        if resolved != BTreeSet::from([source]) {
+        let resolved = instances::resolve(context, &crate::facts::Origins::from([source]));
+        if resolved != crate::facts::Origins::from([source]) {
             if resolved.is_empty() {
                 node.local.join(SuspensionSummary::UNKNOWN);
             }

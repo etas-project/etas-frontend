@@ -68,14 +68,14 @@ pub(super) fn lower(
         facts.push((
             path,
             SymbolTypeFact::Flow {
-                signature: CallableSignature {
+                signature: Box::new(CallableSignature {
                     parameter_interface: None,
                     generic_params: parameters.clone(),
                     params: fields.clone(),
                     output,
                     effects: None,
                     requested_actions: None,
-                },
+                }),
             },
         ));
         layouts.push(crate::EnumVariantLayoutFact {

@@ -189,13 +189,9 @@ fn collect_selected_call<E>(
     };
     let method = (*method).clone();
     validate_method_access(ctx, method.symbol, span);
-    let Some(candidate) = super::expr::callable_candidate_from_fact(
-        ctx,
-        SymbolTypeFact::Flow {
-            signature: method.callable,
-        },
-        true,
-    ) else {
+    let Some(candidate) =
+        super::expr::callable_candidate_from_signature(ctx, method.callable, true)
+    else {
         return Ok(Some(ctx.primitive(crate::PrimitiveType::Never)));
     };
     let mut checked_args = Vec::new();

@@ -1,6 +1,7 @@
 //! Suspension is a property of checked execution, independent of effect rows
 //! and determinism. Missing callback/import behavior cannot establish a proof.
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::Arc;
 
 use etas_hir::{
     HirExpr, HirExprId, HirItem, HirRevision, HirStmt, HirTreeChild as Child, ResolveResult,
@@ -64,6 +65,59 @@ struct Node {
     calls: BTreeSet<Instance>,
 }
 
+/// Each checked instantiation has one owner. Edges, queue entries and
+/// intermediate results use its dense index, never copies of the bindings.
+#[derive(Default)]
+struct SuspensionGraph {
+    ids: BTreeMap<Arc<Instance>, usize>,
+    pending: Vec<(usize, Arc<Instance>)>,
+    summaries: Vec<SuspensionSummary>,
+    callers: Vec<Vec<usize>>,
+}
+
+impl SuspensionGraph {
+    fn intern(&mut self, instance: Instance) -> usize {
+        if let Some(&id) = self.ids.get(&instance) {
+            return id;
+        }
+        let id = self.summaries.len();
+        let instance = Arc::new(instance);
+        self.ids.insert(instance.clone(), id);
+        self.pending.push((id, instance));
+        self.summaries.push(SuspensionSummary::IMMEDIATE);
+        self.callers.push(Vec::new());
+        id
+    }
+
+    fn propagate(
+        &mut self,
+        control: Option<&dyn etas_utils::PipelineExecutionControl>,
+    ) -> Result<(), etas_utils::PipelineInterruption> {
+        // The lattice is the union of two flags. A callee can only add
+        // flags to a caller, so reverse edges suffice, including in cycles.
+        let mut queue = VecDeque::new();
+        let mut queued = vec![false; self.summaries.len()];
+        for (id, summary) in self.summaries.iter().enumerate() {
+            if !summary.proven_non_suspending() {
+                queue.push_back(id);
+                queued[id] = true;
+            }
+        }
+        while let Some(id) = queue.pop_front() {
+            checkpoint(control)?;
+            queued[id] = false;
+            let summary = self.summaries[id];
+            for &caller in &self.callers[id] {
+                if self.summaries[caller].join(summary) && !queued[caller] {
+                    queue.push_back(caller);
+                    queued[caller] = true;
+                }
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Copy)]
 struct CallContext<'a> {
     hir: &'a HirRevision,
@@ -116,24 +170,18 @@ pub(crate) fn analyze_with_indexes(
     let specs = indexes.specs(types);
     let payload_shapes = indexes.shapes(types);
     let value_inputs = instances::ValueInputs::new(hir, effects);
-    let mut graph = BTreeMap::<Instance, Node>::new();
+    let mut graph = SuspensionGraph::default();
     let mut graph_size = 0usize;
-    let mut pending_instances = effects
-        .unit_effects
-        .keys()
-        .copied()
-        .map(Instance::declaration)
-        .collect::<Vec<_>>();
+    for &unit in effects.unit_effects.keys() {
+        graph.intern(Instance::declaration(unit));
+    }
     let frozen_owners: BTreeSet<_> = effects
         .frozen_callable_graphs
         .values()
         .map(|graph| graph.owner)
         .collect();
-    while let Some(instance) = pending_instances.pop() {
+    while let Some((id, instance)) = graph.pending.pop() {
         checkpoint(control)?;
-        if graph.contains_key(&instance) {
-            continue;
-        }
         graph_size = graph_size.saturating_add(
             1 + instance.bindings.len()
                 + instance
@@ -355,62 +403,30 @@ pub(crate) fn analyze_with_indexes(
         if let Some(cursor) = instance.cursor {
             iteration::successors(calls, unit, cursor, &mut node);
         }
-        node.calls = node
-            .calls
-            .into_iter()
-            .map(|mut callee| {
-                instances::retain_value_dependencies(effects, &value_inputs, &mut callee);
-                callee
-            })
-            .collect();
-        pending_instances.extend(
-            node.calls
-                .iter()
-                .filter(|callee| !graph.contains_key(*callee))
-                .cloned(),
-        );
-        graph.insert(instance, node);
-    }
-
-    let mut summaries: BTreeMap<_, _> = graph
-        .iter()
-        .map(|(unit, node)| (unit.clone(), node.local))
-        .collect();
-    let mut callers: BTreeMap<Instance, BTreeSet<Instance>> = BTreeMap::new();
-    for (unit, node) in &graph {
-        for callee in &node.calls {
-            callers
-                .entry(callee.clone())
-                .or_default()
-                .insert(unit.clone());
-        }
-    }
-    let mut queue: VecDeque<_> = summaries.keys().cloned().collect();
-    let mut queued: BTreeSet<_> = summaries.keys().cloned().collect();
-    while let Some(unit) = queue.pop_front() {
-        checkpoint(control)?;
-        queued.remove(&unit);
-        let mut next = graph[&unit].local;
-        for callee in &graph[&unit].calls {
-            next.join(
-                summaries
-                    .get(callee)
-                    .copied()
-                    .unwrap_or(SuspensionSummary::UNKNOWN),
-            );
-        }
-        if summaries.get_mut(&unit).unwrap().join(next) {
-            for caller in callers.get(&unit).into_iter().flatten() {
-                if queued.insert(caller.clone()) {
-                    queue.push_back(caller.clone());
-                }
+        graph.summaries[id] = node.local;
+        for mut callee in node.calls {
+            instances::retain_value_dependencies(effects, &value_inputs, &mut callee);
+            let target = graph.intern(callee);
+            // Distinct calls may coalesce after pruning unused bindings.
+            // Each caller's complete edge list is inserted in one pass.
+            let edges = &mut graph.callers[target];
+            if edges.last() != Some(&id) {
+                edges.push(id);
             }
         }
     }
+    drop(value_inputs);
+    drop(type_lookup);
+    graph.propagate(control)?;
     Ok(effects
         .unit_effects
         .keys()
-        .map(|unit| (*unit, summaries[&Instance::declaration(*unit)]))
+        .map(|unit| {
+            (
+                *unit,
+                graph.summaries[graph.ids[&Instance::declaration(*unit)]],
+            )
+        })
         .collect())
 }
 

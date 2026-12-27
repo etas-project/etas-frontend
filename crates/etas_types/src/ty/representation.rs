@@ -21,6 +21,20 @@ pub struct TypeRepresentationMaterializer<'a> {
 }
 
 impl<'a> TypeRepresentationMaterializer<'a> {
+    /// Use the checked dependency index to solve enum recursion without
+    /// decoding names and field layouts of unreachable SDK constructors.
+    pub fn with_checked_enum_layouts(
+        store: &super::TypeStore,
+        layouts: &'a crate::facts::EnumLayouts,
+    ) -> Result<Self, TypeSubstitutionError> {
+        Ok(Self {
+            enum_payloads: Some(super::enum_payload::AcyclicEnumPayloads::checked(
+                store, layouts,
+            )?),
+            ..Self::default()
+        })
+    }
+
     pub fn with_acyclic_enum_payloads(
         store: &super::TypeStore,
         layouts: &'a std::collections::HashMap<TypeId, crate::EnumLayoutFact>,

@@ -7,7 +7,7 @@ use etas_hir::{HirExprId, HirItemId};
 use etas_types::{EffectRowRef, TypeId, TypeSubstitutionEngine};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{
-    OnceLock,
+    Arc, OnceLock,
     atomic::{AtomicUsize, Ordering},
 };
 
@@ -41,6 +41,7 @@ struct CheckedApplicationIndex {
 struct PreparedApplication {
     position: usize,
     checked: OnceLock<Result<Box<CheckedCallableApplication>, String>>,
+    verified: OnceLock<Result<(), String>>,
 }
 
 #[derive(Debug, Default, Clone, Copy)]
@@ -52,6 +53,10 @@ pub struct CheckedApplicationStats {
 /// Compiler-session view. Returned dictionaries contain IDs and operands only.
 pub struct ExecutionLoweringInputs<P = CheckedProgram> {
     program: P,
+    index: Arc<ExecutionIndex>,
+}
+
+struct ExecutionIndex {
     handlers: HandlerContexts,
     owners: BTreeMap<HirItemId, CheckedApplicationIndex>,
     lookups: AtomicUsize,
@@ -104,19 +109,22 @@ impl CheckedProgramData {
                 PreparedApplication {
                     position,
                     checked: OnceLock::new(),
+                    verified: OnceLock::new(),
                 }
             });
         }
         Ok(ExecutionLoweringInputs {
             program,
-            handlers: HandlerContexts::for_checked(
-                &self.types,
-                &self.type_store,
-                self.compiler_effects()?,
-            ),
-            owners,
-            lookups: AtomicUsize::new(0),
-            validations: AtomicUsize::new(0),
+            index: Arc::new(ExecutionIndex {
+                handlers: HandlerContexts::for_checked(
+                    &self.types,
+                    &self.type_store,
+                    self.compiler_effects()?,
+                ),
+                owners,
+                lookups: AtomicUsize::new(0),
+                validations: AtomicUsize::new(0),
+            }),
         })
     }
 }
@@ -140,8 +148,8 @@ fn ordered(
 impl<P: std::borrow::Borrow<CheckedProgram>> ExecutionLoweringInputs<P> {
     pub fn application_stats(&self) -> CheckedApplicationStats {
         CheckedApplicationStats {
-            lookups: self.lookups.load(Ordering::Relaxed),
-            validations: self.validations.load(Ordering::Relaxed),
+            lookups: self.index.lookups.load(Ordering::Relaxed),
+            validations: self.index.validations.load(Ordering::Relaxed),
         }
     }
 
@@ -154,8 +162,9 @@ impl<P: std::borrow::Borrow<CheckedProgram>> ExecutionLoweringInputs<P> {
         owner: HirItemId,
         key: CheckedExecutionBindings,
     ) -> Result<Option<&CheckedCallableApplication>, String> {
-        self.lookups.fetch_add(1, Ordering::Relaxed);
+        self.index.lookups.fetch_add(1, Ordering::Relaxed);
         let Some((key, prepared)) = self
+            .index
             .owners
             .get(&owner)
             .and_then(|index| index.by_key.get_key_value(&key.canonical()))
@@ -165,7 +174,7 @@ impl<P: std::borrow::Borrow<CheckedProgram>> ExecutionLoweringInputs<P> {
         prepared
             .checked
             .get_or_init(|| {
-                self.validations.fetch_add(1, Ordering::Relaxed);
+                self.index.validations.fetch_add(1, Ordering::Relaxed);
                 self.program
                     .borrow()
                     .checked_callable_application_with_owner_bindings(
@@ -187,7 +196,7 @@ impl<P: std::borrow::Borrow<CheckedProgram>> ExecutionLoweringInputs<P> {
     }
 
     pub fn owner_bindings_ref(&self, owner: HirItemId) -> &[CheckedExecutionBindings] {
-        if let Some(index) = self.owners.get(&owner) {
+        if let Some(index) = self.index.owners.get(&owner) {
             return &index.bindings;
         }
         if signature(&self.program.borrow().types, owner)
@@ -229,23 +238,22 @@ impl<P: std::borrow::Borrow<CheckedProgram>> ExecutionLoweringInputs<P> {
             .get(&site)
             .ok_or("execution site has no HIR owner")?;
         let selected = key.and_then(|key| {
-            let index = self.owners.get(&owner)?;
+            let index = self.index.owners.get(&owner)?;
             let entry = index.by_key.get(&key.canonical())?;
             Some(&index.bindings[entry.position])
         });
         let instances =
             selected.map_or_else(|| self.owner_bindings_ref(owner), std::slice::from_ref);
-        let contexts =
-            self.handlers
-                .at(&program.hir, site, usize::MAX)
-                .map_err(|error| match error {
-                    super::instantiation::InstantiationError::Invalid(error)
-                    | super::instantiation::InstantiationError::Source { reason: error, .. }
-                    | super::instantiation::InstantiationError::Resource {
-                        reason: error, ..
-                    } => error,
-                    super::instantiation::InstantiationError::Interrupted(error) => error.reason,
-                })?;
+        let contexts = self
+            .index
+            .handlers
+            .at(&program.hir, site, usize::MAX)
+            .map_err(|error| match error {
+                super::instantiation::InstantiationError::Invalid(error)
+                | super::instantiation::InstantiationError::Source { reason: error, .. }
+                | super::instantiation::InstantiationError::Resource { reason: error, .. } => error,
+                super::instantiation::InstantiationError::Interrupted(error) => error.reason,
+            })?;
         let mut result = Vec::new();
         for instance in instances {
             let names: HashMap<_, _> = instance.types.iter().cloned().collect();
@@ -294,6 +302,42 @@ impl<'revision> CheckedCompilation<'revision> {
         self.inputs.program
     }
 
+    /// FIR needs the verdict, not a callable permit. Memoize the verdict
+    /// under the exact same owner and normalized key, releasing the permit's
+    /// strong reference to the program before the next borrowing barrier.
+    pub fn validate_application(
+        &self,
+        owner: HirItemId,
+        key: CheckedExecutionBindings,
+    ) -> Result<bool, String> {
+        let index = &self.inputs.index;
+        index.lookups.fetch_add(1, Ordering::Relaxed);
+        let Some((key, prepared)) = index
+            .owners
+            .get(&owner)
+            .and_then(|index| index.by_key.get_key_value(&key.canonical()))
+        else {
+            return Ok(false);
+        };
+        prepared
+            .verified
+            .get_or_init(|| {
+                index.validations.fetch_add(1, Ordering::Relaxed);
+                self.program()
+                    .checked_callable_application_with_owner_bindings(
+                        owner,
+                        &key.types,
+                        &key.rows,
+                        &key.parameters,
+                    )
+                    .map(drop)
+                    .map_err(|e| e.to_string())
+            })
+            .as_ref()
+            .map(|_| true)
+            .map_err(Clone::clone)
+    }
+
     /// Called only after freezing tool identities and reflection. Shared
     /// projects, IDE snapshots and interpreter inputs remain unchanged.
     pub fn prepare_owned(mut project: CheckedProgram) -> Result<CheckedProgram, String> {
@@ -303,23 +347,49 @@ impl<'revision> CheckedCompilation<'revision> {
 
     fn release_workspaces(project: &mut CheckedProgram) -> Result<(), String> {
         use std::sync::Arc;
+        etas_utils::compiler_memory::count(
+            "frontend.lowering_project_owners",
+            Arc::strong_count(project),
+        );
+        etas_utils::compiler_memory::count(
+            "frontend.lowering_hir_owners",
+            Arc::strong_count(project.hir.shared_program()),
+        );
         if Arc::strong_count(project) != 1 {
             return Ok(());
         }
         let data = Arc::make_mut(project);
         let _release = etas_utils::compiler_memory::stage("frontend.release_lowering_inputs");
         data.toolchain_base = None;
-        crate::code::definition::DefinitionCatalogCache::handoff_for_fir(data, |bindings| {
-            if bindings.is_empty() {
-                return Ok(());
+        crate::code::definition::DefinitionCatalogCache::handoff_for_fir(data, |data| {
+            if !data.foreign_type_bindings.is_empty() {
+                Arc::make_mut(&mut data.foreign_type_bindings).freeze_for_fir()?;
             }
-            Arc::make_mut(bindings).freeze_for_fir()
+            // Resolve reverse witnesses before retiring the requesting
+            // owner's body. A foreign proof can retain an older checked
+            // revision that still shares the same HIR and type store.
+            if let Some(library) = data.standard_library.as_mut() {
+                etas_utils::compiler_memory::count(
+                    "frontend.lowering_sdk_owners",
+                    Arc::strong_count(library),
+                );
+                if let Some(sdk) = Arc::get_mut(library) {
+                    Self::release_workspaces(&mut sdk.program)?;
+                }
+            }
+            etas_utils::compiler_memory::count(
+                "frontend.frozen_hir_owners",
+                Arc::strong_count(data.hir.shared_program()),
+            );
+            // Weak keys from the old revision can still exist. Detach them
+            // before rebinding the catalog, without cloning a shared store.
+            if Arc::strong_count(&data.type_store) == 1 {
+                Arc::make_mut(&mut data.type_store).retire_sdk_pages();
+            }
+            data.hir.prepare_lowering()
         })?;
         data.semantic_dependencies = Default::default();
         data.cpu_parallel = Default::default();
-        if let Some(sdk) = data.standard_library.as_mut().and_then(Arc::get_mut) {
-            Self::release_workspaces(&mut sdk.program)?;
-        }
         Ok(())
     }
 }
@@ -346,5 +416,83 @@ impl CheckedProgramData {
         Ok(CheckedCompilation {
             inputs: self.lowering_inputs(self)?,
         })
+    }
+}
+
+/// A single lowering request. The checked revision and its validation
+/// directories never change, but a body-page borrow ends before release.
+pub struct CheckedCompilationSession<'p> {
+    project: std::borrow::Cow<'p, CheckedProgram>,
+    user: OnceLock<Arc<ExecutionIndex>>,
+    sdk: OnceLock<Arc<ExecutionIndex>>,
+    budget: etas_utils::MemoryBudget,
+}
+impl<'p> CheckedCompilationSession<'p> {
+    pub fn new(project: std::borrow::Cow<'p, CheckedProgram>) -> Self {
+        Self {
+            project,
+            user: OnceLock::new(),
+            sdk: OnceLock::new(),
+            budget: etas_utils::CompilerExecutor::for_request(1).memory_budget(),
+        }
+    }
+
+    pub fn view(&self, sdk: bool) -> Result<CheckedCompilation<'_>, String> {
+        let (program, cache) = if sdk {
+            (
+                &self
+                    .project
+                    .standard_library
+                    .as_ref()
+                    .ok_or("missing checked SDK program")?
+                    .program,
+                &self.sdk,
+            )
+        } else {
+            (self.project.as_ref(), &self.user)
+        };
+        if let Some(index) = cache.get() {
+            return Ok(CheckedCompilation {
+                inputs: ExecutionLoweringInputs {
+                    program,
+                    index: index.clone(),
+                },
+            });
+        }
+        let view = program.checked_compilation()?;
+        let _ = cache.set(view.inputs.index.clone());
+        Ok(view)
+    }
+
+    /// A single specialization may touch several owners, including a
+    /// reverse impl witness. Never evict until its last reference is gone.
+    pub fn needs_release(&self) -> bool {
+        let std::borrow::Cow::Owned(p) = &self.project else {
+            return false;
+        };
+        if Arc::strong_count(p) != 1 {
+            return false;
+        }
+        let bytes = p.hir.body_page_bytes()
+            + p.standard_library
+                .as_ref()
+                .filter(|sdk| Arc::strong_count(sdk) == 1 && Arc::strong_count(&sdk.program) == 1)
+                .map_or(0, |sdk| sdk.program.hir.body_page_bytes());
+        bytes > 0 && (bytes >= self.budget.limit() / 16 || self.budget.available() == 0)
+    }
+
+    pub fn release_pages(&mut self) {
+        if let std::borrow::Cow::Owned(project) = &mut self.project
+            && let Some(data) = Arc::get_mut(project)
+        {
+            let linked = data
+                .standard_library
+                .as_mut()
+                .and_then(Arc::get_mut)
+                .and_then(|sdk| Arc::get_mut(&mut sdk.program))
+                .map(|owner| &mut owner.hir);
+            let limit = (self.budget.limit() / 32).min(self.budget.available());
+            data.hir.trim_body_pages(linked, limit);
+        }
     }
 }

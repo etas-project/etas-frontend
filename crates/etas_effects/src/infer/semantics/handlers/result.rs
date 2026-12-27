@@ -85,7 +85,7 @@ impl EffectSemantics<'_> {
             let Some(effect) = summary.requested_actions.effects.iter().next() else {
                 continue;
             };
-            let mut origins = BTreeSet::new();
+            let mut origins = crate::facts::Origins::default();
             for arm in &arms {
                 if !coverage.covers(arm.action, effect) {
                     continue;
@@ -310,7 +310,7 @@ impl EffectSemantics<'_> {
         ty: etas_types::TypeId,
         suffix: &[etas_code::descriptor::ValueProjectionStep],
         state: &EffectState,
-    ) -> Option<BTreeSet<CallableValueOrigin>> {
+    ) -> Option<crate::facts::Origins> {
         let request = crate::Effect::AppliedAction(crate::ActionInstanceRef {
             action: self.registry.action_by_name("std.effects.Inject.get")?,
             args: vec![etas_types::EffectArgRef::Type(ty)],
@@ -387,7 +387,7 @@ impl EffectSemantics<'_> {
                     return None;
                 }
                 return selected.into_iter().try_fold(
-                    BTreeSet::new(),
+                    crate::facts::Origins::default(),
                     |mut found, (sources, remaining)| {
                         let crate::ProjectedReturnSources::Known(sources) = sources else {
                             return None;

@@ -554,5 +554,5 @@ fn flow_signature(
     let SymbolTypeFact::Flow { signature } = facts.symbol_types.get(&symbol)? else {
         return None;
     };
-    Some(signature.clone())
+    Some(signature.as_ref().clone())
 }

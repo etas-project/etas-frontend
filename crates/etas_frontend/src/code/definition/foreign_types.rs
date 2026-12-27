@@ -37,6 +37,8 @@ pub(crate) enum ForeignSlot<'a> {
 enum SourceIdentities {
     Live(Arc<DefinitionCatalog>),
     Archived(ForeignIdentities),
+    // Only constructed after validating every bound method and marker.
+    Sealed(ForeignIdentities),
 }
 
 #[derive(etas_core::RetainedSize)]
@@ -66,19 +68,25 @@ impl ForeignOwner {
     fn type_identity(&self, ty: TypeId) -> Option<&DefinitionKey> {
         match &self.identities {
             SourceIdentities::Live(catalog) => catalog.native_type_declaration(ty),
-            SourceIdentities::Archived(proofs) => proofs.types.get(&ty),
+            SourceIdentities::Archived(proofs) | SourceIdentities::Sealed(proofs) => {
+                proofs.types.get(&ty)
+            }
         }
     }
     fn spec_identity<'a>(&'a self, spec: &'a CheckedSpecRef) -> Option<&'a DefinitionKey> {
         match &self.identities {
             SourceIdentities::Live(catalog) => catalog.native_spec_identity(spec).ok(),
-            SourceIdentities::Archived(proofs) => proofs.specs.get(spec),
+            SourceIdentities::Archived(proofs) | SourceIdentities::Sealed(proofs) => {
+                proofs.specs.get(spec)
+            }
         }
     }
     fn effect_identity(&self, effect: etas_effects::EffectTagId) -> Option<&DefinitionKey> {
         match &self.identities {
             SourceIdentities::Live(catalog) => catalog.native_effect_identity(effect).ok(),
-            SourceIdentities::Archived(proofs) => proofs.effects.get(&effect),
+            SourceIdentities::Archived(proofs) | SourceIdentities::Sealed(proofs) => {
+                proofs.effects.get(&effect)
+            }
         }
     }
 
@@ -117,6 +125,9 @@ struct ForeignTypeBinding {
 
 #[derive(Clone, etas_core::RetainedSize)]
 struct ForeignSpecBinding {
+    // Populated only by the final, private compiler handoff after verifying
+    // the checked source declaration. Serialized revisions verify anew.
+    marker_evidence: Option<bool>,
     source: CheckedSpecRef,
     owner: Arc<ForeignOwner>,
 }
@@ -140,24 +151,19 @@ impl std::fmt::Debug for ForeignTypeBindings {
 
 impl ForeignTypeBindings {
     /// Keep the checked proof for exactly the slots this revision uses.
-    /// Method bodies and marker-spec signatures still need their original
-    /// owner. A type or effect identity alone needs neither HIR nor a catalog.
+    /// Check marker signatures while the foreign revision is available.
+    /// Method bodies subsequently use the linked owner's callable directory.
+    /// Keep their verified item and declaration, without extending the
+    /// unlinked revision's lifetime through the opposing SDK snapshot.
     pub(crate) fn freeze_for_fir(&mut self) -> Result<(), String> {
         if self.is_empty() {
             return Ok(());
         }
-        let mut proofs = HashMap::<_, (Option<crate::CheckedProgram>, ForeignIdentities)>::new();
+        etas_utils::compiler_memory::count("frontend.foreign_method_owners", self.methods.len());
+        etas_utils::compiler_memory::count("frontend.foreign_spec_proofs", self.specs.len());
+        let mut proofs = HashMap::<_, ForeignIdentities>::new();
         let mut record = |owner: &Arc<ForeignOwner>, slot: ForeignSlot<'_>| -> Result<(), String> {
-            let (program, identities) = proofs.entry(Arc::as_ptr(owner)).or_default();
-            if matches!(slot, ForeignSlot::Method | ForeignSlot::Spec(_)) {
-                *program = Some(
-                    owner
-                        .program
-                        .as_ref()
-                        .ok_or("missing checked foreign declaration")?
-                        .clone(),
-                );
-            }
+            let identities = proofs.entry(Arc::as_ptr(owner)).or_default();
             owner
                 .record(slot, identities)
                 .ok_or_else(|| "missing checked foreign identity".to_string())
@@ -171,17 +177,38 @@ impl ForeignTypeBindings {
         for b in self.specs.values() {
             record(&b.owner, ForeignSlot::Spec(&b.source))?;
         }
-        for b in self.methods.values() {
+        for (identity, b) in &self.methods {
+            let callable = etas_code::CallableId::method(identity.clone());
+            let checked_item = match &b.owner.identities {
+                SourceIdentities::Live(catalog) => catalog.item_owner(&callable),
+                SourceIdentities::Archived(_) => match &b.owner.program {
+                    Some(source) => DefinitionCatalog::for_execution(source)?.item_owner(&callable),
+                    None => None,
+                },
+                SourceIdentities::Sealed(_) => Some(b.item),
+            };
+            if checked_item != Some(b.item)
+                || !matches!(&b.declaration.target,
+                etas_types::method::MethodTarget::External {identity: target} if target==identity)
+            {
+                return Err("foreign method owner differs from checked declaration".into());
+            }
             record(&b.owner, ForeignSlot::Method)?;
+        }
+        for (identity, spec) in &mut self.specs {
+            if spec.owner.spec_identity(&spec.source) != Some(identity) {
+                return Err("mismatched checked foreign spec identity".into());
+            }
+            spec.marker_evidence = Some(Self::is_marker(spec));
         }
         let frozen: HashMap<_, _> = proofs
             .into_iter()
-            .map(|(key, (program, identities))| {
+            .map(|(key, identities)| {
                 (
                     key,
                     Arc::new(ForeignOwner {
-                        program,
-                        identities: SourceIdentities::Archived(identities),
+                        program: None,
+                        identities: SourceIdentities::Sealed(identities),
                     }),
                 )
             })
@@ -433,6 +460,7 @@ impl ForeignTypeBindings {
                 self.specs
                     .entry(identity.clone())
                     .or_insert_with(|| ForeignSpecBinding {
+                        marker_evidence: None,
                         source: source.clone(),
                         owner: owner.clone(),
                     });
@@ -453,6 +481,13 @@ impl ForeignTypeBindings {
         };
         if binding.owner.spec_identity(&binding.source) != Some(identity) {
             return false;
+        }
+        Self::is_marker(binding)
+    }
+
+    fn is_marker(binding: &ForeignSpecBinding) -> bool {
+        if let Some(verified) = binding.marker_evidence {
+            return verified;
         }
         let Some(checked) = binding.owner.program.as_ref() else {
             return false;
@@ -639,6 +674,7 @@ impl ForeignOrigins {
                     Some((
                         id,
                         ForeignSpecBinding {
+                            marker_evidence: None,
                             source,
                             owner: owner(node)?,
                         },

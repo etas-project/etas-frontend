@@ -140,6 +140,12 @@ impl<T: Ord + Clone> SharedSet<T> {
     }
 }
 
+impl<'a, T: Copy + Ord + 'a> Extend<&'a T> for SharedSet<T> {
+    fn extend<I: IntoIterator<Item = &'a T>>(&mut self, iter: I) {
+        self.extend(iter.into_iter().copied())
+    }
+}
+
 impl<T: Ord + Clone> Extend<T> for SharedSet<T> {
     fn extend<I: IntoIterator<Item = T>>(&mut self, iter: I) {
         for value in iter {

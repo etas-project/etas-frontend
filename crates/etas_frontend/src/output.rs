@@ -1865,10 +1865,21 @@ impl CheckedProgramData {
             return;
         }
         let effects = Arc::make_mut(&mut self.effects);
+        // unit_summary and compiler_unit_summary resolve an identical item
+        // through the item table. Distinct summaries keep their own proofs.
+        effects.unit_effects.retain(|unit, summary| {
+            !matches!(unit, etas_effects::EffectUnit::Item(item) if effects.item_effects.get(item) == Some(summary))
+        });
+        effects.unit_effects.shrink_to_fit();
         effects.stmt_effects = Default::default();
         effects.symbol_effects = Default::default();
         effects.source_call_arguments = Default::default();
         effects.callable_environments.clear();
+        // Trace validation and dependency analysis have consumed the
+        // importer projections. Package export uses the full entry path.
+        // Keep the solved metadata witnesses used by checked reachability.
+        effects.external_parameter_projections = Default::default();
+        effects.metadata_callable_graphs.clear();
         effects.captured_callables.clear();
         effects.callable_references.clear();
         // Only generic flow applications with discharged row obligations

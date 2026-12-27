@@ -12,7 +12,9 @@ use rustc_hash::FxHashMap;
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+// Owner and expression edges dominate the two directions of this graph.
+// Keep the less frequent descriptor identities out of every scalar edge.
+#[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub(crate) enum InputFact {
     Owner(HirItemId),
     BodyFacts(HirItemId),
@@ -24,12 +26,12 @@ pub(crate) enum InputFact {
     ValueProjections(HirExprId),
     HeapArgument(SymbolId),
     HeapState(etas_types::TypeId),
-    Projection(etas_code::CodeFingerprint),
-    ExternalProjection(etas_code::CodeFingerprint),
-    MissingExternalProjection(etas_code::CodeFingerprint),
+    Projection(std::sync::Arc<etas_code::CodeFingerprint>),
+    ExternalProjection(std::sync::Arc<etas_code::CodeFingerprint>),
+    MissingExternalProjection(std::sync::Arc<etas_code::CodeFingerprint>),
     CallInput(u32),
     MethodEvidence,
-    CallbackGraph(etas_code::CodeFingerprint),
+    CallbackGraph(std::sync::Arc<etas_code::CodeFingerprint>),
 }
 
 /// A local origin usually has a single reader. Avoid allocating a separate
@@ -117,7 +119,7 @@ impl RoundDependencies {
         if self
             .readers
             .borrow_mut()
-            .entry(fact)
+            .entry(fact.clone())
             .or_default()
             .insert(item)
         {
@@ -272,9 +274,9 @@ impl RoundDependencies {
         mut causes: Option<&mut Causes>,
     ) -> (HashSet<HirItemId>, bool, HashSet<HirItemId>) {
         let readers = self.readers.borrow();
-        let readers_of = |fact| {
+        let readers_of = |fact: &InputFact| {
             readers
-                .get(&fact)
+                .get(fact)
                 .into_iter()
                 .flat_map(Readers::iter)
                 .copied()
@@ -292,11 +294,11 @@ impl RoundDependencies {
         for &owner in self.changed_frames.borrow().iter() {
             invalidate(owner, "frame");
         }
-        for &fact in &delta.facts {
+        for fact in &delta.facts {
             for owner in readers_of(fact) {
                 invalidate(owner, fact.kind());
             }
-            if let InputFact::Capture(unit) = fact
+            if let InputFact::Capture(unit) = *fact
                 && let Some(captures) = new.captured_values.get(&unit)
             {
                 if let Some(owner) = unit.owner() {
@@ -326,7 +328,7 @@ impl RoundDependencies {
                     .chain(self.nested.get(&item).into_iter().flatten().copied())
                     .flat_map(|unit| graph.iter_dependents(unit))
                     .filter_map(EffectUnit::owner)
-                    .chain(readers_of(InputFact::Owner(item)))
+                    .chain(readers_of(&InputFact::Owner(item)))
             };
             for owner in delta.summaries {
                 for caller in callers(owner) {

@@ -572,7 +572,7 @@ impl HirAnalysisSemantics for EffectSemantics<'_> {
                     ));
                 };
                 if let Err(error) =
-                    self.record_deferred_method_returns(expr, *target, output, &mut state)
+                    self.record_deferred_method_returns(expr, **target, output, &mut state)
                 {
                     return AnalysisStep::handled(self.incomplete_at(
                         span,
@@ -584,7 +584,7 @@ impl HirAnalysisSemantics for EffectSemantics<'_> {
                     .exits
                     .gaps
                     .insert(crate::OutcomeAnalysisGap::ParameterCall {
-                        target: *target,
+                        target: **target,
                         output,
                         source: span.into(),
                     });

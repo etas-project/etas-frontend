@@ -324,9 +324,9 @@ impl EffectSemantics<'_> {
                     )
                 })
             } else {
-                selected
-                    .into_iter()
-                    .try_fold(BTreeSet::new(), |mut all, (sources, suffix)| {
+                selected.into_iter().try_fold(
+                    crate::facts::Origins::default(),
+                    |mut all, (sources, suffix)| {
                         if let crate::ProjectedReturnSources::InjectedField(name) = sources {
                             let (field, suffix) = path.split_first()?;
                             let ty = self
@@ -352,7 +352,8 @@ impl EffectSemantics<'_> {
                             environment,
                         )?);
                         Some(all)
-                    })
+                    },
+                )
             };
             let sources =
                 found.unwrap_or_else(|| [LatentSource::Unavailable { expr: site.call }].into());
@@ -387,20 +388,23 @@ impl EffectSemantics<'_> {
         } else if let Some(paths) = actual_paths.filter(|paths| !paths.is_empty()) {
             // A record may have complete checked leaf origins even when its
             // aggregate return observation was not available in the template.
-            let complete = paths.iter().try_fold(BTreeSet::new(), |mut all, path| {
-                let sources = state
-                    .local_latent_values
-                    .value_projections
-                    .get(&(site.call, path.clone()))?;
-                if sources
+            let complete =
+                paths
                     .iter()
-                    .any(|source| matches!(source, LatentSource::Unavailable { .. }))
-                {
-                    return None;
-                }
-                all.extend(sources.iter().copied());
-                Some(all)
-            });
+                    .try_fold(crate::facts::Origins::default(), |mut all, path| {
+                        let sources = state
+                            .local_latent_values
+                            .value_projections
+                            .get(&(site.call, path.clone()))?;
+                        if sources
+                            .iter()
+                            .any(|source| matches!(source, LatentSource::Unavailable { .. }))
+                        {
+                            return None;
+                        }
+                        all.extend(sources.iter().copied());
+                        Some(all)
+                    });
             if let Some(sources) = complete {
                 self.record_callable_result_sources(
                     site.call,
@@ -416,7 +420,7 @@ impl EffectSemantics<'_> {
         }
     }
 
-    pub(super) fn checked_value_sources(&self, expr: HirExprId) -> Option<&BTreeSet<LatentSource>> {
+    pub(super) fn checked_value_sources(&self, expr: HirExprId) -> Option<&crate::facts::Origins> {
         self.dependencies.read(InputFact::Value(expr));
         self.call_results.checked_value_sources(expr)
     }

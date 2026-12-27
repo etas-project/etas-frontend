@@ -2091,7 +2091,11 @@ impl<'a> ProjectMetadataProjection<'a> {
                 })
             }
             ActionTraceDomain::ParameterCall { target, .. } => MetadataActionTrace::ParameterCall {
-                parameter: self.callable_request_target(*target, parameters, type_generic_names)?,
+                parameter: self.callable_request_target(
+                    **target,
+                    parameters,
+                    type_generic_names,
+                )?,
             },
             ActionTraceDomain::TaskAwait { .. } => MetadataActionTrace::Empty,
             ActionTraceDomain::TaskStart { .. } | ActionTraceDomain::Parallel(_) => {

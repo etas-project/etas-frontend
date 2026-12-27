@@ -192,6 +192,7 @@ pub enum StdIterableItemFact {
 #[derive(
     Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, etas_core::RetainedSize,
 )]
+/// Keep callable payloads out of line so local and parameter facts remain compact.
 pub enum SymbolTypeFact {
     Param {
         ty: TypeId,
@@ -211,13 +212,13 @@ pub enum SymbolTypeFact {
         classification: etas_hir::TopLevelLetClassification,
     },
     Flow {
-        signature: FlowSignature,
+        signature: Box<FlowSignature>,
     },
     Agent {
-        signature: AgentSignature,
+        signature: Box<AgentSignature>,
     },
     Tool {
-        signature: ToolSignature,
+        signature: Box<ToolSignature>,
     },
     Type {
         constructor: TypeConstructorId,
@@ -235,10 +236,20 @@ pub enum SymbolTypeFact {
         symbol: etas_hir::SymbolId,
     },
     EffectAction {
-        signature: EffectActionSignature,
+        signature: Box<EffectActionSignature>,
     },
     Spec {
         symbol: etas_hir::SymbolId,
     },
     Error,
+}
+
+impl SymbolTypeFact {
+    pub(crate) fn callable(&self) -> Option<&crate::CallableSignature> {
+        match self {
+            Self::Flow { signature } | Self::Tool { signature } => Some(signature),
+            Self::Agent { signature } => signature.callable(),
+            _ => None,
+        }
+    }
 }

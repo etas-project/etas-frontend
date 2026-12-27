@@ -29,7 +29,7 @@ pub(super) fn overload_signatures<E>(
         .flatten()
         .filter(|action| ctx.ctx.hir.standard_action_targets.get(&action.symbol) == Some(&target))
         .map(|action| match ctx.ctx.symbol_fact(action.symbol) {
-            Some(SymbolTypeFact::EffectAction { signature }) => Some(signature.clone()),
+            Some(SymbolTypeFact::EffectAction { signature }) => Some(signature.as_ref().clone()),
             _ => None,
         })
         .collect::<Option<Vec<_>>>()?;

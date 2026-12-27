@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use etas_code::CodeFingerprint;
 use etas_hir::{HirExprId, HirHandlerArmId, HirItemId, SymbolId};
@@ -157,7 +157,7 @@ pub struct NativeCallInputs {
 )]
 pub struct NativeCallArgument {
     pub name: Option<String>,
-    pub sources: BTreeSet<CallableValueOrigin>,
+    pub sources: crate::facts::Origins,
     pub projections: Vec<NativeArgumentProjection>,
 }
 
@@ -166,7 +166,7 @@ pub struct NativeCallArgument {
 )]
 pub struct NativeArgumentProjection {
     pub path: Vec<etas_code::descriptor::ValueProjectionStep>,
-    pub sources: BTreeSet<CallableValueOrigin>,
+    pub sources: crate::facts::Origins,
 }
 
 /// A parameter selector in an imported contract. Its input is supplied by the
@@ -365,9 +365,8 @@ pub struct CallableEnvironment {
     /// Contributions to a shared invocation frame, indexed by the stable input
     /// equation. Refining one equation must not overwrite another caller.
     #[serde(default)]
-    pub invocation_inputs:
-        BTreeMap<CodeFingerprint, BTreeMap<ParameterCallTarget, BTreeSet<CallableValueOrigin>>>,
-    pub parameters: BTreeMap<ParameterCallTarget, BTreeSet<CallableValueOrigin>>,
+    pub invocation_inputs: BTreeMap<CodeFingerprint, super::OriginBindings>,
+    pub parameters: super::OriginBindings,
     pub generics: BTreeMap<CallableGenericParameter, CallableGenericValue>,
 }
 
@@ -411,8 +410,8 @@ impl CallableEnvironment {
 
     pub(crate) fn join_assign(&mut self, other: &Self) -> Result<bool, &'static str> {
         let mut changed = self.join_context(other)?;
-        for (parameter, sources) in &other.parameters {
-            let entry = self.parameters.entry(*parameter).or_default();
+        for (parameter, sources) in other.parameters.iter() {
+            let entry = self.parameters.get_or_insert(*parameter);
             let before = entry.len();
             entry.extend(sources);
             changed |= before != entry.len();

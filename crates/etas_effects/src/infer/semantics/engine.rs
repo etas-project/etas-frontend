@@ -111,6 +111,8 @@ impl<'a> EffectIndexes<'a> {
 }
 
 pub(crate) struct EffectSemantics<'a> {
+    pub(crate) reserved_wave: bool,
+    pub(super) component_memory: Option<etas_utils::MemoryLease>,
     pub(super) work: Arc<crate::infer::analysis::parallel::WorkIndex>,
     pub(super) external: Arc<ExternalIndexes<'a>>,
     pub(super) callables: Arc<CallableIndexes>,
@@ -217,6 +219,7 @@ pub(crate) struct EffectSemantics<'a> {
         std::sync::Arc<crate::infer::memory_provenance::MemoryProvenanceQuery<'a>>,
     pub(crate) type_symbols: std::sync::Arc<TypeSymbolIndex>,
     pub(crate) registry: &'a EffectRegistry,
+    pub(crate) summary_changes: super::publication::SummaryChanges,
     pub(crate) published:
         std::collections::HashMap<EffectUnit, super::publication::PublishedSummary>,
     pub(crate) inputs: EffectMaterializationInputs,
@@ -337,6 +340,8 @@ impl<'a> EffectSemantics<'a> {
         } = input;
         let mut semantics = Self {
             work: indexes.work.clone(),
+            reserved_wave: false,
+            component_memory: None,
             external: indexes.external.clone(),
             callables: Default::default(),
             dependencies: Default::default(),
@@ -414,6 +419,7 @@ impl<'a> EffectSemantics<'a> {
             memory_provenance,
             type_symbols: indexes.type_symbols.clone(),
             registry,
+            summary_changes: Default::default(),
             published: Default::default(),
             inputs: EffectMaterializationInputs::default(),
             snapshots: Default::default(),
@@ -478,6 +484,16 @@ impl<'a> EffectSemantics<'a> {
                 requested,
             ));
         }
+        // Descriptor publication has finished. The per-sweep expression
+        // state and instantiation caches no longer contribute to the result.
+        drop(self.callable_summaries);
+        drop(self.discovered_call_results);
+        drop(self.call_results);
+        drop(self.trace_equations);
+        drop(self.type_indexes);
+        drop(self.type_queries);
+        drop(self.captured_values);
+        drop(self.discovered_value_captures);
         // Publish the same immutable summary for all remaining pure sites.
         let pure = EffectSummary::shared_default();
         self.inputs.expr_effects.reserve(self.pure_exprs.len());

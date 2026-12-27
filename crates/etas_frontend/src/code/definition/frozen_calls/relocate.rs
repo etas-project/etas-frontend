@@ -552,7 +552,7 @@ impl<'a> Relocation<'a> {
                         parameter,
                         span,
                     } => values.push(ActionTraceDomain::ParameterCall {
-                        target: self.parameter_target(*target, Some(scope))?,
+                        target: self.parameter_target(**target, Some(scope))?.into(),
                         parameter: parameter.clone(),
                         span: *span,
                     }),

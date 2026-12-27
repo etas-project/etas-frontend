@@ -330,7 +330,7 @@ impl EffectSemantics<'_> {
                 summary.independent_determinism = Some(crate::Determinism::Deterministic);
                 summary.requested_actions = crate::EffectRow::empty();
                 summary.action_trace = ActionTraceDomain::ParameterCall {
-                    target: crate::ParameterCallTarget::Projection(id),
+                    target: crate::ParameterCallTarget::Projection(id).into(),
                     parameter: name.to_string(),
                     span,
                 };
@@ -390,7 +390,7 @@ impl EffectSemantics<'_> {
                 // handled actions. Keep the call symbolic until the argument is known.
                 summary.requested_actions = crate::EffectRow::empty();
                 summary.action_trace = ActionTraceDomain::ParameterCall {
-                    target: crate::ParameterCallTarget::Native(symbol),
+                    target: crate::ParameterCallTarget::Native(symbol).into(),
                     parameter: data.name.to_string(),
                     span,
                 };

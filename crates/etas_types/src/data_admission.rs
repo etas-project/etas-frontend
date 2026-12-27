@@ -14,8 +14,7 @@ pub enum Contract {
 
 #[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, etas_core::RetainedSize)]
 pub struct Declarations {
-    #[serde(serialize_with = "etas_utils::serde_ordered::map")]
-    enums: HashMap<TypeId, crate::EnumLayoutFact>,
+    enums: crate::facts::EnumLayouts,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
     parameters: HashMap<TypeId, Vec<crate::CallableGenericParam>>,
     trust: BTreeMap<TypeId, TrustWrapper>,

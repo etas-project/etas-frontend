@@ -375,7 +375,7 @@ fn action_signature<E>(
         .get(&symbol)
         .or_else(|| ctx.ctx.symbol_fact(symbol))
         .and_then(|fact| match fact {
-            SymbolTypeFact::EffectAction { signature } => Some(signature.clone()),
+            SymbolTypeFact::EffectAction { signature } => Some(signature.as_ref().clone()),
             _ => None,
         })?;
     let signature = specialize_action_signature(ctx, signature, &arm.action.effect.args, arm.span)?;

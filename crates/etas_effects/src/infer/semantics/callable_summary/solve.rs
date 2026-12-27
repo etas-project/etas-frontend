@@ -324,25 +324,24 @@ impl EffectSemantics<'_> {
         // The closure merges only footprints. The substituted trace below
         // supplies all ordering, including each captured callback's events.
         let trace = std::mem::take(&mut summary.action_trace);
-        summary.action_trace =
-            substitute_parameter_calls(&trace, |target, _, span| {
-                let Some(origins) = plan.bindings.get(&target) else {
-                    return Ok(ParameterCallSubstitution::Symbolic);
-                };
-                let captured = joined_origins(origins, span, summaries, mode)?;
-                if self.spec_method_infers_effects(target) {
-                    let mut captured = captured.into_owned();
-                    self.apply_callback_handlers(&template_requests, target, span, &mut captured)?;
-                    let trace = std::mem::take(&mut captured.action_trace);
-                    summary.seq_assign(&captured);
-                    Ok(ParameterCallSubstitution::Trace(trace))
-                } else {
-                    summary.merge_request_footprint_without_escaping_or_trace(&captured);
-                    Ok(ParameterCallSubstitution::Trace(
-                        captured.action_trace.clone(),
-                    ))
-                }
-            })?;
+        summary.action_trace = substitute_parameter_calls(&trace, |target, _, span| {
+            let Some(origins) = plan.bindings.get(&target) else {
+                return Ok(ParameterCallSubstitution::Symbolic);
+            };
+            let captured = joined_origins(origins, span, summaries, mode)?;
+            if self.spec_method_infers_effects(target) {
+                let mut captured = captured.into_owned();
+                self.apply_callback_handlers(&template_requests, target, span, &mut captured)?;
+                let trace = std::mem::take(&mut captured.action_trace);
+                summary.seq_assign(&captured);
+                Ok(ParameterCallSubstitution::Trace(trace))
+            } else {
+                summary.merge_request_footprint_without_escaping_or_trace(&captured);
+                Ok(ParameterCallSubstitution::Trace(
+                    captured.action_trace.clone(),
+                ))
+            }
+        })?;
         if let Some(exits) = &mut summary.exits {
             for exit in &mut exits.exits {
                 exit.trace = substitute_parameter_calls(&exit.trace, |target, _, span| {
@@ -408,7 +407,7 @@ impl GraphView for CallableSummaryGraph<'_> {
 }
 
 fn joined_origins<'a>(
-    origins: &BTreeSet<LatentSource>,
+    origins: &crate::facts::Origins,
     span: Span,
     summaries: &'a BTreeMap<CallableSummaryKey, EffectSummary>,
     mode: CallableSummaryMode,

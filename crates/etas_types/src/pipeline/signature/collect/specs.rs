@@ -123,7 +123,7 @@ pub fn collect_specs(ctx: &mut TypePipelineContext<'_>, state: &mut SignaturePip
                         state.symbol_types.insert(
                             signature.symbol,
                             SymbolTypeFact::Flow {
-                                signature: callable,
+                                signature: Box::new(callable),
                             },
                         );
                     }
@@ -160,7 +160,7 @@ pub fn collect_specs(ctx: &mut TypePipelineContext<'_>, state: &mut SignaturePip
                         state.symbol_types.insert(
                             flow.symbol,
                             SymbolTypeFact::Flow {
-                                signature: callable,
+                                signature: Box::new(callable),
                             },
                         );
                     }

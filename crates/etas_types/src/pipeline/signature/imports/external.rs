@@ -259,7 +259,9 @@ pub(super) fn prepare_external_signature_input(
             }
             symbols.insert(
                 (metadata.package, item.path.clone()),
-                SymbolTypeFact::Flow { signature },
+                SymbolTypeFact::Flow {
+                    signature: Box::new(signature),
+                },
             );
         }
         for item in &metadata.agents {
@@ -383,7 +385,9 @@ pub(super) fn prepare_external_signature_input(
             };
             symbols.insert(
                 (metadata.package, item.path.clone()),
-                SymbolTypeFact::Agent { signature },
+                SymbolTypeFact::Agent {
+                    signature: Box::new(signature),
+                },
             );
         }
         for item in &metadata.tools {
@@ -413,7 +417,9 @@ pub(super) fn prepare_external_signature_input(
             };
             symbols.insert(
                 (metadata.package, item.path.clone()),
-                SymbolTypeFact::Tool { signature },
+                SymbolTypeFact::Tool {
+                    signature: Box::new(signature),
+                },
             );
         }
         for item in &metadata.effects {
@@ -487,7 +493,7 @@ pub(super) fn bind_external_signature_input(
                 // would give returned values incompatible arena identities.
                 ctx.signature_facts
                     .std_callable_signatures
-                    .insert(standard.id, signature.clone());
+                    .insert(standard.id, signature.as_ref().clone());
             }
             if matches!(&fact, SymbolTypeFact::Agent { .. }) {
                 ctx.signature_facts.external_agent_reflections.insert(
@@ -591,7 +597,7 @@ pub(super) fn bind_external_signature_input(
             ctx.signature_facts.symbol_types.insert(
                 binding.symbol,
                 SymbolTypeFact::EffectAction {
-                    signature: signature.clone(),
+                    signature: Box::new(signature.clone()),
                 },
             );
             ctx.signature_facts

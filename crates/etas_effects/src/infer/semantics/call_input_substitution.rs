@@ -21,7 +21,7 @@ pub(super) struct InputSubstitution {
     nodes: usize,
     active: BTreeSet<Equation>,
     expanded: BTreeSet<Equation>,
-    values: BTreeMap<Equation, BTreeSet<LatentSource>>,
+    values: BTreeMap<Equation, crate::facts::Origins>,
 }
 fn invalid(reason: &str) -> Error {
     Error::InvalidCallableEnvironment {
@@ -37,7 +37,7 @@ fn target(source: LatentSource) -> Option<Target> {
 }
 
 impl EffectSemantics<'_> {
-    fn input_callee_parameter(&self, mut expr: HirExprId) -> Option<BTreeSet<LatentSource>> {
+    fn input_callee_parameter(&self, mut expr: HirExprId) -> Option<crate::facts::Origins> {
         let mut path = Vec::new();
         loop {
             match self.hir.exprs.get(expr)? {
@@ -70,14 +70,14 @@ impl EffectSemantics<'_> {
 
     fn input_sources_at(
         &self,
-        sources: &BTreeSet<LatentSource>,
+        sources: &crate::facts::Origins,
         path: &[Step],
         bindings: &TraceArgumentBindings,
         state: &EffectState,
         call: HirExprId,
         context: CodeFingerprint,
-    ) -> Result<BTreeSet<LatentSource>, Error> {
-        let mut result = BTreeSet::new();
+    ) -> Result<crate::facts::Origins, Error> {
+        let mut result = crate::facts::Origins::default();
         for source in sources {
             let key = (*source, path.to_vec(), context);
             {
@@ -148,7 +148,7 @@ impl EffectSemantics<'_> {
         suffix: &[Step],
         state: &EffectState,
         call: HirExprId,
-    ) -> Result<BTreeSet<LatentSource>, Error> {
+    ) -> Result<crate::facts::Origins, Error> {
         if !suffix.is_empty() {
             binding = match binding {
                 Binding::Expression(expr) => Binding::ProjectedExpression {
@@ -189,7 +189,7 @@ impl EffectSemantics<'_> {
 
     pub(super) fn bound_input_paths(
         &self,
-        sources: &BTreeSet<LatentSource>,
+        sources: &crate::facts::Origins,
         bindings: &TraceArgumentBindings,
     ) -> Result<BTreeSet<Vec<Step>>, Error> {
         let mut paths = BTreeSet::new();
@@ -298,7 +298,7 @@ impl EffectSemantics<'_> {
     pub(super) fn input_source_paths(
         &self,
         inputs: &crate::facts::NativeCallInputs,
-        sources: BTreeSet<LatentSource>,
+        sources: crate::facts::Origins,
     ) -> Result<Vec<BTreeSet<Vec<Step>>>, Error> {
         let mut paths = vec![BTreeSet::new(); inputs.arguments.len()];
         for source in sources {

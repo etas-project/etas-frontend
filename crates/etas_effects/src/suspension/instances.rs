@@ -14,7 +14,7 @@ use crate::facts::{
     CallableEnvironmentId, CallableGenericParameter, CallableGenericValue, CallableValueOrigin,
 };
 
-pub(super) type ValueBindings = BTreeMap<crate::ParameterCallTarget, BTreeSet<CallableValueOrigin>>;
+pub(super) type ValueBindings = crate::facts::OriginBindings;
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Instance {
@@ -34,7 +34,7 @@ impl Instance {
             bindings: Vec::new(),
             environment: None,
             cursor: None,
-            values: BTreeMap::new(),
+            values: ValueBindings::default(),
         }
     }
 }
@@ -65,8 +65,8 @@ pub(super) fn checked_summary(
 /// might contain a callable. Grouping lexical expressions also covers captures
 /// whose execution is analyzed as a separate anonymous unit.
 pub(super) struct ValueInputs {
-    parameters: BTreeMap<EffectUnit, BTreeSet<crate::ParameterCallTarget>>,
-    origins: BTreeMap<etas_hir::HirItemId, BTreeSet<CallableValueOrigin>>,
+    parameters: BTreeMap<EffectUnit, crate::SharedSet<crate::ParameterCallTarget>>,
+    origins: BTreeMap<etas_hir::HirItemId, crate::facts::Origins>,
 }
 
 impl ValueInputs {
@@ -86,7 +86,7 @@ impl ValueInputs {
                 )
             })
             .collect();
-        let mut origins = BTreeMap::<_, BTreeSet<_>>::new();
+        let mut origins = BTreeMap::<_, crate::facts::Origins>::new();
         for (expr, sources) in effects
             .dynamic_call_sources
             .iter()
@@ -432,8 +432,8 @@ pub(super) fn arguments(
 /// Unbound parameters and cycles remain symbolic, hence unknown on invocation.
 pub(super) fn resolve(
     context: CallContext<'_>,
-    sources: &BTreeSet<CallableValueOrigin>,
-) -> BTreeSet<CallableValueOrigin> {
+    sources: &crate::facts::Origins,
+) -> crate::facts::Origins {
     let mut pending = sources
         .iter()
         .copied()
@@ -441,7 +441,7 @@ pub(super) fn resolve(
         .collect::<Vec<_>>();
     let mut active = BTreeSet::new();
     let mut expanded = BTreeSet::new();
-    let mut out = BTreeSet::new();
+    let mut out = crate::facts::Origins::default();
     while let Some((source, leave)) = pending.pop() {
         if let Some(target) = leave {
             active.remove(&target);
@@ -585,7 +585,7 @@ pub(super) fn application(
     context: CallContext<'_>,
     source: CallableValueOrigin,
 ) -> Option<(
-    BTreeSet<CallableValueOrigin>,
+    crate::facts::Origins,
     u32,
     std::sync::Arc<crate::facts::NativeCallInputs>,
 )> {

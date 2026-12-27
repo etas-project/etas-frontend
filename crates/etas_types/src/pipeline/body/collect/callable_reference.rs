@@ -18,13 +18,16 @@ pub(super) fn collect<E>(
         .provisional
         .symbol_types
         .get(&symbol)
-        .or_else(|| ctx.ctx.symbol_fact(symbol))?
-        .clone();
-    if !matches!(&fact, SymbolTypeFact::Flow { signature } | SymbolTypeFact::Tool { signature } if !signature.generic_params.is_empty())
-    {
-        return None;
-    }
-    let candidate = super::expr::callable_candidate_from_fact(ctx, fact, true)?;
+        .or_else(|| ctx.ctx.symbol_fact(symbol))?;
+    let signature = match fact {
+        SymbolTypeFact::Flow { signature } | SymbolTypeFact::Tool { signature }
+            if !signature.generic_params.is_empty() =>
+        {
+            signature.as_ref().clone()
+        }
+        _ => return None,
+    };
+    let candidate = super::expr::callable_candidate_from_signature(ctx, signature, true)?;
     for param in &candidate.signature.generic_params {
         if param.kind != crate::CallableGenericParamKind::Type {
             continue;

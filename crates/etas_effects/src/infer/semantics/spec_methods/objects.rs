@@ -33,7 +33,7 @@ impl EffectSemantics<'_> {
     pub(super) fn existential_method_sources(
         &self,
         input: ObjectMethodInput<'_>,
-    ) -> Result<Option<BTreeSet<LatentSource>>, EffectSpecializationError> {
+    ) -> Result<Option<crate::facts::Origins>, EffectSpecializationError> {
         let ObjectMethodInput {
             call,
             invocation,
@@ -51,7 +51,7 @@ impl EffectSemantics<'_> {
             .copied()
             .collect::<Vec<_>>();
         let mut visited = BTreeSet::new();
-        let mut result = BTreeSet::new();
+        let mut result = crate::facts::Origins::default();
         while let Some(origin) = pending.pop() {
             if !visited.insert(origin) {
                 continue;

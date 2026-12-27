@@ -1363,7 +1363,7 @@ impl EffectSemantics<'_> {
             .type_symbols
             .symbol_fact(self.hir, &self.types.facts, symbol?)?
         {
-            SymbolTypeFact::Flow { signature } => Some(signature.clone()),
+            SymbolTypeFact::Flow { signature } => Some(signature.as_ref().clone()),
             _ => None,
         }
     }

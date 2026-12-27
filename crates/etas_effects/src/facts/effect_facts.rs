@@ -108,18 +108,15 @@ pub struct EffectMaterializationInputs {
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
     pub contract_method_calls: HashMap<HirExprId, ()>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
-    pub source_call_arguments: HashMap<
-        HirExprId,
-        BTreeMap<crate::ParameterCallTarget, BTreeSet<super::CallableValueOrigin>>,
-    >,
+    pub source_call_arguments: HashMap<HirExprId, super::OriginBindings>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
-    pub dynamic_call_sources: HashMap<HirExprId, BTreeSet<super::CallableValueOrigin>>,
+    pub dynamic_call_sources: HashMap<HirExprId, crate::facts::Origins>,
     /// The cursor's stored next callable, distinct from the expression which
     /// constructs the cursor. Its captured environment belongs to that value.
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
-    pub iteration_call_sources: HashMap<HirExprId, BTreeSet<super::CallableValueOrigin>>,
+    pub iteration_call_sources: HashMap<HirExprId, crate::facts::Origins>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
-    pub metadata_call_targets: HashMap<HirExprId, BTreeSet<crate::MetadataCallableSource>>,
+    pub metadata_call_targets: HashMap<HirExprId, crate::SharedSet<crate::MetadataCallableSource>>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
     pub generic_effect_rows: HashMap<HirExprId, Vec<(String, EffectRow)>>,
     pub callable_environments: BTreeMap<super::CallableEnvironmentId, super::CallableEnvironment>,
@@ -194,16 +191,13 @@ pub struct EffectFacts {
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
     pub contract_method_calls: HashMap<HirExprId, ()>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
-    pub source_call_arguments: HashMap<
-        HirExprId,
-        BTreeMap<crate::ParameterCallTarget, BTreeSet<super::CallableValueOrigin>>,
-    >,
+    pub source_call_arguments: HashMap<HirExprId, super::OriginBindings>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
-    pub dynamic_call_sources: HashMap<HirExprId, BTreeSet<super::CallableValueOrigin>>,
+    pub dynamic_call_sources: HashMap<HirExprId, crate::facts::Origins>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
-    pub iteration_call_sources: HashMap<HirExprId, BTreeSet<super::CallableValueOrigin>>,
+    pub iteration_call_sources: HashMap<HirExprId, crate::facts::Origins>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
-    pub metadata_call_targets: HashMap<HirExprId, BTreeSet<crate::MetadataCallableSource>>,
+    pub metadata_call_targets: HashMap<HirExprId, crate::SharedSet<crate::MetadataCallableSource>>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
     pub generic_effect_rows: HashMap<HirExprId, Vec<(String, EffectRow)>>,
     pub callable_environments: BTreeMap<super::CallableEnvironmentId, super::CallableEnvironment>,

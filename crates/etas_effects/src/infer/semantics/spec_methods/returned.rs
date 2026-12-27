@@ -1,5 +1,3 @@
-use std::collections::BTreeSet;
-
 use etas_code::{CodeFingerprint, descriptor::ValueProjectionStep as Step};
 use etas_hir::HirExprId;
 
@@ -77,7 +75,7 @@ impl EffectSemantics<'_> {
         path: &[Step],
         state: &EffectState,
         application: HirExprId,
-    ) -> Option<BTreeSet<LatentSource>> {
+    ) -> Option<crate::facts::Origins> {
         let evidence = match target {
             Target::SpecMethod { call, environment } => {
                 self.spec_method_evidence(call, environment).ok()?
@@ -112,7 +110,7 @@ impl EffectSemantics<'_> {
         bindings: &TraceArgumentBindings,
         state: &EffectState,
         application: HirExprId,
-    ) -> Result<BTreeSet<LatentSource>, Error> {
+    ) -> Result<crate::facts::Origins, Error> {
         let (target, path) = self
             .parameter_projection_target(Target::ExternalProjection(id))
             .ok_or_else(invalid)?;

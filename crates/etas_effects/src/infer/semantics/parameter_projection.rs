@@ -81,11 +81,13 @@ impl EffectSemantics<'_> {
             crate::ParameterCallTarget::ExternalProjection(id) => {
                 let projections = self.external_parameter_projections.borrow();
                 let Some(projection) = projections.get(&id) else {
-                    self.dependencies
-                        .read(InputFact::MissingExternalProjection(id));
+                    self.dependencies.read(InputFact::MissingExternalProjection(
+                        std::sync::Arc::new(id),
+                    ));
                     return None;
                 };
-                self.dependencies.read(InputFact::ExternalProjection(id));
+                self.dependencies
+                    .read(InputFact::ExternalProjection(std::sync::Arc::new(id)));
                 Some((projection.root, projection.path.clone()))
             }
             crate::ParameterCallTarget::Projection(id) => {
@@ -158,7 +160,8 @@ impl EffectSemantics<'_> {
             std::sync::Arc::make_mut(&mut projections)
                 .insert(id, crate::facts::ExternalParameterProjection { root, path });
         }
-        self.dependencies.read(InputFact::ExternalProjection(id));
+        self.dependencies
+            .read(InputFact::ExternalProjection(std::sync::Arc::new(id)));
         Some(crate::ParameterCallTarget::ExternalProjection(id))
     }
 
@@ -166,7 +169,8 @@ impl EffectSemantics<'_> {
         &self,
         id: CodeFingerprint,
     ) -> Option<NativeParameterProjection> {
-        self.dependencies.read(InputFact::Projection(id));
+        self.dependencies
+            .read(InputFact::Projection(std::sync::Arc::new(id)));
         self.parameter_projections.borrow().get(&id).cloned()
     }
 
@@ -174,8 +178,8 @@ impl EffectSemantics<'_> {
         &self,
         sources: impl IntoIterator<Item = LatentSource>,
         path: &[Step],
-    ) -> Option<BTreeSet<LatentSource>> {
-        let mut result = BTreeSet::new();
+    ) -> Option<crate::facts::Origins> {
+        let mut result = crate::facts::Origins::default();
         for source in sources {
             if path.is_empty() {
                 result.insert(source);
@@ -242,13 +246,15 @@ impl EffectSemantics<'_> {
         let paths = identities.entry((owner, parameter)).or_default();
         let id = match paths.get(&path) {
             Some(id) => {
-                self.dependencies.read(InputFact::Projection(*id));
+                self.dependencies
+                    .read(InputFact::Projection(std::sync::Arc::new(*id)));
                 return Ok(*id);
             }
             None => NativeParameterProjection::path_identity(owner, parameter, &path)
                 .map_err(|_| invalid())?,
         };
-        self.dependencies.read(InputFact::Projection(id));
+        self.dependencies
+            .read(InputFact::Projection(std::sync::Arc::new(id)));
         if self.parameter_projections.borrow().contains_key(&id) {
             paths.insert(path, id);
             return Ok(id);

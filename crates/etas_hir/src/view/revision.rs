@@ -55,6 +55,21 @@ impl HirRevision {
         }
     }
 
+    /// Keep forward origins queryable without the editable maps during checks.
+    pub fn freeze_origins(&mut self) -> Result<(), String> {
+        if let Some(program) = Arc::get_mut(&mut self.program) {
+            let _stage = etas_utils::compiler_memory::stage("hir.freeze_origins");
+            let map = &mut program.source_map;
+            map.expr_sources.freeze()?;
+            map.stmt_sources.freeze()?;
+            map.block_sources.freeze()?;
+            map.type_sources.freeze()?;
+            map.pat_sources.freeze()?;
+            map.handler_arm_sources.freeze()?;
+        }
+        Ok(())
+    }
+
     /// The execution image owns the values of folded initializers separately.
     /// Other nodes keep their checked IDs, including across gaps in the arena.
     pub fn without_lowered_expressions(
@@ -80,6 +95,137 @@ impl HirRevision {
             program: Arc::new(program),
             index: Arc::new(index),
             captures: Arc::default(),
+        }
+    }
+
+    /// Compact the editable representation without losing rows, sparse ID
+    /// holes, declaration identities, source origins or parent relations.
+    /// The index and lexical captures survive eviction of a body page.
+    pub fn freeze_body_pages(&mut self) -> Result<(), String> {
+        if Arc::strong_count(&self.program) != 1 {
+            etas_utils::compiler_memory::count(
+                "hir.shared_program_owners",
+                Arc::strong_count(&self.program),
+            );
+            return Ok(());
+        }
+        let budget = etas_utils::CompilerExecutor::for_request(1).memory_budget();
+        if self.exprs.node_bytes() < (budget.limit() / 16).min(512 * 1024) {
+            return Ok(());
+        }
+        let _stage = etas_utils::compiler_memory::stage("hir.freeze_body_pages");
+        // The closure analysis scans the full lexical graph. Compute it before
+        // archiving the first arena so that it never faults the whole graph in.
+        self.runtime_captures()?;
+        let program = Arc::make_mut(&mut self.program);
+        program.exprs.freeze_body(&budget)?;
+        program.stmts.freeze_body(&budget)?;
+        program.blocks.freeze_body(&budget)?;
+        program.pats.freeze_body(&budget)?;
+        program.handler_arms.freeze_body(&budget)?;
+        program.types.freeze_body(&budget)?;
+        program.scopes.scopes.freeze_body(&budget)?;
+        program.symbols.symbols.freeze_body(&budget)?;
+        program.source_map.symbol_sources.freeze();
+        if let Some(index) = Arc::get_mut(&mut self.index) {
+            index.expr_item.freeze();
+            index.expr_owner.freeze();
+            index.pat_owner.freeze();
+            index.stmt_block.freeze();
+            index.block_owner.freeze();
+        }
+        Ok(())
+    }
+
+    /// Once descriptors and reflection are frozen, all lowering locations
+    /// come from checked node spans. Literal markers still affect semantics.
+    pub fn prepare_lowering(&mut self) -> Result<(), String> {
+        self.freeze_body_pages()?;
+        self.release_body_pages();
+        if let Some(program) = Arc::get_mut(&mut self.program) {
+            let map = &mut program.source_map;
+            map.expr_sources.keep_literals();
+            map.stmt_sources = Default::default();
+            map.block_sources = Default::default();
+            map.pat_sources = Default::default();
+            map.type_sources = Default::default();
+            map.handler_arm_sources = Default::default();
+        }
+        Ok(())
+    }
+
+    pub fn body_page_bytes(&self) -> usize {
+        self.exprs.body_bytes()
+            + self.stmts.body_bytes()
+            + self.blocks.body_bytes()
+            + self.pats.body_bytes()
+            + self.handler_arms.body_bytes()
+            + self.types.body_bytes()
+            + self.scopes.scopes.body_bytes()
+            + self.symbols.symbols.body_bytes()
+    }
+
+    /// Called between exclusive phases. No row reference can outlive its
+    /// borrow, and an externally shared revision always keeps its own pages.
+    pub fn release_body_pages(&mut self) {
+        self.trim_body_pages(None, 0);
+    }
+
+    /// End the current borrow window. Keep at most half of its working set
+    /// and never more than the caller's budget. The two owners compete for
+    /// the same space, so a small hot dictionary can stay entirely resident.
+    pub fn trim_body_pages(&mut self, mut linked: Option<&mut Self>, limit: usize) {
+        let mut sweep = crate::paged_table::BodySweep::default();
+        let bytes = self.body_page_bytes() + linked.as_deref().map_or(0, Self::body_page_bytes);
+        let target = limit.min(bytes / 2);
+        if target != 0 {
+            self.sweep_pages(&mut sweep);
+            if let Some(owner) = linked.as_deref_mut() {
+                owner.sweep_pages(&mut sweep);
+            }
+        }
+        sweep.retain_up_to(target);
+        self.sweep_pages(&mut sweep);
+        if let Some(owner) = linked {
+            owner.sweep_pages(&mut sweep);
+        }
+    }
+
+    fn sweep_pages(&mut self, sweep: &mut crate::paged_table::BodySweep) {
+        use etas_utils::compiler_memory::count;
+        let Some(program) = Arc::get_mut(&mut self.program) else {
+            if sweep.evicting && self.body_page_bytes() != 0 {
+                count("hir.pinned_body_bytes", self.body_page_bytes());
+            }
+            return;
+        };
+        let mut freed = 0;
+        for (name, bytes) in [
+            (
+                "hir.evicted_symbol_bytes",
+                program.symbols.symbols.sweep_body(sweep),
+            ),
+            (
+                "hir.evicted_scope_bytes",
+                program.scopes.scopes.sweep_body(sweep),
+            ),
+            ("hir.evicted_type_bytes", program.types.sweep_body(sweep)),
+            ("hir.evicted_expr_bytes", program.exprs.sweep_body(sweep)),
+            ("hir.evicted_stmt_bytes", program.stmts.sweep_body(sweep)),
+            ("hir.evicted_block_bytes", program.blocks.sweep_body(sweep)),
+            ("hir.evicted_pat_bytes", program.pats.sweep_body(sweep)),
+            (
+                "hir.evicted_arm_bytes",
+                program.handler_arms.sweep_body(sweep),
+            ),
+        ] {
+            if bytes != 0 {
+                count(name, bytes);
+                freed += bytes;
+            }
+        }
+        if freed != 0 {
+            count("hir.evicted_body_bytes", freed);
         }
     }
 

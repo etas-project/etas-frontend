@@ -3,7 +3,7 @@ use crate::{HirText, Symbol, SymbolData, SymbolId};
 
 #[derive(Clone, Debug, Default, etas_core::RetainedSize, serde::Serialize, serde::Deserialize)]
 pub struct SymbolTable {
-    symbols: crate::ImageRows<Symbol>,
+    pub(crate) symbols: crate::ImageRows<Symbol>,
     members: crate::ImageMap<(SymbolId, HirText), SymbolIds>,
 }
 

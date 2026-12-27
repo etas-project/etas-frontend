@@ -107,10 +107,22 @@ impl<'de, I: Idx + Ord + Hash + DeserializeOwned, V: DeserializeOwned> Deseriali
             return HashMap::deserialize(d).map(Self::from);
         }
         let rows = ImageMap::<I, V>::decode_sorted_rows(d)?;
+        Ok(Self::from_sorted(rows))
+    }
+}
+impl<I: Idx + Ord + Hash, V> ImageIdMap<I, V> {
+    pub(crate) fn freeze(&mut self) {
+        if let Storage::Building(map) = &mut self.0 {
+            let mut rows = std::mem::take(map).into_iter().collect::<Vec<_>>();
+            rows.sort_unstable_by_key(|r| r.0);
+            *self = Self::from_sorted(rows);
+        }
+    }
+    fn from_sorted(rows: Vec<(I, V)>) -> Self {
         let keys = crate::id_directory::IdDirectory::from_sorted(
             rows.iter().map(|r| r.0.into_usize() as u32),
         );
         let values = rows.into_iter().map(|(_, v)| v).collect();
-        Ok(Self(Storage::Installed { keys, values }))
+        Self(Storage::Installed { keys, values })
     }
 }

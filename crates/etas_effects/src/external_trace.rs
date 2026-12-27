@@ -162,7 +162,7 @@ fn lower(
         }
         ExternalActionTraceMetadata::ParameterCall { parameter } => {
             ActionTraceDomain::ParameterCall {
-                target: target(parameter)?,
+                target: target(parameter)?.into(),
                 parameter: request_label(parameter).to_owned(),
                 span,
             }
@@ -355,7 +355,7 @@ mod tests {
             panic!("choice was lost")
         };
         assert!(
-            matches!(&branches[0], ActionTraceDomain::Seq(nodes) if matches!(&nodes[0], ActionTraceDomain::ParameterCall { target: ParameterCallTarget::Interface(2), .. }))
+            matches!(&branches[0], ActionTraceDomain::Seq(nodes) if matches!(&nodes[0], ActionTraceDomain::ParameterCall { target, .. } if **target == ParameterCallTarget::Interface(2)))
         );
         assert!(
             matches!(&branches[1], ActionTraceDomain::Widened { parameter_calls, .. } if parameter_calls.iter().any(|call| call.target == ParameterCallTarget::Interface(2)))

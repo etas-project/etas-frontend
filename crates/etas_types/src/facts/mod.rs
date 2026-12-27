@@ -2,6 +2,8 @@ pub mod concurrency;
 pub(crate) mod dependencies;
 pub mod effects;
 pub mod enums;
+mod layout_pages;
+pub use layout_pages::EnumLayouts;
 pub mod existentials;
 pub mod expressions;
 pub mod inference;
@@ -162,8 +164,7 @@ pub struct TypeFacts {
     pub agent_components: HashMap<TypeId, SymbolId>,
     pub known_std_types: KnownStdTypes,
     #[serde(default)]
-    #[serde(serialize_with = "etas_utils::serde_ordered::map")]
-    pub enum_layouts: HashMap<TypeId, EnumLayoutFact>,
+    pub enum_layouts: EnumLayouts,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
     pub resource_handles: HashMap<SymbolId, ResourceHandleFact>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]

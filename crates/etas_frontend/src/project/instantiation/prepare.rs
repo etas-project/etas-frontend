@@ -75,7 +75,7 @@ pub(crate) struct PreparedInstantiations {
 /// invocation preparation. The later Effects phase has different targets and
 /// Handler inputs, and must always build its own native plan.
 pub(crate) struct DirectApplications {
-    hir: Weak<etas_hir::HirProgram>,
+    hir: Weak<etas_hir::HirTreeIndex>,
     facts: Weak<etas_types::TypeFacts>,
     input: Weak<TypeStore>,
     limits: etas_code::descriptor::DescriptorLimits,
@@ -90,7 +90,7 @@ impl DirectApplications {
         limits: etas_code::descriptor::DescriptorLimits,
     ) -> bool {
         self.limits == limits
-            && self.hir.ptr_eq(&Arc::downgrade(hir.shared_program()))
+            && self.hir.ptr_eq(&Arc::downgrade(hir.shared_index()))
             && self.facts.ptr_eq(&Arc::downgrade(&types.facts))
             && self.input.ptr_eq(&Arc::downgrade(&types.store))
     }
@@ -104,7 +104,7 @@ impl DirectApplications {
     ) -> Result<Self, InstantiationError> {
         let targets = super::direct_targets(hir, types)?;
         let mut result = Self {
-            hir: Arc::downgrade(hir.shared_program()),
+            hir: Arc::downgrade(hir.shared_index()),
             facts: Arc::downgrade(&types.facts),
             input: Arc::downgrade(&types.store),
             limits,
@@ -361,7 +361,7 @@ pub(crate) fn prepare_from_targets(
         materialized.extend(nodes.into_iter().map(|node| node.ty));
     }
     let mut representations =
-        etas_types::ty::TypeRepresentationMaterializer::with_acyclic_enum_payloads(
+        etas_types::ty::TypeRepresentationMaterializer::with_checked_enum_layouts(
             interner.store(),
             &types.facts.enum_layouts,
         )?;

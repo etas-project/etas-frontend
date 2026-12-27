@@ -143,10 +143,9 @@ fn std_method_candidate<E>(
     instantiate: bool,
 ) -> Option<CallableCandidate> {
     let scope = symbol.qualified_path.split_last().map(|(_, scope)| scope);
-    let fact = SymbolTypeFact::Flow {
-        signature: crate::lower::std::lower_std_flow_signature(ctx.ctx, registry, flow, scope),
-    };
-    let mut candidate = callable_candidate_from_fact(ctx, fact, instantiate)?;
+    let signature = crate::lower::std::lower_std_flow_signature(ctx.ctx, registry, flow, scope);
+    let mut candidate =
+        super::expr::callable_candidate_from_signature(ctx, signature, instantiate)?;
     if flow
         .source_method
         .as_ref()
@@ -378,8 +377,7 @@ pub(super) fn std_call_candidates<E>(
                     },
                 )
             };
-        let mut candidate =
-            callable_candidate_from_fact(ctx, SymbolTypeFact::Flow { signature }, true)?;
+        let mut candidate = super::expr::callable_candidate_from_signature(ctx, signature, true)?;
         candidate.operation = operation;
         candidates.push(candidate);
     }
@@ -419,7 +417,7 @@ fn std_symbol_callable_signature<E>(
     symbol: &StdSymbol,
 ) -> Option<CallableSignature> {
     match lower_std_symbol(ctx.ctx, registry, etas_hir::SymbolId(0), symbol) {
-        SymbolTypeFact::Flow { signature } | SymbolTypeFact::Tool { signature } => Some(signature),
+        SymbolTypeFact::Flow { signature } | SymbolTypeFact::Tool { signature } => Some(*signature),
         _ => None,
     }
 }

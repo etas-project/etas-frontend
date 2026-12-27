@@ -54,7 +54,7 @@ pub(super) fn collect(
             receiver,
             receiver_type: method.self_type,
             owner_params: method.owner_params.clone(),
-            signature: signature.clone(),
+            signature: signature.as_ref().clone(),
             parameter_names: flow
                 .params
                 .iter()
@@ -116,7 +116,9 @@ pub(super) fn collect(
                                     .get(&symbol)
                                     .or_else(|| ctx.symbol_fact(symbol))
                                 {
-                                    Some(SymbolTypeFact::Flow { signature }) => Some(signature),
+                                    Some(SymbolTypeFact::Flow { signature }) => {
+                                        Some(signature.as_ref())
+                                    }
                                     _ => None,
                                 }
                             })
@@ -217,7 +219,9 @@ pub(super) fn collect(
                         .get(&symbol)
                         .or_else(|| ctx.symbol_fact(symbol))
                     {
-                        Some(SymbolTypeFact::Flow { signature }) => Some(signature.clone()),
+                        Some(SymbolTypeFact::Flow { signature }) => {
+                            Some(signature.as_ref().clone())
+                        }
                         _ => None,
                     }
                 })

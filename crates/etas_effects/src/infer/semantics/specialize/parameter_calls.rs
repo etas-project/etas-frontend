@@ -10,7 +10,7 @@ use crate::{
 #[derive(Clone, serde::Serialize)]
 pub(crate) enum TraceArgumentBinding {
     Expression(HirExprId),
-    Origins(std::collections::BTreeSet<LatentSource>),
+    Origins(crate::facts::Origins),
     InputData {
         argument: std::sync::Arc<crate::facts::NativeCallArgument>,
         path: Vec<etas_code::descriptor::ValueProjectionStep>,
@@ -21,7 +21,7 @@ pub(crate) enum TraceArgumentBinding {
         path: Vec<etas_code::descriptor::ValueProjectionStep>,
     },
     ProjectedOrigins {
-        sources: std::collections::BTreeSet<LatentSource>,
+        sources: crate::facts::Origins,
         path: Vec<etas_code::descriptor::ValueProjectionStep>,
     },
     AgentTools(TypeId),
@@ -110,12 +110,7 @@ impl EffectSemantics<'_> {
     pub(in crate::infer::semantics) fn concrete_application_base<'a>(
         &self,
         target: ParameterCallTarget,
-        bindings: impl IntoIterator<
-            Item = (
-                ParameterCallTarget,
-                &'a std::collections::BTreeSet<LatentSource>,
-            ),
-        >,
+        bindings: impl IntoIterator<Item = (ParameterCallTarget, &'a crate::facts::Origins)>,
     ) -> bool {
         use etas_code::descriptor::ValueProjectionStep as Step;
         let Some((root, path)) = self.parameter_projection_target(target) else {
@@ -230,7 +225,7 @@ impl EffectSemantics<'_> {
                     .and_then(|projection| self.value_payload_paths(projection.ty))
                 && !paths.is_empty()
             {
-                let mut origins = std::collections::BTreeSet::new();
+                let mut origins = crate::facts::Origins::default();
                 let mut complete = true;
                 for suffix in paths {
                     let mut selected = path.clone();
@@ -400,7 +395,7 @@ impl EffectSemantics<'_> {
         &self,
         binding: &TraceArgumentBinding,
         state: &EffectState,
-    ) -> Result<std::collections::BTreeSet<LatentSource>, EffectSpecializationError> {
+    ) -> Result<crate::facts::Origins, EffectSpecializationError> {
         match binding {
             TraceArgumentBinding::AgentTools(_) => Ok(Default::default()),
             TraceArgumentBinding::Expression(expr) => {
@@ -586,7 +581,12 @@ impl EffectSemantics<'_> {
             let mut source_summary =
                 self.trace_argument_summary(&binding, state, &call.parameter, call.span)?;
             source_summary.handler_requests = crate::RequestInstantiationSummary::default();
-            self.apply_callback_handlers(&target.handler_requests, call.target, call.span, &mut source_summary)?;
+            self.apply_callback_handlers(
+                &target.handler_requests,
+                call.target,
+                call.span,
+                &mut source_summary,
+            )?;
             if inferred_parameters.contains(&call.target)
                 || self.spec_method_infers_effects(call.target)
                 || matches!(call.target, ParameterCallTarget::AgentTools(_))

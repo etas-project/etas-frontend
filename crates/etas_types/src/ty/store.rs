@@ -25,7 +25,7 @@ pub struct SharedTypeBase(Arc<FrozenTypes>);
 #[derive(Debug, etas_core::RetainedSize)]
 struct FrozenTypes {
     types: Vec<Type>,
-    ids: HashMap<Type, TypeId>,
+    ids: StructuralIndex,
     nominal_identities: BTreeMap<TypeId, etas_code::DefinitionKey>,
     parameter_identities: BTreeMap<TypeId, CanonicalTypeParameterIdentity>,
     parameter_ids: HashMap<CanonicalTypeParameterIdentity, TypeId>,
@@ -136,11 +136,11 @@ impl SharedTypeBase {
         } else {
             store.iter().map(|(_, ty)| ty.clone()).collect()
         };
-        let mut ids = HashMap::with_capacity(types.len());
+        let mut ids = StructuralIndex::with_capacity(types.len());
         for (index, ty) in types.iter().enumerate() {
             let id = TypeId(index as u32);
             if !nominal_identities.contains_key(&id) && !parameter_identities.contains_key(&id) {
-                ids.entry(ty.clone()).or_insert(id);
+                ids.insert(type_hash(ty), id, |slot| &types[slot.0 as usize]);
             }
         }
         let mut hash = TypeHash(blake3::Hasher::new_derive_key("etas.type-base.v1"));
@@ -192,14 +192,14 @@ impl SharedTypeBase {
                 parameter_identities.insert(id, identity.clone());
             }
         }
-        let mut ids = HashMap::with_capacity(types.len());
+        let mut ids = StructuralIndex::with_capacity(types.len());
         for (index, ty) in types.iter().enumerate() {
             control
                 .checkpoint()
                 .map_err(TypeBaseBuildError::Interrupted)?;
             let id = TypeId(index as u32);
             if !nominal_identities.contains_key(&id) && !parameter_identities.contains_key(&id) {
-                ids.entry(ty.clone()).or_insert(id);
+                ids.insert(type_hash(ty), id, |slot| &types[slot.0 as usize]);
             }
         }
         let mut hash = TypeHash(blake3::Hasher::new_derive_key("etas.type-base.v1"));
@@ -299,9 +299,16 @@ struct TypePrefixIndex {
     // Never retain the checked program or a chain of historical revisions.
     inherited: Option<Arc<TypePrefixIndex>>,
     base: Option<SharedTypeBase>,
+    local_types: StructuralIndex,
+    indexed_len: usize,
+}
+
+/// Structural keys borrow the type payload from the owning arena. Hashes
+/// select candidate slots only. Canonical declarations use separate identities.
+#[derive(Debug, Clone, Default, etas_core::RetainedSize)]
+struct StructuralIndex {
     first: HashMap<u64, TypeId>,
     collisions: HashMap<u64, Vec<TypeId>>,
-    indexed_len: usize,
 }
 
 impl TypeLookupIndex {
@@ -382,8 +389,7 @@ impl TypePrefixIndex {
         let mut index = Self {
             inherited: None,
             base: store.base.clone(),
-            first: HashMap::with_capacity(store.len() - store.frozen_len()),
-            collisions: HashMap::new(),
+            local_types: StructuralIndex::with_capacity(store.len() - store.frozen_len()),
             indexed_len: store.frozen_len(),
         };
         index.include_appended_types(store);
@@ -424,13 +430,18 @@ impl TypePrefixIndex {
     // signature. Both materialization and checked lookup must pick the first ID.
     // On a miss, return the local hash for insertion.
     fn lookup_or_hash(&self, store: &TypeStore, ty: &Type) -> Result<TypeId, u64> {
-        if let Some(id) = self.base.as_ref().and_then(|base| base.0.ids.get(ty)) {
-            return Ok(*id);
-        }
-        if let Some(id) = store.sdk.as_ref().and_then(|sdk| sdk.lookup(ty)) {
+        let key = type_hash(ty);
+        if let Some(base) = &self.base
+            && let Some(id) = base
+                .0
+                .ids
+                .get(key, ty, |id| base.0.types.get(id.0 as usize))
+        {
             return Ok(id);
         }
-        let key = type_hash(ty);
+        if let Some(id) = store.sdk.as_ref().and_then(|sdk| sdk.lookup(key, ty)) {
+            return Ok(id);
+        }
         self.local(store, ty, key).ok_or(key)
     }
 
@@ -442,34 +453,12 @@ impl TypePrefixIndex {
         {
             return Some(id);
         }
-        let first = *self.first.get(&key)?;
-        if store.get(first) == Some(ty) {
-            return Some(first);
-        }
-        self.collisions
-            .get(&key)?
-            .iter()
-            .copied()
-            .find(|id| store.get(*id) == Some(ty))
+        self.local_types.get(key, ty, |id| store.get(id))
     }
 
     fn insert(&mut self, store: &TypeStore, key: u64, id: TypeId) {
-        match self.first.entry(key) {
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(id);
-            }
-            std::collections::hash_map::Entry::Occupied(first) => {
-                // Preserve the first structural ID, even if a restored
-                // archive contains the same type more than once.
-                let ty = store.get(id);
-                if store.get(*first.get()) != ty {
-                    let collisions = self.collisions.entry(key).or_default();
-                    if !collisions.iter().any(|other| store.get(*other) == ty) {
-                        collisions.push(id);
-                    }
-                }
-            }
-        }
+        self.local_types
+            .insert(key, id, |slot| store.get(slot).expect("indexed type slot"));
     }
 
     fn remove(&mut self, key: u64, id: TypeId) {
@@ -479,6 +468,55 @@ impl TypePrefixIndex {
             Arc::make_mut(prefix).remove(key, id);
             return;
         }
+        self.local_types.remove(key, id);
+    }
+}
+
+impl StructuralIndex {
+    fn with_capacity(capacity: usize) -> Self {
+        Self {
+            first: HashMap::with_capacity(capacity),
+            collisions: HashMap::new(),
+        }
+    }
+
+    fn get<'a>(
+        &self,
+        key: u64,
+        ty: &Type,
+        get: impl Fn(TypeId) -> Option<&'a Type>,
+    ) -> Option<TypeId> {
+        let first = *self.first.get(&key)?;
+        if get(first) == Some(ty) {
+            return Some(first);
+        }
+        self.collisions
+            .get(&key)?
+            .iter()
+            .copied()
+            .find(|id| get(*id) == Some(ty))
+    }
+
+    fn insert<'a>(&mut self, key: u64, id: TypeId, get: impl Fn(TypeId) -> &'a Type) {
+        match self.first.entry(key) {
+            std::collections::hash_map::Entry::Vacant(entry) => {
+                entry.insert(id);
+            }
+            std::collections::hash_map::Entry::Occupied(first) => {
+                // Preserve the first structural ID, even if a restored
+                // archive contains the same type more than once.
+                let ty = get(id);
+                if get(*first.get()) != ty {
+                    let collisions = self.collisions.entry(key).or_default();
+                    if !collisions.iter().any(|other| get(*other) == ty) {
+                        collisions.push(id);
+                    }
+                }
+            }
+        }
+    }
+
+    fn remove(&mut self, key: u64, id: TypeId) {
         if self.first.get(&key) == Some(&id) {
             if let Some(next) = self.collisions.get_mut(&key).and_then(Vec::pop) {
                 self.first.insert(key, next);
@@ -608,7 +646,7 @@ impl TypeStore {
             return false;
         }
         let first = match (&self.sdk, &owner.sdk) {
-            (Some(left), Some(right)) if Arc::ptr_eq(left, right) => {
+            (Some(left), Some(right)) if left.shares_catalog(right) => {
                 let end = TypeId(left.len() as u32);
                 if !self
                     .nominal_identities

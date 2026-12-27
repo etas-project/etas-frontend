@@ -14,6 +14,10 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
     }
 
     fn begin_component(&mut self, units: &[EffectUnit], cyclic: bool) {
+        if !self.reserved_wave {
+            self.component_memory = etas_utils::CompilerExecutor::current_budget()
+                .map(|budget| budget.reserve_batch(self.work.component_bytes(units), 1));
+        }
         self.trace_equations.begin(units, cyclic);
     }
 
@@ -25,6 +29,7 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
             PublishedSummary,
         >,
     ) {
+        let _reservation = self.component_memory.take();
         for unit in units {
             if let Some(published) = summaries.get_mut(*unit) {
                 // Release the provisional alias before closing recursive traces.
@@ -42,6 +47,7 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
                         exit.prefix = std::mem::take(&mut exit.prefix).shared();
                     }
                 }
+                self.summary_changes.published(*unit, published);
                 self.published.insert(*unit, published.clone());
             }
         }
@@ -273,7 +279,7 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
                                     span,
                                 );
                             summary.action_trace = crate::ActionTraceDomain::ParameterCall {
-                                target,
+                                target: target.into(),
                                 parameter: "body".into(),
                                 span,
                             };
@@ -299,7 +305,7 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
                                 );
                                 let mut cleanup = crate::ActionTraceDomain::Empty;
                                 cleanup.choice_assign(crate::ActionTraceDomain::ParameterCall {
-                                    target,
+                                    target: target.into(),
                                     parameter: parameter.to_string(),
                                     span,
                                 });

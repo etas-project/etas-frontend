@@ -129,7 +129,7 @@ impl EffectSemantics<'_> {
             invocation_origin: None,
             invocation_inputs: Default::default(),
             owner,
-            parameters: BTreeMap::new(),
+            parameters: Default::default(),
             generics: BTreeMap::new(),
         };
         if let Some(parameters) = generics.parameters {
@@ -207,10 +207,7 @@ impl EffectSemantics<'_> {
         bindings: &TraceArgumentBindings,
         state: &EffectState,
         context: (&CallableEnvironment, CodeFingerprint),
-    ) -> Result<
-        std::collections::BTreeSet<super::super::state::LatentSource>,
-        EffectSpecializationError,
-    > {
+    ) -> Result<crate::facts::Origins, EffectSpecializationError> {
         use super::super::state::LatentSource;
         use etas_package_metadata::{
             CallableValueParameter, CallableValueScope, CallableValueSource,
@@ -226,7 +223,7 @@ impl EffectSemantics<'_> {
             invocation_inputs: Default::default(),
             owner: snapshot.owner,
             generics: BTreeMap::new(),
-            parameters: BTreeMap::new(),
+            parameters: Default::default(),
         };
         for (parameter, value) in &snapshot.generics {
             if let CallableGenericParameter::TypeParameter { .. } = parameter {
@@ -341,7 +338,7 @@ impl EffectSemantics<'_> {
             application,
         };
         self.record_callable_environment(id, captured.clone())?;
-        let mut origins = std::collections::BTreeSet::new();
+        let mut origins = crate::facts::Origins::default();
         for source in &argument.sources.sources {
             match source {
                 CallableValueSource::Existential(object) => {
@@ -616,7 +613,7 @@ impl EffectSemantics<'_> {
             });
         }
         summary.action_trace = crate::ActionTraceDomain::ParameterCall {
-            target,
+            target: target.into(),
             parameter: method.method.clone(),
             span: definition.span,
         };

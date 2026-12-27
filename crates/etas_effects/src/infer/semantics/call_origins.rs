@@ -62,11 +62,11 @@ impl EffectSemantics<'_> {
                         if self.expr_type_contains_flow(*expr)
                             || self.expr_type_has_parameters(*expr)
                         {
-                            BTreeSet::from([super::state::LatentSource::Unavailable {
+                            crate::facts::Origins::from([super::state::LatentSource::Unavailable {
                                 expr: *expr,
                             }])
                         } else {
-                            BTreeSet::new()
+                            crate::facts::Origins::default()
                         }
                     }),
                 binding @ (TraceArgumentBinding::ProjectedExpression { .. }
@@ -80,8 +80,7 @@ impl EffectSemantics<'_> {
                 .source_call_arguments
                 .entry(site.call)
                 .or_default()
-                .entry(*target)
-                .or_default()
+                .get_or_insert(*target)
                 .extend(sources);
         }
         let Some(owner) = unit.owner() else {
@@ -107,8 +106,7 @@ impl EffectSemantics<'_> {
                 .source_call_arguments
                 .entry(site.call)
                 .or_default()
-                .entry(ParameterCallTarget::Projection(*id))
-                .or_default()
+                .get_or_insert(ParameterCallTarget::Projection(*id))
                 .extend(sources);
         }
         Ok(())

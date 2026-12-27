@@ -1,9 +1,9 @@
 use etas_core::{DiagnosticCode, TypeDiagnosticCode};
 use etas_hir::{HirItem, lower_program};
 use etas_types::{
-    Assignable, EffectActionArgKind, EffectActionSignature, FieldType, FlowSignature, FlowType,
-    PrimitiveType, RecordType, SymbolTypeFact, Type, TypeFacts, TypeId, TypeInterner, TypeRelation,
-    TypeUnifier, TypeVarId, check_program, check_top_level_items,
+    Assignable, EffectActionArgKind, FieldType, FlowSignature, FlowType, PrimitiveType, RecordType,
+    SymbolTypeFact, Type, TypeFacts, TypeId, TypeInterner, TypeRelation, TypeUnifier, TypeVarId,
+    check_program, check_top_level_items,
 };
 
 #[test]
@@ -1110,13 +1110,7 @@ effect Error {
     assert_eq!(signature.params.len(), 1);
     assert!(matches!(
         output.facts.symbol_types.get(&action.symbol),
-        Some(SymbolTypeFact::EffectAction {
-            signature: EffectActionSignature {
-                default_handler_effects: None,
-                returns_never: true,
-                ..
-            }
-        })
+        Some(SymbolTypeFact::EffectAction { signature }) if signature.default_handler_effects.is_none() && signature.returns_never
     ));
     assert!(matches!(
         output.store.get(signature.output),

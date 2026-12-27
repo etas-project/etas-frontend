@@ -354,6 +354,16 @@ impl Pass<ProjectContext> for BuildCheckedProjectPass {
                 context.residual_support = None;
                 context.residual_identities = None;
                 context.effect_revision = None;
+                // The last editing pass and source diagnostics have completed.
+                // Linkage still sees every checked node by its original ID.
+                // Resolve the executable closure before freezing. The initial
+                // demand query scans symbols and expressions exactly once.
+                if context.deferred_standard_library.is_some() {
+                    data.requires_executable_standard_library();
+                }
+                if let Err(reason) = data.hir.freeze_body_pages() {
+                    return PassResult::failed(reason);
+                }
             }
             if let Err(reason) = link_library(context, &mut data) {
                 return PassResult::failed(reason);
@@ -417,6 +427,7 @@ fn link_library(context: &ProjectContext, data: &mut CheckedProgramData) -> Resu
             Err(reason) => return Err(reason),
         }
     }
+    let preserves_base = !data.checked_reflections().is_empty();
     if context.for_fir
         && let Some(library) = data
             .standard_library
@@ -425,6 +436,9 @@ fn link_library(context: &ProjectContext, data: &mut CheckedProgramData) -> Resu
         && let Some(program) = std::sync::Arc::get_mut(&mut library.program)
     {
         program.release_inference_for_fir(false);
+        if !preserves_base {
+            program.hir.freeze_body_pages()?;
+        }
     }
     if let Some(library) = data.standard_library.clone() {
         let _link = etas_utils::compiler_memory::stage("sdk.link");
@@ -439,7 +453,10 @@ fn link_library(context: &ProjectContext, data: &mut CheckedProgramData) -> Resu
                     .unwrap_or_else(|| library.program.clone()),
             );
         }
-        data.standard_library = match library.link_for_execution(data) {
+        data.standard_library = match library.link_for_execution(
+            data,
+            context.for_fir && !context.collect_body_artifacts && !preserves_base,
+        ) {
             Ok(library) => Some(library),
             Err(reason) => return Err(reason),
         };

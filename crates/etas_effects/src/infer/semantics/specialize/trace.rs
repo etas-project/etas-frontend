@@ -18,7 +18,9 @@ pub(crate) fn substitute_parameter_calls(
     // These cases are already final. A closed shared trace needs no
     // callback resolution and no temporary traversal buffers.
     match root {
-        ActionTraceDomain::Shared(body) if body.parameter_calls.is_empty() => return Ok(root.clone()),
+        ActionTraceDomain::Shared(body) if body.parameter_calls.is_empty() => {
+            return Ok(root.clone());
+        }
         ActionTraceDomain::Empty
         | ActionTraceDomain::Event(_)
         | ActionTraceDomain::TaskAwait { .. }
@@ -65,7 +67,7 @@ pub(crate) fn substitute_parameter_calls(
                     parameter,
                     span,
                 } => {
-                    values.push(match resolve(*target, parameter, *span)? {
+                    values.push(match resolve(**target, parameter, *span)? {
                         ParameterCallSubstitution::Symbolic => trace.clone(),
                         ParameterCallSubstitution::Trace(trace) => trace,
                     });
@@ -108,7 +110,7 @@ pub(crate) fn substitute_parameter_calls(
                                 ParameterCallSubstitution::Trace(trace) => trace,
                                 ParameterCallSubstitution::Symbolic => {
                                     ActionTraceDomain::ParameterCall {
-                                        target: call.target,
+                                        target: call.target.into(),
                                         parameter: call.parameter.clone(),
                                         span: call.span,
                                     }

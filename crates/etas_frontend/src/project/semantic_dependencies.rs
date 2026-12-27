@@ -321,14 +321,21 @@ impl CheckedSemanticDependencies {
         roots: impl Iterator<Item = SemanticDependency>,
         execution: bool,
     ) -> BTreeSet<SemanticDependency> {
+        Self::walk(roots, execution, |node| self.edges.get(node))
+    }
+    pub(crate) fn walk<'a, I: IntoIterator<Item = &'a SemanticDependency>>(
+        roots: impl Iterator<Item = SemanticDependency>,
+        execution: bool,
+        neighbors: impl Fn(&SemanticDependency) -> Option<I>,
+    ) -> BTreeSet<SemanticDependency> {
         let mut pending = roots.collect::<Vec<_>>();
         let mut found = BTreeSet::new();
         while let Some(node) = pending.pop() {
             if found.insert(node) {
-                pending.extend(self.edges.get(&node).into_iter().flatten().copied());
+                pending.extend(neighbors(&node).into_iter().flatten().copied());
                 if execution && let SemanticDependency::Definition(item) = node {
                     let expressions = SemanticDependency::DeclarationExpressions(item);
-                    if self.edges.contains_key(&expressions) {
+                    if neighbors(&expressions).is_some() {
                         pending.push(expressions);
                     }
                 }

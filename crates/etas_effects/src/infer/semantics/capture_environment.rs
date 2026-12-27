@@ -1,8 +1,5 @@
 use super::callable_summary::CacheClear;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::{collections::BTreeMap, sync::Arc};
 
 use etas_code::CodeFingerprint;
 use etas_hir::HirExprId;
@@ -46,8 +43,11 @@ fn node_count(snapshot: &CallableEnvironment) -> usize {
 /// Source positions belong to diagnostics and move independently of the site.
 #[derive(Default)]
 pub(super) struct CaptureSites {
-    keys: rustc_hash::FxHashMap<HirExprId, CodeFingerprint>,
-    expressions: rustc_hash::FxHashMap<CodeFingerprint, HirExprId>,
+    // Arena iteration is ordered by original ID, including linked subsets.
+    // Most requests only need forward lookup. The reverse index stores
+    // offsets, never a second copy of every fingerprint.
+    keys: Vec<(HirExprId, CodeFingerprint)>,
+    reverse: std::sync::OnceLock<Vec<u32>>,
 }
 
 impl EffectSemantics<'_> {
@@ -93,20 +93,34 @@ impl EffectSemantics<'_> {
         &self,
         expr: HirExprId,
     ) -> Result<CodeFingerprint, EffectSpecializationError> {
-        self.capture_site_index()
-            .keys
-            .get(&expr)
-            .copied()
-            .ok_or_else(|| invalid("capture site expression is missing"))
+        let keys = &self.capture_site_index().keys;
+        if let Some(&(id, key)) = keys.get(expr.index())
+            && id == expr
+        {
+            return Ok(key);
+        }
+        keys.binary_search_by_key(&expr, |(id, _)| *id)
+            .map(|idx| keys[idx].1)
+            .map_err(|_| invalid("capture site expression is missing"))
     }
 
     pub(super) fn capture_site_expression(&self, site: CodeFingerprint) -> Option<HirExprId> {
-        self.capture_site_index().expressions.get(&site).copied()
+        let sites = self.capture_site_index();
+        let reverse = sites.reverse.get_or_init(|| {
+            let mut rows = (0..sites.keys.len() as u32).collect::<Vec<_>>();
+            rows.sort_unstable_by_key(|&row| sites.keys[row as usize].1);
+            rows
+        });
+        let idx = reverse
+            .binary_search_by_key(&site, |&row| sites.keys[row as usize].1)
+            .ok()?;
+        Some(sites.keys[reverse[idx] as usize].0)
     }
 
     fn capture_site_index(&self) -> &CaptureSites {
         self.callables.capture_sites.get_or_init(|| {
             let mut sites = CaptureSites::default();
+            sites.keys.reserve_exact(self.hir.index().expr_item.len());
             let mut ordinals = std::collections::HashMap::<_, u32>::new();
             let owners = &self.hir.index().expr_item;
             for (expr, node) in self.hir.exprs.iter() {
@@ -130,8 +144,7 @@ impl EffectSemantics<'_> {
                 bytes[12] = u8::from(scalar);
                 let key =
                     CodeFingerprint::of_bytes("etas.effects.callable-capture-site.v3", &bytes);
-                sites.keys.insert(expr, key);
-                sites.expressions.insert(key, expr);
+                sites.keys.push((expr, key));
                 *ordinal += 1;
             }
             sites
@@ -166,7 +179,7 @@ impl EffectSemantics<'_> {
             .ok_or_else(|| invalid("checked callable environment is missing"))?;
         let mut refined = None;
         let mut nodes = 1 + snapshot.generics.len();
-        for (parameter, sources) in &snapshot.parameters {
+        for (parameter, sources) in snapshot.parameters.iter() {
             if !sources
                 .iter()
                 .any(|source| matches!(source, LatentSource::Unavailable { .. }))
@@ -179,7 +192,7 @@ impl EffectSemantics<'_> {
                 }
                 continue;
             }
-            let mut resolved = BTreeSet::new();
+            let mut resolved = crate::facts::Origins::default();
             for source in sources.iter().copied() {
                 if let LatentSource::Unavailable { expr } = source
                     && self.context.view().index().expr_item.get(&expr) == Some(&snapshot.owner)
@@ -223,7 +236,7 @@ impl EffectSemantics<'_> {
         let previous = previous.as_deref();
         let prior = previous.and_then(|frame| frame.invocation_inputs.get(&inputs));
         if let Some(prior) = prior {
-            for (target, sources) in &mut snapshot.parameters {
+            for (target, sources) in snapshot.parameters.iter_mut() {
                 if let Some(previous) = prior.get(target) {
                     self.close_origin_set(previous, sources);
                 }
@@ -241,12 +254,8 @@ impl EffectSemantics<'_> {
                 snapshot.join_context(previous).map_err(invalid)?;
                 for (key, other) in &previous.invocation_inputs {
                     if *key != inputs {
-                        for (target, sources) in other {
-                            snapshot
-                                .parameters
-                                .entry(*target)
-                                .or_default()
-                                .extend(sources);
+                        for (target, sources) in other.iter() {
+                            snapshot.parameters.get_or_insert(*target).extend(sources);
                         }
                     }
                 }
@@ -323,7 +332,7 @@ impl EffectSemantics<'_> {
             let mut previous = existing.clone();
             // Refine only the same checked call's pending origin after a later
             // transfer has supplied its complete, scoped return-source evidence.
-            for (parameter, sources) in &mut previous.parameters {
+            for (parameter, sources) in previous.parameters.iter_mut() {
                 if let Some(current) = joined.parameters.get(parameter) {
                     let refined_application = !current.is_empty()
                         && current.iter().all(|source| {
@@ -365,7 +374,7 @@ impl EffectSemantics<'_> {
                     previous.owner, joined.owner
                 ))
             })?;
-            for (parameter, sources) in &mut joined.parameters {
+            for (parameter, sources) in joined.parameters.iter_mut() {
                 if let Some(previous) = previous.parameters.get(parameter) {
                     self.close_origin_set(previous, sources);
                 }
@@ -468,10 +477,10 @@ impl EffectSemantics<'_> {
     /// captured callable into a symbolic parameter or executing its effects.
     pub(super) fn descriptor_projected_origins(
         &self,
-        sources: &BTreeSet<LatentSource>,
+        sources: &crate::facts::Origins,
         path: &[etas_code::descriptor::ValueProjectionStep],
         state: &EffectState,
-    ) -> Option<BTreeSet<LatentSource>> {
+    ) -> Option<crate::facts::Origins> {
         if let Some(inputs) = etas_code::descriptor::ValueProjectionStep::call_inputs(path).first()
         {
             let application = self.native_call_inputs(*inputs)?.call;
@@ -487,7 +496,7 @@ impl EffectSemantics<'_> {
         else {
             return None;
         };
-        let mut result = BTreeSet::new();
+        let mut result = crate::facts::Origins::default();
         for source in sources {
             let (unit, environment) = match source {
                 LatentSource::Captured { unit, environment } => (*unit, Some(*environment)),
@@ -533,7 +542,7 @@ impl EffectSemantics<'_> {
                 .transpose()
                 .ok()?;
             for (returned, suffix) in selected {
-                let mut origins = BTreeSet::new();
+                let mut origins = crate::facts::Origins::default();
                 for returned in returned {
                     use crate::CallableReturnSource as R;
                     match returned {
@@ -672,7 +681,7 @@ impl EffectSemantics<'_> {
         }
         let mapped = |id| identities[&id];
         for (id, original) in originals {
-            let mut parameters = BTreeMap::new();
+            let mut parameters = crate::facts::OriginBindings::default();
             for (parameter, sources) in original.parameters {
                 // Preserve the actual argument's payload positions before its
                 // root origins are joined, including fields hidden by a generic.
@@ -702,14 +711,11 @@ impl EffectSemantics<'_> {
                                 .ok_or_else(|| {
                                     invalid("captured payload projection has no checked identity")
                                 })?;
-                            parameters
-                                .entry(selected)
-                                .or_insert_with(BTreeSet::new)
-                                .extend(origins);
+                            parameters.get_or_insert(selected).extend(origins);
                         }
                     }
                 }
-                let mut resolved = BTreeSet::new();
+                let mut resolved = crate::facts::Origins::default();
                 for source in sources {
                     match source {
                         LatentSource::MethodResultProjection(id) => {

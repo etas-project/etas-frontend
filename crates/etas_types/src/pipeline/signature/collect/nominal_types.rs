@@ -54,12 +54,12 @@ pub fn collect_nominal_types(
                 state.symbol_types.insert(
                     decl.symbol,
                     SymbolTypeFact::Agent {
-                        signature: crate::AgentSignature {
+                        signature: Box::new(crate::AgentSignature {
                             component,
                             state: None,
                             definition_type,
                             default_entry: None,
-                        },
+                        }),
                     },
                 );
             }
@@ -333,14 +333,14 @@ pub fn collect_members(ctx: &mut TypePipelineContext<'_>, state: &mut SignatureP
                     state.symbol_types.insert(
                         variant.symbol,
                         SymbolTypeFact::Flow {
-                            signature: CallableSignature {
+                            signature: Box::new(CallableSignature {
                                 parameter_interface: None,
                                 generic_params: generic_params.clone(),
                                 params: fields.clone(),
                                 output,
                                 effects: None,
                                 requested_actions: None,
-                            },
+                            }),
                         },
                     );
                     variants.push(EnumVariantLayoutFact {

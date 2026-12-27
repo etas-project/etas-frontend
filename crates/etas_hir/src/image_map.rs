@@ -16,6 +16,16 @@ pub enum ImageMap<K, V> {
     },
 }
 
+impl<K: Serialize + Copy, V: Serialize> ImageMap<K, V> {
+    pub(crate) fn from_sorted_rows(rows: &[(K, V)]) -> Result<Self, String> {
+        Ok(Self::Loaded {
+            first: rows.chunks(WIDTH).map(|chunk| chunk[0].0).collect(),
+            pages: PagedTable::encode(rows.iter())?,
+            len: rows.len(),
+        })
+    }
+}
+
 impl<K, V> Default for ImageMap<K, V> {
     fn default() -> Self {
         Self::Building(HashMap::new())

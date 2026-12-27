@@ -12,13 +12,19 @@ use std::{
     sync::Arc,
 };
 
+mod edges;
+mod pages;
+pub use edges::DependencyIndex;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct LibraryObjectIndex {
     pub compiler_version: String,
     // The authenticated envelope selects the shared object's type format.
     #[serde(skip)]
     paged: bool,
-    pub dependencies: Arc<crate::project::CheckedSemanticDependencies>,
+    #[serde(skip)]
+    pages: Option<BTreeMap<ModuleId, pages::Module>>,
+    pub dependencies: Arc<DependencyIndex>,
     pub declarations: BTreeMap<etas_code::DefinitionKey, HirItemId>,
     pub methods: BTreeMap<etas_code::MethodId, HirItemId>,
     pub definitions: BTreeMap<HirItemId, ModuleId>,
@@ -26,17 +32,39 @@ pub struct LibraryObjectIndex {
 }
 impl LibraryObjectIndex {
     pub fn encode(&self) -> Result<Vec<u8>, LibraryHirImageError> {
+        if let Some(pages) = &self.pages {
+            let mut bytes = b"ETASOBJ5".to_vec();
+            bytes.extend(encode_prepared_value(&(self, pages))?);
+            return Ok(bytes);
+        }
         let mut bytes = if self.paged { b"ETASOBJ4" } else { b"ETASOBJ3" }.to_vec();
         bytes.extend(encode_prepared_value(self)?);
         Ok(bytes)
     }
     pub fn decode(bytes: &[u8]) -> Result<Self, LibraryHirImageError> {
         let (paged, payload) = match bytes.split_first_chunk::<8>() {
+            Some((b"ETASOBJ5", payload)) => (true, payload),
             Some((b"ETASOBJ4", payload)) => (true, payload),
             Some((b"ETASOBJ3", payload)) => (false, payload),
             _ => return Err(error("incompatible checked object index")),
         };
-        let mut index: Self = decode_prepared_value(payload)?;
+        let mut index: Self = if bytes.starts_with(b"ETASOBJ5") {
+            let (mut index, pages): (Self, BTreeMap<ModuleId, pages::Module>) =
+                decode_prepared_value(payload)?;
+            for (id, module) in &pages {
+                module.validate(*id, &index.definitions)?;
+            }
+            if pages.keys().ne(index.modules.keys())
+                || pages.values().map(pages::Module::count).sum::<usize>()
+                    != index.definitions.len()
+            {
+                return Err(error("incomplete installed definition page directory"));
+            }
+            index.pages = Some(pages);
+            index
+        } else {
+            decode_prepared_value(payload)?
+        };
         index.paged = paged;
         if index.compiler_version != crate::FRONTEND_COMPILER_VERSION {
             return Err(error("incompatible checked object compiler"));
@@ -132,6 +160,14 @@ impl LibraryObjectIndex {
     }
 }
 
+/// The consumer of a one-shot view has already traversed the authenticated
+/// index. Reusable images also need an independent graph for later queries.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ObjectUse {
+    Reusable,
+    SingleCompilation,
+}
+
 pub struct LibraryObjectArchive {
     pub index: LibraryObjectIndex,
     pub shared: Vec<u8>,
@@ -150,7 +186,9 @@ struct ModuleObject<Bytes> {
     source_map: SourceMap,
     bodies: BTreeMap<HirItemId, Bytes>,
 }
+#[cfg(test)]
 struct BodyBytes(Vec<u8>);
+#[cfg(test)]
 impl Serialize for BodyBytes {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         serializer.serialize_bytes(&self.0)
@@ -275,23 +313,13 @@ impl LibraryHirImage {
             .iter()
             .map(|(id, item)| (id, self.module_index.by_source[&item.span().source]))
             .collect::<BTreeMap<_, _>>();
-        let index = LibraryObjectIndex {
+        let mut index = LibraryObjectIndex {
+            pages: None,
             compiler_version: self.compiler_version.clone(),
             paged: true,
-            // A type leaf is reached through its incoming edges. An empty
-            // entry has no traversal semantics, unlike declaration-expression
-            // entries whose presence is significant even without successors.
-            dependencies: Arc::new(crate::project::CheckedSemanticDependencies {
-                edges: self
-                    .semantic_dependencies
-                    .edges
-                    .iter()
-                    .filter(|(source, targets)| {
-                        !matches!(source, crate::SemanticDependency::Type(_)) || !targets.is_empty()
-                    })
-                    .map(|(source, targets)| (*source, targets.clone()))
-                    .collect(),
-            }),
+            dependencies: Arc::new(
+                DependencyIndex::build(&self.semantic_dependencies).map_err(error)?,
+            ),
             declarations: self.declarations.clone(),
             methods: self.methods.clone(),
             definitions,
@@ -320,11 +348,6 @@ impl LibraryHirImage {
         for (id, kernel) in self.kernels.iter() {
             parts.get_mut(id).expect("kernel owning definition").kernel = Some(kernel.clone());
         }
-        let mut module_sources = index
-            .modules
-            .keys()
-            .map(|id| (*id, SourceMap::default()))
-            .collect::<BTreeMap<_, _>>();
         for (id, item) in self.program.items.iter() {
             let body = match item {
                 HirItem::Flow(flow) if flow.body.as_block().is_some() => {
@@ -402,19 +425,6 @@ impl LibraryHirImage {
         source_nodes!(stmt_sources, stmts, Stmt);
         source_nodes!(pat_sources, pats, Pattern);
         source_nodes!(handler_arm_sources, handler_arms, HandlerArm);
-        for (id, node) in &self.program.source_map.syntax_nodes {
-            if !program.source_map.syntax_nodes.contains_key(id) {
-                if let Some(module) = self.module_index.by_source.get(&node.span.source) {
-                    module_sources
-                        .get_mut(module)
-                        .unwrap()
-                        .syntax_nodes
-                        .insert(*id, *node);
-                } else {
-                    program.source_map.syntax_nodes.insert(*id, *node);
-                }
-            }
-        }
         for (id, references) in &self.program.source_map.syntax_to_hir {
             for reference in references {
                 if program
@@ -602,41 +612,67 @@ impl LibraryHirImage {
                 .public_contracts
                 .push(value);
         }
-        common.program = Arc::new(program);
-        let mut objects = module_sources
-            .into_iter()
-            .map(|(id, source_map)| {
-                (
-                    id,
-                    ModuleObject {
-                        source_map,
-                        bodies: BTreeMap::new(),
-                    },
-                )
-            })
+        // A selected page carries only syntax nodes needed by its own
+        // source references and their ancestors. The shared declaration
+        // source map already carries the common prefix of these chains.
+        let mut modules = index
+            .modules
+            .keys()
+            .map(|id| (*id, id.0.to_le_bytes().to_vec()))
             .collect::<BTreeMap<_, _>>();
-        for (item, body) in parts {
-            let bytes = encode_prepared_value(&body)?;
-            objects
-                .get_mut(&index.definitions[&item])
-                .unwrap()
-                .bodies
-                .insert(item, BodyBytes(bytes));
+        let mut pages = index
+            .modules
+            .keys()
+            .map(|id| (*id, pages::Module::empty()))
+            .collect::<BTreeMap<_, _>>();
+        let mut compressor = zstd::bulk::Compressor::new(1).map_err(error)?;
+        for map in std::iter::once(&mut program.source_map)
+            .chain(parts.values_mut().map(|body| &mut body.source_map))
+        {
+            for &first in map.syntax_to_hir.keys() {
+                let mut next = Some(first);
+                while let Some(id) = next {
+                    let Some(node) = self.program.source_map.syntax_nodes.get(&id) else {
+                        break;
+                    };
+                    if map.syntax_nodes.insert(id, *node).is_some() {
+                        break;
+                    }
+                    next = node.parent;
+                }
+            }
         }
+        for (item, mut body) in parts {
+            body.source_map
+                .syntax_nodes
+                .retain(|id, _| !program.source_map.syntax_nodes.contains_key(id));
+            let module = index.definitions[&item];
+            pages.get_mut(&module).unwrap().append(
+                modules.get_mut(&module).unwrap(),
+                &mut compressor,
+                item,
+                &body,
+            )?;
+        }
+        common.program = Arc::new(program);
+        index.pages = Some(pages);
         let store = std::mem::take(&mut common.type_store);
         let pages = store.encode_sdk_pages().map_err(error)?;
-        let mut shared = b"ETASSHR4".to_vec();
+        let layouts = std::mem::take(&mut Arc::make_mut(&mut common.types).enum_layouts)
+            .encode_sdk_pages()
+            .map_err(error)?;
+        let mut shared = b"ETASSHR5".to_vec();
         shared.extend_from_slice(&u32::try_from(pages.len()).map_err(error)?.to_le_bytes());
         shared.extend_from_slice(&pages);
         drop(pages);
+        shared.extend_from_slice(&u32::try_from(layouts.len()).map_err(error)?.to_le_bytes());
+        shared.extend_from_slice(&layouts);
+        drop(layouts);
         shared.extend(common.encode_prepared()?);
         Ok(LibraryObjectArchive {
             shared,
             index,
-            modules: objects
-                .into_iter()
-                .map(|(id, object)| Ok((id, encode_prepared_value(&object)?)))
-                .collect::<Result<_, LibraryHirImageError>>()?,
+            modules,
         })
     }
 
@@ -666,17 +702,50 @@ impl LibraryHirImage {
         definitions: &BTreeSet<HirItemId>,
         profile: &etas_utils::ProfileHandle,
     ) -> Result<Self, LibraryHirImageError> {
+        Self::from_verified_objects_for(
+            shared,
+            index,
+            modules,
+            definitions,
+            profile,
+            ObjectUse::Reusable,
+        )
+    }
+
+    pub fn from_verified_objects_for(
+        shared: impl AsRef<[u8]>,
+        index: &LibraryObjectIndex,
+        modules: impl IntoIterator<Item = Result<impl AsRef<[u8]>, impl std::fmt::Display>>,
+        definitions: &BTreeSet<HirItemId>,
+        profile: &etas_utils::ProfileHandle,
+        usage: ObjectUse,
+    ) -> Result<Self, LibraryHirImageError> {
         let mut image = {
             let _phase = profile.span("std.decode_shared_object", "std");
             if index.paged {
                 let (size, payload) = shared
                     .as_ref()
-                    .strip_prefix(b"ETASSHR4")
+                    .strip_prefix(if index.pages.is_some() {
+                        b"ETASSHR5"
+                    } else {
+                        b"ETASSHR4"
+                    })
                     .and_then(|payload| payload.split_first_chunk::<4>())
                     .ok_or_else(|| error("missing installed SDK type directory"))?;
                 let (pages, metadata) = payload
                     .split_at_checked(u32::from_le_bytes(*size) as usize)
                     .ok_or_else(|| error("truncated installed SDK type directory"))?;
+                let (layouts, metadata) = if index.pages.is_some() {
+                    let (size, payload) = metadata
+                        .split_first_chunk::<4>()
+                        .ok_or_else(|| error("missing installed SDK layout directory"))?;
+                    let (layouts, tail) = payload
+                        .split_at_checked(u32::from_le_bytes(*size) as usize)
+                        .ok_or_else(|| error("truncated installed SDK layout directory"))?;
+                    (Some(layouts), tail)
+                } else {
+                    (None, metadata)
+                };
                 let mut image = Self::decode_prepared(metadata)?;
                 if !image.type_store.is_empty() {
                     return Err(error("unexpected inline type store in paged SDK"));
@@ -684,6 +753,18 @@ impl LibraryHirImage {
                 let _types = profile.span("std.open_type_pages", "std");
                 image.type_store =
                     Arc::new(etas_types::TypeStore::from_sdk_pages(pages, profile).map_err(error)?);
+                if let Some(layouts) = layouts {
+                    let facts = Arc::make_mut(&mut image.types);
+                    if !facts.enum_layouts.is_empty() {
+                        return Err(error("unexpected inline enum layouts in paged SDK"));
+                    }
+                    facts.enum_layouts = etas_types::facts::EnumLayouts::from_sdk_pages(
+                        layouts,
+                        image.type_store.len(),
+                        profile,
+                    )
+                    .map_err(error)?;
+                }
                 image
             } else {
                 Self::decode_prepared(shared.as_ref())?
@@ -692,7 +773,7 @@ impl LibraryHirImage {
         // The decoder owns its result. Let callers move the verified buffers
         // in and retire the last pack reference before building HIR indices.
         drop(shared);
-        image.semantic_dependencies = index.dependencies.clone();
+
         image.declarations = index.declarations.clone();
         image.methods = index.methods.clone();
         let program = Arc::make_mut(&mut image.program);
@@ -701,9 +782,33 @@ impl LibraryHirImage {
         let mut nodes = ModuleBodies::default();
         let _body = profile.span("std.decode_definition_objects", "std");
         let mut loaded = BTreeSet::new();
+        let mut decompressor = zstd::bulk::Decompressor::new().map_err(error)?;
+        let mut peak_bytes = 0;
         for payload in modules {
             let payload = payload.map_err(error)?;
-            let object: ModuleObject<&[u8]> = decode_prepared_value(payload.as_ref())?;
+            let size = payload.as_ref().len();
+            let _lease =
+                etas_utils::CompilerExecutor::current_budget().map(|b| b.reserve_batch(size, 1));
+            peak_bytes = peak_bytes.max(size);
+            let directory = match &index.pages {
+                Some(pages) => {
+                    let header = payload
+                        .as_ref()
+                        .first_chunk::<4>()
+                        .ok_or_else(|| error("missing installed module ID"))?;
+                    let id = ModuleId(u32::from_le_bytes(*header));
+                    Some(
+                        pages
+                            .get(&id)
+                            .ok_or_else(|| error("unknown installed module ID"))?,
+                    )
+                }
+                None => None,
+            };
+            let object: ModuleObject<&[u8]> = match directory {
+                Some(module) => module.selected(payload.as_ref(), definitions)?,
+                None => decode_prepared_value(payload.as_ref())?,
+            };
             program
                 .source_map
                 .syntax_nodes
@@ -715,7 +820,10 @@ impl LibraryHirImage {
                 if !loaded.insert(item) {
                     return Err(error("duplicate installed definition page"));
                 }
-                let body: ModuleBodies = decode_prepared_value(payload)?;
+                let body = match directory {
+                    Some(module) => module.decode(item, payload, &mut decompressor)?,
+                    None => decode_prepared_value(payload)?,
+                };
                 if !body.annotations.is_empty() {
                     program.item_annotations.insert(item, body.annotations);
                 }
@@ -786,12 +894,16 @@ impl LibraryHirImage {
                 types
                     .deferred_handler_instantiations
                     .extend(body.types.deferred_handler_instantiations);
-                types
-                    .body_type_dependencies
-                    .extend(body.types.body_type_dependencies);
-                types
-                    .body_spec_dependencies
-                    .extend(body.types.body_spec_dependencies);
+                // The authenticated index has already selected this closure.
+                // Only reusable images publish a graph or per-body deltas.
+                if usage == ObjectUse::Reusable {
+                    types
+                        .body_type_dependencies
+                        .extend(body.types.body_type_dependencies);
+                    types
+                        .body_spec_dependencies
+                        .extend(body.types.body_spec_dependencies);
+                }
                 types.trusted_literals.extend(body.types.trusted_literals);
                 macro_rules! effect_exprs { ($($field:ident),*) => {$(effects.$field.extend(body.effects.$field);)*}; }
                 effect_expressions!(effect_exprs);
@@ -828,6 +940,7 @@ impl LibraryHirImage {
         if loaded.len() != definitions.len() {
             return Err(error("missing installed definition page"));
         }
+        profile.counter("std.definition_pages.peak_encoded_bytes", peak_bytes as u64);
         profile.counter("std.decoded_definition_pages", loaded.len() as u64);
         program.exprs.extend_linked(nodes.exprs);
         program.blocks.extend_linked(nodes.blocks);
@@ -837,7 +950,15 @@ impl LibraryHirImage {
         program.scopes.extend_linked(nodes.scopes);
         drop(_body);
         let _view = profile.span("std.link_checked_view", "std");
-        Ok(image.into_execution_slice(definitions))
+        let mut image = image.into_execution_slice(definitions);
+        if usage == ObjectUse::Reusable {
+            image.semantic_dependencies = Arc::new(index.dependencies.project(definitions));
+        }
+        profile.counter(
+            "std.retained_dependency_rows",
+            image.semantic_dependencies.edges.len() as u64,
+        );
+        Ok(image)
     }
 }
 

@@ -42,9 +42,12 @@ pub fn collect_callables(ctx: &mut TypePipelineContext<'_>, state: &mut Signatur
                 state
                     .item_signatures
                     .insert(id, ItemSignature::Flow(signature.clone()));
-                state
-                    .symbol_types
-                    .insert(flow.symbol, SymbolTypeFact::Flow { signature });
+                state.symbol_types.insert(
+                    flow.symbol,
+                    SymbolTypeFact::Flow {
+                        signature: Box::new(signature),
+                    },
+                );
             }
             HirItem::Agent(agent) => {
                 let Some(SymbolTypeFact::Agent {
@@ -96,9 +99,12 @@ pub fn collect_callables(ctx: &mut TypePipelineContext<'_>, state: &mut Signatur
                 state
                     .item_signatures
                     .insert(id, ItemSignature::Agent(signature.clone()));
-                state
-                    .symbol_types
-                    .insert(agent.symbol, SymbolTypeFact::Agent { signature });
+                state.symbol_types.insert(
+                    agent.symbol,
+                    SymbolTypeFact::Agent {
+                        signature: Box::new(signature),
+                    },
+                );
             }
             HirItem::Tool(tool) => {
                 if ctx.hir.enclosing_impl(tool.scope).is_some()
@@ -130,9 +136,12 @@ pub fn collect_callables(ctx: &mut TypePipelineContext<'_>, state: &mut Signatur
                 state
                     .item_signatures
                     .insert(id, ItemSignature::Tool(signature.clone()));
-                state
-                    .symbol_types
-                    .insert(tool.symbol, SymbolTypeFact::Tool { signature });
+                state.symbol_types.insert(
+                    tool.symbol,
+                    SymbolTypeFact::Tool {
+                        signature: Box::new(signature),
+                    },
+                );
                 if matches!(tool.body, HirToolBody::Decl { .. }) {
                     continue;
                 }

@@ -210,6 +210,19 @@ impl WorkIndex {
         }
     }
 
+    /// Estimate live transfer storage in units of one fact per weighted
+    /// operation. The same estimate is used on ordered retries and on
+    /// independent waves. A strongly connected component is indivisible.
+    pub(crate) fn component_bytes(&self, units: &[EffectUnit]) -> usize {
+        units.iter().fold(0usize, |bytes, unit| {
+            let weight = unit
+                .owner()
+                .and_then(|owner| self.get(owner))
+                .map_or(1, |w| w.weight);
+            bytes.saturating_add(weight.saturating_mul(size_of::<crate::EffectSummary>()))
+        })
+    }
+
     fn cost(
         &self,
         unit: EffectUnit,
@@ -358,145 +371,181 @@ pub(super) fn solve<'a>(
             break;
         }
         eligible -= ready.len();
-        let work: usize = ready.iter().map(|(_, weight)| *weight).sum();
-        let jobs = executor.jobs().min(ready.len()).min(work / grain).max(1);
-        let serial = jobs == 1;
-        let started = Instant::now();
-        if serial {
-            if !saw_narrow {
-                stats.pending_after_narrow = eligible;
-                saw_narrow = true;
-            }
-        } else {
-            if stats.waves == 0 {
-                // Initialize before dispatch: otherwise the first expression in
-                // each worker can contend on this shared OnceLock.
-                input.type_indexes.shapes(input.types);
-            }
-            stats.waves += 1;
-        }
-        stats.attempted += ready.len();
-        // Keep similarly sized neighboring bodies together for HIR locality.
-        // A source-order weighted partition also avoids sorting each wave.
-        let mut chunks = vec![Vec::new(); jobs];
-        let mut next = 0;
-        let mut scheduled = 0;
-        let total = ready.len();
-        for (offset, (id, weight)) in ready.drain(..).enumerate() {
-            let component = components[id].as_slice();
-            // Keep a speculative call separate so one rejected transfer
-            // cannot invalidate an entire chunk of unrelated ready leaves.
-            if !serial
-                && component.iter().any(|unit| {
-                    unit.owner()
-                        .and_then(|id| indexes.work.get(id))
-                        .is_some_and(|work| work.speculative)
-                })
-            {
-                chunks.push(vec![component]);
-            } else {
-                if next + 1 < jobs
-                    && !chunks[next].is_empty()
-                    && (scheduled >= work * (next + 1) / jobs || total - offset == jobs - next - 1)
-                {
-                    next += 1;
+        // All siblings read the same completed predecessor level. Bound
+        // transient fact tables before dispatch, then publish and release
+        // the admitted prefix before scheduling the next one. There is no
+        // wait while an outer query or an oversized component owns memory.
+        let budget = executor.memory_budget();
+        let mut remaining = ready.as_slice();
+        while !remaining.is_empty() {
+            let available = budget.available();
+            let mut count = 0;
+            let mut bytes = 0usize;
+            for &(index, _) in remaining {
+                let next = bytes.saturating_add(indexes.work.component_bytes(&components[index]));
+                if next > available && count > 0 {
+                    break;
                 }
-                chunks[next].push(component);
+                count += 1;
+                bytes = next;
             }
-            scheduled += weight;
-        }
-        chunks.retain(|chunk| !chunk.is_empty());
-        let wave_units = chunks.iter().flatten().map(|c| c.len()).sum();
-        stats.peak_wave_units = stats.peak_wave_units.max(wave_units);
-        let profiling = semantics.callable_summaries.get_mut().metrics.enabled;
-        let units = &semantics.analysis_units;
-        let published = &semantics.published;
-        let batches = executor.limited(jobs).try_map(chunks, control, |chunk| {
-            let _fingerprints = crate::infer::domain::TraceFingerprintScope::enter();
-            let checkpoint = || control.map_or(Ok(()), |control| control.checkpoint());
-            let mut worker = EffectSemantics::from_input(
-                input.clone(),
-                indexes,
-                EffectTypeQueries::read_only().into(),
-                Default::default(),
-            );
-            worker.analysis_units = Arc::clone(units);
-            worker.query_control = control;
-            worker.callable_summaries.get_mut().metrics.enabled = profiling;
-            let mut owners = HashSet::new();
-            let mut imports = SummaryStore::new();
-            let mut imported = HashSet::new();
-            for &unit in chunk.iter().flat_map(|c| c.iter()) {
-                owners.extend(unit.owner());
-                for dependency in graph.iter_dependencies(unit) {
-                    if let Some(summary) = published.get(&dependency)
-                        && !imports.contains(dependency)
+            // Another stage may reserve a page between the estimate and
+            // the atomic claim. Only a single SCC may exceed the budget.
+            let _reservation = if count == 1 {
+                budget.reserve_batch(bytes, 1)
+            } else if let Some(lease) = budget.try_reserve(bytes) {
+                lease
+            } else {
+                count = 1;
+                budget.reserve_batch(indexes.work.component_bytes(&components[remaining[0].0]), 1)
+            };
+            if count < remaining.len() {
+                budget.record_reduced_batch();
+            }
+            let (ready, rest) = remaining.split_at(count);
+            remaining = rest;
+            let work: usize = ready.iter().map(|(_, weight)| *weight).sum();
+            let jobs = executor.jobs().min(ready.len()).min(work / grain).max(1);
+            let serial = jobs == 1;
+            let started = Instant::now();
+            if serial {
+                if !saw_narrow {
+                    stats.pending_after_narrow = eligible;
+                    saw_narrow = true;
+                }
+            } else {
+                if stats.waves == 0 {
+                    // Initialize before dispatch: otherwise the first expression in
+                    // each worker can contend on this shared OnceLock.
+                    input.type_indexes.shapes(input.types);
+                }
+                stats.waves += 1;
+            }
+            stats.attempted += ready.len();
+            // Keep similarly sized neighboring bodies together for HIR locality.
+            // A source-order weighted partition also avoids sorting each wave.
+            let mut chunks = vec![Vec::new(); jobs];
+            let mut next = 0;
+            let mut scheduled = 0;
+            let total = ready.len();
+            for (offset, (id, weight)) in ready.iter().copied().enumerate() {
+                let component = components[id].as_slice();
+                // Keep a speculative call separate so one rejected transfer
+                // cannot invalidate an entire chunk of unrelated ready leaves.
+                if !serial
+                    && component.iter().any(|unit| {
+                        unit.owner()
+                            .and_then(|id| indexes.work.get(id))
+                            .is_some_and(|work| work.speculative)
+                    })
+                {
+                    chunks.push(vec![component]);
+                } else {
+                    if next + 1 < jobs
+                        && !chunks[next].is_empty()
+                        && (scheduled >= work * (next + 1) / jobs
+                            || total - offset == jobs - next - 1)
                     {
-                        imports.insert(dependency, summary.clone());
-                        imported.extend(dependency.owner());
-                        worker.published.insert(dependency, summary.clone());
+                        next += 1;
+                    }
+                    chunks[next].push(component);
+                }
+                scheduled += weight;
+            }
+            chunks.retain(|chunk| !chunk.is_empty());
+            let wave_units = chunks.iter().flatten().map(|c| c.len()).sum();
+            stats.peak_wave_units = stats.peak_wave_units.max(wave_units);
+            let profiling = semantics.callable_summaries.get_mut().metrics.enabled;
+            let units = &semantics.analysis_units;
+            let published = &semantics.published;
+            let batches = executor.limited(jobs).try_map(chunks, control, |chunk| {
+                let _fingerprints = crate::infer::domain::TraceFingerprintScope::enter();
+                let checkpoint = || control.map_or(Ok(()), |control| control.checkpoint());
+                let mut worker = EffectSemantics::from_input(
+                    input.clone(),
+                    indexes,
+                    EffectTypeQueries::read_only().into(),
+                    Default::default(),
+                );
+                worker.analysis_units = Arc::clone(units);
+                worker.reserved_wave = true;
+                worker.query_control = control;
+                worker.callable_summaries.get_mut().metrics.enabled = profiling;
+                let mut owners = HashSet::new();
+                let mut imports = SummaryStore::new();
+                let mut imported = HashSet::new();
+                for &unit in chunk.iter().flat_map(|c| c.iter()) {
+                    owners.extend(unit.owner());
+                    for dependency in graph.iter_dependencies(unit) {
+                        if let Some(summary) = published.get(&dependency)
+                            && !imports.contains(dependency)
+                        {
+                            imports.insert(dependency, summary.clone());
+                            imported.extend(dependency.owner());
+                            worker.published.insert(dependency, summary.clone());
+                        }
                     }
                 }
+                let shared_imports = worker.published.len();
+                let started = Instant::now();
+                let result = SummarySolver::default().solve_ready(
+                    &mut worker,
+                    graph,
+                    &chunk,
+                    imports,
+                    &checkpoint,
+                )?;
+                let ns = started.elapsed().as_nanos();
+                worker.select_reader(None);
+                if let Some(error) = worker.callable_summaries.borrow_mut().interruption.take() {
+                    return Err(error);
+                }
+                // Only summary reads may cross the batch boundary. Do not expose
+                // imported summaries as newly computed body facts.
+                worker
+                    .published
+                    .retain(|unit, _| !published.contains_key(unit));
+                let valid = result.diagnostics.is_empty() && worker.independent(&owners, &imported);
+                Ok((
+                    ns,
+                    shared_imports,
+                    chunk.len(),
+                    std::mem::take(&mut worker.callable_summaries.get_mut().metrics),
+                    valid.then(|| (worker.take_transfers(), result)),
+                ))
+            })?;
+            let nanos: u128 = batches.iter().map(|(ns, ..)| *ns).sum();
+            if !serial && nanos > 0 {
+                grain = (1_000_000 * work as u128 / nanos).clamp(512, 4608) as usize;
             }
-            let shared_imports = worker.published.len();
-            let started = Instant::now();
-            let result = SummarySolver::default().solve_ready(
-                &mut worker,
-                graph,
-                &chunk,
-                imports,
-                &checkpoint,
-            )?;
-            let ns = started.elapsed().as_nanos();
-            worker.select_reader(None);
-            if let Some(error) = worker.callable_summaries.borrow_mut().interruption.take() {
-                return Err(error);
-            }
-            // Only summary reads may cross the batch boundary. Do not expose
-            // imported summaries as newly computed body facts.
-            worker
-                .published
-                .retain(|unit, _| !published.contains_key(unit));
-            let valid = result.diagnostics.is_empty() && worker.independent(&owners, &imported);
-            Ok((
-                ns,
-                shared_imports,
-                chunk.len(),
-                std::mem::take(&mut worker.callable_summaries.get_mut().metrics),
-                valid.then(|| (worker.take_transfers(), result)),
-            ))
-        })?;
-        let nanos: u128 = batches.iter().map(|(ns, ..)| *ns).sum();
-        if !serial && nanos > 0 {
-            grain = (1_000_000 * work as u128 / nanos).clamp(512, 4608) as usize;
-        }
-        let wave_imports: usize = batches.iter().map(|(_, imports, ..)| *imports).sum();
-        stats.peak_wave_imports = stats.peak_wave_imports.max(wave_imports);
-        stats.shared_imports += wave_imports;
-        for (_, _, count, metrics, batch) in batches {
-            semantics
-                .callable_summaries
-                .get_mut()
-                .metrics
-                .merge(metrics);
-            let Some((transfers, result)) = batch else {
-                stats.semantics += count;
-                stats.rejected += count;
-                continue;
-            };
-            if !semantics.merge_independent(transfers) {
-                stats.semantics += count;
-                stats.rejected += count;
-                continue;
+            let wave_imports: usize = batches.iter().map(|(_, imports, ..)| *imports).sum();
+            stats.peak_wave_imports = stats.peak_wave_imports.max(wave_imports);
+            stats.shared_imports += wave_imports;
+            for (_, _, count, metrics, batch) in batches {
+                semantics
+                    .callable_summaries
+                    .get_mut()
+                    .metrics
+                    .merge(metrics);
+                let Some((transfers, result)) = batch else {
+                    stats.semantics += count;
+                    stats.rejected += count;
+                    continue;
+                };
+                if !semantics.merge_independent(transfers) {
+                    stats.semantics += count;
+                    stats.rejected += count;
+                    continue;
+                }
+                if serial {
+                    stats.serial_ready += count;
+                    stats.cost += count;
+                }
+                solved.push(result);
             }
             if serial {
-                stats.serial_ready += count;
-                stats.cost += count;
+                stats.serial_ns += started.elapsed().as_nanos() as u64;
             }
-            solved.push(result);
-        }
-        if serial {
-            stats.serial_ns += started.elapsed().as_nanos() as u64;
         }
     }
     Ok(solved)

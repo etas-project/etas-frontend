@@ -11,8 +11,29 @@ use crate::EnumLayoutFact;
 #[cfg(test)]
 mod tests;
 
+enum Layouts<'a> {
+    Resident(&'a HashMap<TypeId, EnumLayoutFact>),
+    Checked(&'a crate::facts::EnumLayouts),
+}
+
+impl Layouts<'_> {
+    fn get(&self, id: &TypeId) -> Option<&EnumLayoutFact> {
+        match self {
+            Self::Resident(rows) => rows.get(id),
+            Self::Checked(rows) => rows.get(id),
+        }
+    }
+
+    fn contains_key(&self, id: &TypeId) -> bool {
+        match self {
+            Self::Resident(rows) => rows.contains_key(id),
+            Self::Checked(rows) => rows.contains_key(id),
+        }
+    }
+}
+
 pub(super) struct AcyclicEnumPayloads<'a> {
-    layouts: &'a HashMap<TypeId, EnumLayoutFact>,
+    layouts: Layouts<'a>,
     recursive: HashSet<TypeId>,
 }
 
@@ -27,13 +48,27 @@ impl<'a> AcyclicEnumPayloads<'a> {
         store: &TypeStore,
         layouts: &'a HashMap<TypeId, EnumLayoutFact>,
     ) -> Result<Self, TypeSubstitutionError> {
+        Self::build(store, Layouts::Resident(layouts))
+    }
+
+    pub(super) fn checked(
+        store: &TypeStore,
+        layouts: &'a crate::facts::EnumLayouts,
+    ) -> Result<Self, TypeSubstitutionError> {
+        Self::build(store, Layouts::Checked(layouts))
+    }
+
+    fn build(store: &TypeStore, layouts: Layouts<'a>) -> Result<Self, TypeSubstitutionError> {
         let mut graph = PayloadGraph::default();
-        for owner in layouts.keys() {
+        let mut pending: Vec<_> = match layouts {
+            Layouts::Resident(rows) => rows.keys().copied().collect(),
+            Layouts::Checked(rows) => rows.owners().copied().collect(),
+        };
+        for owner in &pending {
             if !matches!(store.get(*owner), Some(Type::Enum(_))) {
                 return Err(TypeSubstitutionError::InvalidApplication(*owner));
             }
         }
-        let mut pending = layouts.keys().copied().collect::<Vec<_>>();
         while let Some(ty) = pending.pop() {
             if graph.edges.contains_key(&ty) {
                 continue;
@@ -49,15 +84,21 @@ impl<'a> AcyclicEnumPayloads<'a> {
             let mut dependencies = Vec::new();
             match data {
                 Type::Enum(_) => {
-                    let layout = layouts
-                        .get(&ty)
-                        .ok_or(TypeSubstitutionError::MissingEnumLayout(ty))?;
-                    dependencies.extend(
-                        layout
-                            .variants
-                            .iter()
-                            .flat_map(|variant| variant.fields.iter().copied()),
-                    );
+                    if let Layouts::Checked(rows) = &layouts
+                        && let Some(edges) = rows.edges(&ty)
+                    {
+                        dependencies.extend_from_slice(edges);
+                    } else {
+                        let layout = layouts
+                            .get(&ty)
+                            .ok_or(TypeSubstitutionError::MissingEnumLayout(ty))?;
+                        dependencies.extend(
+                            layout
+                                .variants
+                                .iter()
+                                .flat_map(|v| v.fields.iter().copied()),
+                        );
+                    }
                 }
                 Type::Applied { constructor, args } => {
                     dependencies.push(TypeId(constructor.0));

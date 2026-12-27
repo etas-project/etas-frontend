@@ -33,10 +33,10 @@ pub(super) fn signature<E>(
         return None;
     };
     let symbol = ctx.ctx.symbols.canonical_symbol(ctx.ctx.hir, symbol)?;
-    let SymbolTypeFact::Flow { signature } = ctx.ctx.symbol_type(symbol)?.clone() else {
+    let SymbolTypeFact::Flow { signature } = ctx.ctx.symbol_type(symbol)? else {
         return None;
     };
-    super::expr::instantiate_callable_signature(ctx, signature)
+    super::expr::instantiate_callable_signature(ctx, signature.as_ref().clone())
 }
 
 pub(super) fn invalid<E>(

@@ -125,9 +125,9 @@ pub(super) fn map_trace_with_shared<M: SummaryMapper>(
                 parameter,
                 span,
             } => {
-                let new = mapper.parameter_target(*target)?;
-                (new != *target).then(|| Trace::ParameterCall {
-                    target: new,
+                let new = mapper.parameter_target(**target)?;
+                (new != **target).then(|| Trace::ParameterCall {
+                    target: new.into(),
                     parameter: parameter.clone(),
                     span: *span,
                 })

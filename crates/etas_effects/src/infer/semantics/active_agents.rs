@@ -29,7 +29,6 @@ impl EffectSemantics<'_> {
         state: &mut EffectState,
     ) -> Result<(), super::specialize::EffectSpecializationError> {
         use super::{specialize::EffectSpecializationError, state::LatentSource};
-        use std::collections::BTreeSet;
 
         let Some((receiver, layout)) = self.agent_receiver_parameter(owner) else {
             return Ok(());
@@ -43,7 +42,7 @@ impl EffectSemantics<'_> {
             let projection = self.intern_parameter_projection(owner, receiver, path.clone())?;
             state.local_latent_values.symbol_projections.insert(
                 (receiver, path),
-                BTreeSet::from([LatentSource::Projection(projection)]),
+                crate::facts::Origins::from([LatentSource::Projection(projection)]),
             );
         }
         Ok(())
@@ -132,7 +131,7 @@ impl EffectSemantics<'_> {
     ) -> Result<
         Vec<(
             Vec<etas_code::descriptor::ValueProjectionStep>,
-            std::collections::BTreeSet<super::state::LatentSource>,
+            crate::facts::Origins,
         )>,
         super::specialize::EffectSpecializationError,
     > {

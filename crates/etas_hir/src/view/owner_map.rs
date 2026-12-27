@@ -150,6 +150,18 @@ impl<'de, I: Idx + Ord + Hash + DeserializeOwned> Deserialize<'de> for OwnerMap<
             return HashMap::deserialize(d).map(|m| Self(Storage::Building(m)));
         }
         let rows = ImageMap::<I, HirOwner>::decode_sorted_rows(d)?;
+        Ok(Self::from_sorted(rows))
+    }
+}
+impl<I: Idx + Ord + Hash> OwnerMap<I> {
+    pub(crate) fn freeze(&mut self) {
+        if let Storage::Building(map) = &mut self.0 {
+            let mut rows = std::mem::take(map).into_iter().collect::<Vec<_>>();
+            rows.sort_unstable_by_key(|r| r.0);
+            *self = Self::from_sorted(rows);
+        }
+    }
+    fn from_sorted(rows: Vec<(I, HirOwner)>) -> Self {
         let ids = IdDirectory::from_sorted(rows.iter().map(|r| r.0.into_usize() as u32));
         let mut extra = Vec::new();
         let links = rows
@@ -157,10 +169,10 @@ impl<'de, I: Idx + Ord + Hash + DeserializeOwned> Deserialize<'de> for OwnerMap<
             .enumerate()
             .map(|(slot, (_, owner))| pack(slot, owner, &mut extra))
             .collect();
-        Ok(Self(Storage::Installed {
+        Self(Storage::Installed {
             ids,
             links,
             extra: extra.into_boxed_slice(),
-        }))
+        })
     }
 }

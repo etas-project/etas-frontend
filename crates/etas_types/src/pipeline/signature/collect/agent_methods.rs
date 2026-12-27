@@ -98,7 +98,7 @@ pub fn collect_agent_methods(
         state.symbol_types.insert(
             method.symbol,
             SymbolTypeFact::Flow {
-                signature: callable,
+                signature: Box::new(callable),
             },
         );
     }
@@ -209,7 +209,7 @@ pub fn collect_agent_methods(
         state.symbol_types.insert(
             decl.symbol,
             SymbolTypeFact::Agent {
-                signature: signature.clone(),
+                signature: Box::new(signature.clone()),
             },
         );
         state

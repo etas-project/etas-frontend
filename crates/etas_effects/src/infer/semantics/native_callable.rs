@@ -1,5 +1,5 @@
 use etas_hir::{HirExpr, HirExprId, SymbolDef};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use super::{
     callable_summary::{CallableSummaryInstantiation, CallableSummaryMode, CallableSummaryPlan},
@@ -160,7 +160,7 @@ impl EffectSemantics<'_> {
                 .map_err(invalid)?,
         );
         let mut visited = BTreeSet::new();
-        let mut parameters = BTreeMap::new();
+        let mut parameters = crate::facts::OriginBindings::default();
         while let Some(source) = pending.pop() {
             if !visited.insert(source) {
                 continue;
@@ -192,7 +192,7 @@ impl EffectSemantics<'_> {
                             .substitute(ty)?;
                     }
                     if !self.type_contains_flow(ty) && !self.type_has_parameters(ty) {
-                        parameters.insert(target, BTreeSet::new());
+                        parameters.insert(target, crate::facts::Origins::default());
                         continue;
                     }
                     let origins = match self.trace_argument(
@@ -486,7 +486,7 @@ impl EffectSemantics<'_> {
                     "captured invocation contains an unbound expression",
                 )),
             })
-            .collect::<Result<BTreeMap<_, _>, _>>()?;
+            .collect::<Result<crate::facts::OriginBindings, _>>()?;
         Ok(CallableSummaryPlan::Captured(
             CallableSummaryInstantiation {
                 template,

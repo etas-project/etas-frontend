@@ -1349,7 +1349,7 @@ mod tests {
             DenialStaticDisposition::Unsupported
         );
         let unresolved = ActionTraceDomain::ParameterCall {
-            target: ParameterCallTarget::Interface(0),
+            target: ParameterCallTarget::Interface(0).into(),
             parameter: "f".into(),
             span: Span::new(SourceId(4), TextRange::new(TextSize(0), TextSize(1))),
         };

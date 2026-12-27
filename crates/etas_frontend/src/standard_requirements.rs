@@ -54,7 +54,7 @@ impl etas_core::memory::RetainedSize for RequirementsCache {
 /// behavior. Reuse them for linking only if the same HIR and type owners are
 /// still current after refinement. Weak keys do not keep old revisions alive.
 pub(crate) struct PreparedRequirements {
-    hir: Weak<etas_hir::HirProgram>,
+    hir: Weak<etas_hir::HirTreeIndex>,
     types: Weak<etas_types::TypeFacts>,
     store: Weak<etas_types::TypeStore>,
     pub(crate) facts: StandardLibraryRequirements,
@@ -68,7 +68,7 @@ impl PreparedRequirements {
         reachability: &crate::ReachabilityFacts,
     ) -> Self {
         Self {
-            hir: Arc::downgrade(hir.shared_program()),
+            hir: Arc::downgrade(hir.shared_index()),
             types: Arc::downgrade(&types.facts),
             store: Arc::downgrade(&types.store),
             facts: StandardLibraryRequirements::from_types(
@@ -82,7 +82,7 @@ impl PreparedRequirements {
     }
 
     pub(crate) fn publish(self, program: &CheckedProgramData) {
-        if self.hir.as_ptr() == Arc::as_ptr(program.hir.shared_program())
+        if self.hir.as_ptr() == Arc::as_ptr(program.hir.shared_index())
             && self.types.as_ptr() == Arc::as_ptr(&program.types)
             && self.store.as_ptr() == Arc::as_ptr(&program.type_store)
         {

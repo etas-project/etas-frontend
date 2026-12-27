@@ -87,7 +87,7 @@ pub(super) enum CallableSummaryPlan {
 
 pub(super) struct CallableSummaryInstantiation {
     pub template: EffectSummary,
-    pub bindings: BTreeMap<ParameterCallTarget, BTreeSet<LatentSource>>,
+    pub bindings: crate::facts::OriginBindings,
     pub own_parameters: BTreeSet<ParameterCallTarget>,
     pub type_bindings: Vec<(String, TypeId)>,
 }
@@ -121,7 +121,7 @@ impl CallableSummaryPlan {
                         .map(|call| (call.target, call.span)),
                 ),
                 ActionTraceDomain::ParameterCall { target, span, .. } => {
-                    calls.push((*target, *span))
+                    calls.push((**target, *span))
                 }
                 ActionTraceDomain::Widened {
                     parameter_calls, ..

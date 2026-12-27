@@ -14,10 +14,7 @@ use crate::{
 };
 use etas_code::{CodeFingerprint, descriptor::ValueProjectionStep as Step};
 use etas_hir::{HirArg, HirExpr, HirExprId};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::Arc,
-};
+use std::sync::Arc;
 
 fn invalid(reason: &str) -> Error {
     Error::InvalidCallableEnvironment {
@@ -30,14 +27,14 @@ impl EffectSemantics<'_> {
     /// The same input table serves effect traces and returned-payload queries.
     pub(super) fn applied_callable_origins(
         &self,
-        origins: &BTreeSet<LatentSource>,
+        origins: &crate::facts::Origins,
         inputs: u32,
         state: &EffectState,
-    ) -> Result<BTreeSet<LatentSource>, Error> {
+    ) -> Result<crate::facts::Origins, Error> {
         let recipe = self
             .native_call_inputs(inputs)
             .ok_or_else(|| invalid("invocation inputs are missing"))?;
-        let mut result = BTreeSet::new();
+        let mut result = crate::facts::Origins::default();
         for source in origins {
             // A source lambda still carries lexical captures even when its
             // value has not crossed a return boundary. Bind those creation
@@ -162,7 +159,7 @@ impl EffectSemantics<'_> {
                     owner,
                     invocation_origin: None,
                     invocation_inputs: Default::default(),
-                    parameters: BTreeMap::new(),
+                    parameters: Default::default(),
                     generics: self.lexical_generic_values(
                         unit.owner()
                             .ok_or_else(|| invalid("invocation has no declaration owner"))?,
@@ -416,7 +413,7 @@ impl EffectSemantics<'_> {
                     .map(|sources| sources.into_iter().collect())
                     .unwrap_or_else(|| [LatentSource::Unavailable { expr }].into())
             } else {
-                BTreeSet::new()
+                crate::facts::Origins::default()
             };
             let mut projections = Vec::new();
             for path in self
@@ -451,7 +448,7 @@ impl EffectSemantics<'_> {
         path: &[Step],
         state: &EffectState,
         call: HirExprId,
-    ) -> Option<BTreeSet<LatentSource>> {
+    ) -> Option<crate::facts::Origins> {
         if path.is_empty() {
             return Some(argument.sources.clone());
         }

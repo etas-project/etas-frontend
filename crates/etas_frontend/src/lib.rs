@@ -86,7 +86,7 @@ pub use project::{
     AffectedModuleSet, AppliedCallableBehavior, AstBodyRef, AstImportRef, AstItemKind, AstItemRef,
     CallableApplicationError, CallableBehaviorError, CatalogModuleOrigin, CatalogModuleOriginKind,
     CheckedApplicationStats, CheckedCallableApplication, CheckedCallableInstance,
-    CheckedCallableRoot, CheckedCompilation, CheckedExecutionBindings,
+    CheckedCallableRoot, CheckedCompilation, CheckedCompilationSession, CheckedExecutionBindings,
     CheckedExecutionReachability, CheckedReachabilityError, ExecutionLoweringInputs, ExportTable,
     ExportedItem, FsSourceLoader, HirBodyBindings, HirExprPathResolution, HirItemBindings,
     HirOutput, HirPathResolution, ImportEdge, ImportGraph, ImportTarget, LoadedProjectInput,

@@ -128,7 +128,7 @@ pub(super) fn successors(
                     CallableReturnSource::Projection(id) => {
                         let sources = instances::resolve(
                             context,
-                            &BTreeSet::from([CallableValueOrigin::Projection(*id)]),
+                            &crate::facts::Origins::from([CallableValueOrigin::Projection(*id)]),
                         );
                         for source in sources {
                             origin(context, source, cursor, &mut tails, &mut seen);
@@ -233,7 +233,7 @@ fn parameter(
         },
         symbol,
     };
-    let sources = instances::resolve(context, &BTreeSet::from([source]));
+    let sources = instances::resolve(context, &crate::facts::Origins::from([source]));
     if sources.is_empty() || sources.contains(&source) {
         node.local.join(SuspensionSummary::UNKNOWN);
     }

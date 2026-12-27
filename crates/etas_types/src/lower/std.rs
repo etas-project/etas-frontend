@@ -51,7 +51,7 @@ pub fn lower_std_symbol(
             .get(&binding.callable)
     {
         return SymbolTypeFact::Flow {
-            signature: signature.clone(),
+            signature: Box::new(signature.clone()),
         };
     }
     let mut fact = lower_std_decl_with_kind(
@@ -161,10 +161,10 @@ fn lower_std_decl_with_kind(
             }
         },
         StdDecl::Flow(flow) => SymbolTypeFact::Flow {
-            signature: lower_std_flow_signature(ctx, registry, flow, scope),
+            signature: Box::new(lower_std_flow_signature(ctx, registry, flow, scope)),
         },
         StdDecl::Tool(tool) => SymbolTypeFact::Tool {
-            signature: CallableSignature {
+            signature: Box::new(CallableSignature {
                 parameter_interface: None,
                 generic_params: Vec::new(),
                 params: tool
@@ -180,17 +180,22 @@ fn lower_std_decl_with_kind(
                     scope,
                 )),
                 requested_actions: None,
-            },
+            }),
         },
         StdDecl::Effect(_) => SymbolTypeFact::Effect { symbol },
         StdDecl::EffectAction(action) => SymbolTypeFact::EffectAction {
-            signature: lower_std_effect_action_signature(ctx, registry, action),
+            signature: Box::new(lower_std_effect_action_signature(ctx, registry, action)),
         },
         StdDecl::Value(value) => SymbolTypeFact::Value {
             ty: lower_std_type_with_scope(ctx, registry, &value.ty, scope),
         },
         StdDecl::Requirement(requirement) => SymbolTypeFact::Flow {
-            signature: lower_std_requirement_signature(ctx, registry, requirement, scope),
+            signature: Box::new(lower_std_requirement_signature(
+                ctx,
+                registry,
+                requirement,
+                scope,
+            )),
         },
     }
 }
@@ -399,14 +404,14 @@ fn lower_std_constructor_decl(
         _ => lower_std_type_decl_with_name(ctx, registry, decl, qualified_name),
     };
     SymbolTypeFact::Flow {
-        signature: CallableSignature {
+        signature: Box::new(CallableSignature {
             parameter_interface: None,
             generic_params: lower_std_generic_params(ctx, registry, &decl.params),
             params,
             output,
             effects: Some(std_effect_row_with_scope(ctx, registry, &[], scope)),
             requested_actions: Some(std_effect_row_with_scope(ctx, registry, &[], scope)),
-        },
+        }),
     }
 }
 

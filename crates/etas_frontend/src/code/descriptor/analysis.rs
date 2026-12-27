@@ -317,7 +317,7 @@ impl DefinitionDescriptorProjector<'_> {
                 ActionTraceDomain::ParameterCall { target, span, .. } => {
                     self.edge()?;
                     let handlers = self.project_parameter_handler_scopes(
-                        *target,
+                        **target,
                         *span,
                         exits,
                         super::handler_scopes::TraceProjectionContext {
@@ -334,8 +334,8 @@ impl DefinitionDescriptorProjector<'_> {
                         callable,
                         signature,
                         parameters,
-                        *target,
-                        self.parameter_arguments(signature, parameters, *target, *span, exits),
+                        **target,
+                        self.parameter_arguments(signature, parameters, **target, *span, exits),
                         handlers,
                     )?)
                 }

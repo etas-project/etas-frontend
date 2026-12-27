@@ -32,7 +32,7 @@ struct InputSolution {
     binding_context: Option<CodeFingerprint>,
     contexts: BTreeMap<u32, CodeFingerprint>,
     expanded: BTreeSet<InputEquation>,
-    values: BTreeMap<InputEquation, BTreeSet<LatentSource>>,
+    values: BTreeMap<InputEquation, crate::facts::Origins>,
     changed: bool,
     nodes: usize,
     inputs: BTreeMap<u32, NativeCallInputs>,
@@ -131,7 +131,7 @@ impl EffectSemantics<'_> {
         suffix: &[Step],
         state: &EffectState,
         call: HirExprId,
-    ) -> Result<Option<BTreeSet<LatentSource>>, Error> {
+    ) -> Result<Option<crate::facts::Origins>, Error> {
         let (key, environment, environment_id) =
             self.bind_metadata_environment(context, state, call)?;
         let mut solution = InputSolution::default();
@@ -165,7 +165,7 @@ impl EffectSemantics<'_> {
         environment_id: Option<CallableEnvironmentId>,
         state: &EffectState,
         call: HirExprId,
-    ) -> Result<Option<BTreeSet<LatentSource>>, Error> {
+    ) -> Result<Option<crate::facts::Origins>, Error> {
         let mut solution = InputSolution::default();
         loop {
             solution.changed = false;
@@ -199,7 +199,7 @@ impl EffectSemantics<'_> {
         state: &EffectState,
         call: HirExprId,
         solution: &mut InputSolution,
-    ) -> Result<Option<BTreeSet<LatentSource>>, Error> {
+    ) -> Result<Option<crate::facts::Origins>, Error> {
         let (graph, _, _, _) = self
             .callable_graph(key)
             .ok_or_else(|| invalid("callback inputs have no checked graph"))?;
@@ -268,7 +268,7 @@ impl EffectSemantics<'_> {
                         .iter()
                         .map(|argument| NativeCallArgument {
                             name: argument.name.clone(),
-                            sources: BTreeSet::new(),
+                            sources: crate::facts::Origins::default(),
                             projections: Vec::new(),
                         })
                         .collect(),
@@ -437,11 +437,11 @@ impl EffectSemantics<'_> {
         state: &EffectState,
         call: HirExprId,
         solution: &mut InputSolution,
-    ) -> Result<Option<BTreeSet<LatentSource>>, Error> {
+    ) -> Result<Option<crate::facts::Origins>, Error> {
         let Some(sources) = sources else {
             return Ok(Some([LatentSource::Unavailable { expr: call }].into()));
         };
-        let mut result = BTreeSet::new();
+        let mut result = crate::facts::Origins::default();
         for source in sources {
             let source = match *source {
                 CallableValueSource::Parameter(parameter) => {
@@ -516,7 +516,7 @@ impl EffectSemantics<'_> {
                 owner: state
                     .owner
                     .ok_or_else(|| invalid("callback invocation has no checked owner"))?,
-                parameters: BTreeMap::new(),
+                parameters: Default::default(),
                 generics: BTreeMap::new(),
             },
         };

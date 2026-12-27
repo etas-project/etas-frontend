@@ -79,5 +79,6 @@ mod semantic_dependencies;
 pub use semantic_dependencies::{CheckedSemanticDependencies, SemanticDependency};
 mod execution_lowering;
 pub use execution_lowering::{
-    CheckedApplicationStats, CheckedCompilation, CheckedExecutionBindings, ExecutionLoweringInputs,
+    CheckedApplicationStats, CheckedCompilation, CheckedCompilationSession,
+    CheckedExecutionBindings, ExecutionLoweringInputs,
 };

@@ -85,7 +85,7 @@ impl EffectSemantics<'_> {
             .frozen_graphs
             .get(&graph)
             .ok_or(EffectSpecializationError::InvalidCallableReturnSources)?;
-        let mut parameters = BTreeMap::new();
+        let mut parameters = crate::facts::OriginBindings::default();
         for (position, symbol) in self
             .unit_params(EffectUnit::Item(proof.identity.owner))
             .ok_or(EffectSpecializationError::InvalidCallableParameterInterface)?
@@ -155,8 +155,11 @@ impl EffectSemantics<'_> {
         &[crate::ExternalExistentialValueMetadata],
         Span,
     )> {
-        self.dependencies
-            .read(crate::infer::analysis::dependencies::InputFact::CallbackGraph(key));
+        self.dependencies.read(
+            crate::infer::analysis::dependencies::InputFact::CallbackGraph(std::sync::Arc::new(
+                key,
+            )),
+        );
         if let Some(default) = self.external.default_graphs.get(&key).copied() {
             let graph = default.graph.as_ref()?;
             return (graph.values.len() == default.values.len()
@@ -365,7 +368,10 @@ impl EffectSemantics<'_> {
         // projection resolution and scope validation remain site-local.
         let data_only = slot.is_some()
             && environment.as_ref().is_none_or(|frame| {
-                frame.parameters.values().all(BTreeSet::is_empty)
+                frame
+                    .parameters
+                    .values()
+                    .all(crate::facts::Origins::is_empty)
                     && source.environment.is_some_and(|id| {
                         self.callable_environments
                             .borrow()
@@ -635,7 +641,7 @@ impl EffectSemantics<'_> {
                     reason: "metadata invocation contains an unbound expression".into(),
                 }),
             })
-            .collect::<Result<BTreeMap<_, _>, _>>()?;
+            .collect::<Result<crate::facts::OriginBindings, _>>()?;
         Ok(CallableSummaryPlan::Captured(
             CallableSummaryInstantiation {
                 template: summary,
@@ -680,13 +686,13 @@ impl EffectSemantics<'_> {
         sources: &[CallableValueSource],
         state: &EffectState,
         output: HirExprId,
-    ) -> Result<BTreeSet<LatentSource>, EffectSpecializationError> {
+    ) -> Result<crate::facts::Origins, EffectSpecializationError> {
         if sources.is_empty() {
-            return Ok(BTreeSet::new());
+            return Ok(crate::facts::Origins::default());
         }
         let (key, environment, environment_id) =
             self.bind_metadata_environment(context, state, output)?;
-        let mut found = BTreeSet::new();
+        let mut found = crate::facts::Origins::default();
         for source in sources {
             match source {
                 CallableValueSource::Existential(object) => {
@@ -776,13 +782,15 @@ impl EffectSemantics<'_> {
                 })
                 .is_some_and(|ty| self.known_data_payload(ty));
             let found = if data {
-                BTreeSet::new()
+                crate::facts::Origins::default()
             } else {
                 match &projection.sources {
                     Some(sources) => {
                         self.metadata_value_sources(context, sources, state, output)?
                     }
-                    None => BTreeSet::from([LatentSource::Unavailable { expr: output }]),
+                    None => {
+                        crate::facts::Origins::from([LatentSource::Unavailable { expr: output }])
+                    }
                 }
             };
             let key = (output, projection.path.clone());
@@ -804,7 +812,7 @@ impl EffectSemantics<'_> {
         path: &[etas_code::descriptor::ValueProjectionStep],
         state: &EffectState,
         application: HirExprId,
-    ) -> Option<BTreeSet<LatentSource>> {
+    ) -> Option<crate::facts::Origins> {
         let (_, node, checked) = self.metadata_callable(source)?;
         if !node.params.is_empty() {
             let environment = source
@@ -856,7 +864,7 @@ impl EffectSemantics<'_> {
             Some(true)
         })();
         if data_output == Some(true) {
-            return Some(BTreeSet::new());
+            return Some(crate::facts::Origins::default());
         }
         let mut selected = if path.is_empty() {
             Vec::new()
@@ -871,7 +879,7 @@ impl EffectSemantics<'_> {
         if selected.is_empty() {
             selected.push((&node.returned_sources, path.to_vec()));
         }
-        let mut result = BTreeSet::new();
+        let mut result = crate::facts::Origins::default();
         for (sources, suffix) in selected {
             let found = self
                 .metadata_projected_sources(
@@ -997,11 +1005,13 @@ impl EffectSemantics<'_> {
         if paths.is_empty() {
             return;
         }
-        let mut sources = BTreeSet::new();
+        let mut sources = crate::facts::Origins::default();
         for path in paths {
             sources.extend(
                 self.projected_sources(call, &path, state)
-                    .unwrap_or_else(|| BTreeSet::from([LatentSource::Unavailable { expr: call }])),
+                    .unwrap_or_else(|| {
+                        crate::facts::Origins::from([LatentSource::Unavailable { expr: call }])
+                    }),
             );
         }
         state

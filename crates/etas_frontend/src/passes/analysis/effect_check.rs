@@ -236,6 +236,17 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
             context.type_environment = None;
             if context.for_fir {
                 context.signature_types = None;
+                // These sets drive the per-body cache and the SDK dependency
+                // index. Entry checking has already captured its body deltas.
+                // Leave shared snapshots and library builds untouched.
+                if context.input.options.standard_library_mode
+                    != crate::StandardLibraryMode::SourceBootstrap
+                    && let Some(types) = &mut context.types
+                    && let Some(facts) = Arc::get_mut(&mut types.facts)
+                {
+                    facts.body_type_dependencies = Default::default();
+                    facts.body_spec_dependencies = Default::default();
+                }
             }
         }
         // A source-library bundle requires valid declarations and types before

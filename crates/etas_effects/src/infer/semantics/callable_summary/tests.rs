@@ -100,7 +100,7 @@ fn insert(
     unit: EffectUnit,
     parameter: etas_hir::SymbolId,
     position: usize,
-    origins: BTreeSet<LatentSource>,
+    origins: crate::facts::Origins,
 ) {
     semantics
         .record_callable_environment(
@@ -279,7 +279,7 @@ fn a_symbolic_descriptor_does_not_satisfy_an_unbound_invocation() {
                     invocation_origin: None,
                     invocation_inputs: Default::default(),
                     owner: unit.owner().unwrap(),
-                    parameters: BTreeMap::new(),
+                    parameters: Default::default(),
                     generics: BTreeMap::new(),
                 },
             )
@@ -297,7 +297,7 @@ fn a_symbolic_descriptor_does_not_satisfy_an_unbound_invocation() {
             match trace {
                 ActionTraceDomain::Shared(body) => pending.push(&body.body),
                 ActionTraceDomain::ParameterCall { target, .. } => {
-                    found |= *target == ParameterCallTarget::Native(parameter)
+                    found |= **target == ParameterCallTarget::Native(parameter)
                 }
                 ActionTraceDomain::Seq(parts) | ActionTraceDomain::Choice(parts) => {
                     pending.extend(parts)

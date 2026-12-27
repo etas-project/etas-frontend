@@ -462,7 +462,7 @@ fn finite_trace_paths(
                 )]]))
             }
             Step::Visit(Trace::ParameterCall { target, span, .. }) => values.push(BTreeSet::from(
-                [vec![FiniteTraceAtom::Call(*target, (*span).into())]],
+                [vec![FiniteTraceAtom::Call(**target, (*span).into())]],
             )),
             Step::Visit(Trace::Seq(parts)) => {
                 pending.push(Step::Sequence(parts.len()));
@@ -532,7 +532,7 @@ mod tests {
         let target = ParameterCallTarget::Interface(0);
         let span = etas_core::Span::empty(etas_core::SourceId(0), etas_core::TextSize::ZERO);
         let call = Trace::ParameterCall {
-            target,
+            target: target.into(),
             parameter: "f".into(),
             span,
         };

@@ -141,7 +141,7 @@ impl EffectSemantics<'_> {
                 value,
             );
         }
-        let mut parameters = std::collections::BTreeMap::new();
+        let mut parameters = crate::facts::OriginBindings::default();
         let names = arguments.0.iter().cloned().collect();
         let mut substitution = self
             .type_substitution(&names)
@@ -201,7 +201,7 @@ impl EffectSemantics<'_> {
                 );
             }
         }
-        for (target, origins) in &snapshot.parameters {
+        for (target, origins) in snapshot.parameters.iter() {
             let Some((crate::ParameterCallTarget::Interface(position), path)) =
                 self.parameter_projection_target(*target)
             else {

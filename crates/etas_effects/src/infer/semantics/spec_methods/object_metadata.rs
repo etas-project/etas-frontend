@@ -1,4 +1,4 @@
-use std::collections::{BTreeSet, HashMap};
+use std::collections::HashMap;
 
 use super::{
     super::{engine::EffectSemantics, specialize::EffectSpecializationError, state::LatentSource},
@@ -19,7 +19,7 @@ fn invalid(reason: &str) -> EffectSpecializationError {
 
 pub(super) enum ObjectResolution {
     Implementation(LatentSource),
-    Repack(BTreeSet<LatentSource>),
+    Repack(crate::facts::Origins),
     Deferred,
 }
 
@@ -178,8 +178,8 @@ impl EffectSemantics<'_> {
         environment: &CallableEnvironment,
         sources: &[CallableValueSource],
         call: etas_hir::HirExprId,
-    ) -> Result<BTreeSet<LatentSource>, EffectSpecializationError> {
-        let mut result = BTreeSet::new();
+    ) -> Result<crate::facts::Origins, EffectSpecializationError> {
+        let mut result = crate::facts::Origins::default();
         for item in sources {
             match item {
                 CallableValueSource::Parameter(parameter) => {

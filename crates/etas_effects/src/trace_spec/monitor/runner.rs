@@ -945,7 +945,7 @@ mod tests {
         };
         let span = Span::new(SourceId(0), TextRange::new(TextSize(0), TextSize(0)));
         let unknown = ActionTraceDomain::ParameterCall {
-            target: ParameterCallTarget::Interface(0),
+            target: ParameterCallTarget::Interface(0).into(),
             parameter: "callback".to_owned(),
             span,
         };

@@ -111,6 +111,9 @@ impl Pass<ProjectContext> for FinalizeProjectHirPass {
             // Type and effect passes use HIR origins directly. Drop the reverse
             // syntax indexes before those passes allocate their workspaces.
             hir.release_syntax_indices();
+            if let Err(reason) = hir.freeze_origins() {
+                return PassResult::failed(reason);
+            }
         }
         context.hir = Some(HirOutput { hir });
         PassResult::changed(PreservedArtifacts::All, ArtifactSet::one(HIR_OUTPUT))

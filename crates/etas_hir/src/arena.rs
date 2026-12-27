@@ -24,6 +24,31 @@ impl<Id, T> Default for Arena<Id, T> {
     }
 }
 impl<Id: Idx, T> Arena<Id, T> {
+    pub(crate) fn node_bytes(&self) -> usize {
+        self.values.len() * std::mem::size_of::<T>()
+    }
+
+    pub(crate) fn freeze_body(&mut self, budget: &etas_utils::MemoryBudget) -> Result<(), String>
+    where
+        T: serde::Serialize + serde::de::DeserializeOwned,
+    {
+        self.values.freeze_body(budget)?;
+        if let Some(ArenaIds::Building(ids)) = &self.ids {
+            self.ids = Some(ArenaIds::Installed(
+                crate::id_directory::IdDirectory::from_sorted(ids.iter().copied()),
+            ));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn body_bytes(&self) -> usize {
+        self.values.body_bytes()
+    }
+
+    pub(crate) fn sweep_body(&mut self, sweep: &mut crate::paged_table::BodySweep) -> usize {
+        self.values.sweep_body(sweep)
+    }
+
     /// Project the stored rows while preserving holes in the checked ID space.
     pub(crate) fn map_rows<U>(&self, project: impl FnMut(&T) -> U) -> Arena<Id, U> {
         Arena {

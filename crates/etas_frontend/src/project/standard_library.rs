@@ -224,6 +224,7 @@ impl StandardLibrary {
     pub(crate) fn for_consumer(
         self: &Arc<Self>,
         consumer: &mut CheckedProgramData,
+        transient_fir: bool,
     ) -> Result<Arc<Self>, String> {
         let _link = self.profile.span("std.consumer.link", "std");
         loop {
@@ -232,13 +233,43 @@ impl StandardLibrary {
                 consumer.type_store.len(),
                 consumer.native_instantiations.instances().len(),
             );
-            let linked = self.link_consumer(consumer)?;
+            let mut linked = self.link_consumer(consumer)?;
+            // Each iteration starts from the original SDK. The caller needs
+            // checked type origins from the prior iteration, not that entire
+            // linked SDK (which also points back at the previous caller).
+            if transient_fir
+                && consumer.foreign_type_bindings.methods().next().is_none()
+                && !consumer.foreign_type_bindings.is_empty()
+            {
+                Arc::make_mut(&mut consumer.foreign_type_bindings).freeze_for_fir()?;
+            }
             let after = (
                 consumer.type_store.len(),
                 consumer.native_instantiations.instances().len(),
             );
             if before == after {
+                if transient_fir
+                    && let Some(program) =
+                        Arc::get_mut(&mut linked).and_then(|sdk| Arc::get_mut(&mut sdk.program))
+                {
+                    // The fixed point has validated both directions. The
+                    // returned proof is keyed by the checked method identity.
+                    if !program.foreign_type_bindings.is_empty() {
+                        Arc::make_mut(&mut program.foreign_type_bindings).freeze_for_fir()?;
+                    }
+                    program.hir.release_body_pages();
+                    if let Some(store) = Arc::get_mut(&mut program.type_store) {
+                        store.retire_sdk_pages();
+                    }
+                }
+                if transient_fir {
+                    consumer.hir.release_body_pages();
+                }
                 return Ok(linked);
+            }
+            drop(linked);
+            if transient_fir {
+                consumer.hir.release_body_pages();
             }
         }
     }
@@ -690,7 +721,7 @@ impl StandardLibrary {
             drop(facts);
             reflection_targets.with_method_index(Arc::new(methods))
         };
-        etas_types::ty::TypeRepresentationMaterializer::with_acyclic_enum_payloads(
+        etas_types::ty::TypeRepresentationMaterializer::with_checked_enum_layouts(
             interner.store(),
             &facts.enum_layouts,
         )
@@ -736,6 +767,10 @@ impl StandardLibrary {
             &control,
         )
         .map_err(|error| format!("prepare std method owner: {error}"))?;
+        drop(source);
+        drop(target);
+        drop(base_program);
+        drop(types);
         let caller = Arc::new(catalog(Arc::new(consumer.clone()))?);
         let imported = program.types.methods.entries().filter(|method| {
             matches!(&method.target, etas_types::method::MethodTarget::External { identity } if program.foreign_method(identity).is_some())

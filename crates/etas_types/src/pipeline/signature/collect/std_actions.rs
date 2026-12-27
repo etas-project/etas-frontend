@@ -81,11 +81,14 @@ pub fn collect_std_actions(ctx: &mut TypePipelineContext<'_>, state: &mut Signat
             continue;
         };
         let fact = SymbolTypeFact::EffectAction {
-            signature: state.qualified_action_signatures[&std_symbol.qualified_path.join(".")]
-                .clone(),
+            signature: Box::new(
+                state.qualified_action_signatures[&std_symbol.qualified_path.join(".")].clone(),
+            ),
         };
         if let SymbolTypeFact::EffectAction { signature } = &fact {
-            state.action_signatures.insert(symbol.id, signature.clone());
+            state
+                .action_signatures
+                .insert(symbol.id, signature.as_ref().clone());
         }
         state.symbol_types.insert(symbol.id, fact);
     }

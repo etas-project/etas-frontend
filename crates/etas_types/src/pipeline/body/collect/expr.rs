@@ -937,7 +937,7 @@ fn collect_path<E>(
         && let Some(SymbolTypeFact::Flow { signature }) = ctx.ctx.symbol_type(symbol)
         && signature.params.is_empty()
     {
-        return instantiate_callable_signature(ctx, signature.clone())
+        return instantiate_callable_signature(ctx, signature.as_ref().clone())
             .map(|signature| signature.output)
             .unwrap_or_else(|| ctx.primitive(PrimitiveType::Never));
     }
@@ -1198,7 +1198,7 @@ pub fn callable_candidate_from_fact<E>(
     instantiate_schematics: bool,
 ) -> Option<crate::CallableCandidate> {
     let signature = match fact {
-        SymbolTypeFact::Flow { signature } | SymbolTypeFact::Tool { signature } => signature,
+        SymbolTypeFact::Flow { signature } | SymbolTypeFact::Tool { signature } => *signature,
         SymbolTypeFact::Agent { signature } => signature.callable()?.clone(),
         _ => return None,
     };
@@ -1242,12 +1242,8 @@ fn value_type_from_fact_with_instantiation<E>(
         | SymbolTypeFact::TopLevelLet { ty, .. } => Some(ty),
         SymbolTypeFact::Agent { signature } => Some(signature.component),
         SymbolTypeFact::Flow { signature } | SymbolTypeFact::Tool { signature } => {
-            callable_candidate_from_fact(
-                ctx,
-                SymbolTypeFact::Flow { signature },
-                instantiate_schematics,
-            )
-            .map(|candidate| candidate.ty)
+            callable_candidate_from_signature(ctx, *signature, instantiate_schematics)
+                .map(|candidate| candidate.ty)
         }
         _ => None,
     }

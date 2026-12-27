@@ -245,7 +245,7 @@ pub(crate) fn bind_symbols(ctx: &mut TypePipelineContext<'_>, bindings: &[StdSym
         if let SymbolTypeFact::EffectAction { signature } = &fact {
             ctx.signature_facts
                 .action_signatures
-                .insert(binding.symbol, signature.clone());
+                .insert(binding.symbol, signature.as_ref().clone());
         }
         ctx.signature_facts
             .symbol_types

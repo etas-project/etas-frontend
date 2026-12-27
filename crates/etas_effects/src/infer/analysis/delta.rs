@@ -8,7 +8,6 @@ use etas_hir::HirItemId;
 
 use super::{EffectAnalysisInput, dependencies::InputFact};
 use crate::EffectUnit;
-use crate::infer::semantics::publication::PublishedSummary;
 use crate::infer::semantics::{engine::EffectSemantics, state::LatentEnv};
 
 #[derive(Default)]
@@ -55,7 +54,7 @@ impl EffectDelta {
         if self.facts.contains(&InputFact::MethodEvidence) {
             let next = indexes.callbacks.get(semantics);
             diff!(self.facts, semantics.method_callback_graphs, next, |id| {
-                InputFact::CallbackGraph(*id)
+                InputFact::CallbackGraph(std::sync::Arc::new(*id))
             });
         }
     }
@@ -72,14 +71,12 @@ impl EffectDelta {
     pub fn publish(
         input: &mut EffectAnalysisInput<'_>,
         semantics: &EffectSemantics<'_>,
-        old_summaries: HashMap<EffectUnit, PublishedSummary>,
+        summaries: HashSet<HirItemId>,
     ) -> Self {
-        let mut delta = Self::default();
-        for (unit, old) in old_summaries {
-            if semantics.published.get(&unit) != Some(&old) {
-                delta.summaries.extend(unit.owner());
-            }
-        }
+        let mut delta = Self {
+            summaries,
+            ..Default::default()
+        };
         for (&symbol, observed) in &semantics.inputs.inferred_parameter_effects {
             let current = input.parameter_effects.get(&symbol);
             let mut summary = observed.clone();
@@ -285,7 +282,7 @@ impl EffectDelta {
                 self.facts,
                 old.parameter_projections,
                 new.parameter_projections,
-                |id| InputFact::Projection(*id)
+                |id| InputFact::Projection(std::sync::Arc::new(*id))
             );
             let before = old
                 .parameter_projections
@@ -311,9 +308,9 @@ impl EffectDelta {
                 old.external_parameter_projections,
                 new.external_parameter_projections,
                 |id| if old.external_parameter_projections.contains_key(id) {
-                    InputFact::ExternalProjection(*id)
+                    InputFact::ExternalProjection(std::sync::Arc::new(*id))
                 } else {
-                    InputFact::MissingExternalProjection(*id)
+                    InputFact::MissingExternalProjection(std::sync::Arc::new(*id))
                 }
             );
         }

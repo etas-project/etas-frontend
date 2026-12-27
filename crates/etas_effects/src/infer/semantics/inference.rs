@@ -266,7 +266,7 @@ impl EffectSemantics<'_> {
             let target = crate::ParameterCallTarget::AgentTools(context);
             let mut summary = EffectSummary::local();
             summary.action_trace = ActionTraceDomain::ParameterCall {
-                target,
+                target: target.into(),
                 parameter: param.name.clone(),
                 span,
             };

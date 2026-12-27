@@ -178,7 +178,7 @@ fn full_summary_substitution_preserves_requests_exits_defaults_requirements_and_
     let expected_action = applied_action(boolean);
     let row = EffectRow::closed(EffectSet::one(source_action.clone()));
     let callback = ActionTraceDomain::ParameterCall {
-        target: ParameterCallTarget::Native(SymbolId(17)),
+        target: ParameterCallTarget::Native(SymbolId(17)).into(),
         parameter: "callback".into(),
         span: span(),
     };

@@ -15,7 +15,7 @@ use crate::{HirBlockId, HirExprId, HirItemId, HirModuleId, ResolveResult, ScopeI
 #[derive(Clone, Debug, Default, etas_core::RetainedSize, serde::Serialize, serde::Deserialize)]
 pub struct ScopeTree {
     #[serde(serialize_with = "serialize_scopes")]
-    scopes: crate::Arena<ScopeId, Scope>,
+    pub(crate) scopes: crate::Arena<ScopeId, Scope>,
 }
 
 fn serialize_scopes<S: serde::Serializer>(

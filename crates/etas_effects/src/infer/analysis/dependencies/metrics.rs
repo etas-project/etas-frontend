@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 pub(in crate::infer::analysis) type Causes = HashMap<HirItemId, BTreeSet<&'static str>>;
 
 impl InputFact {
-    pub(super) fn kind(self) -> &'static str {
+    pub(super) fn kind(&self) -> &'static str {
         match self {
             Self::Owner(_) => "summary",
             Self::BodyFacts(_) => "body",

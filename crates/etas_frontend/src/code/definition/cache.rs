@@ -29,7 +29,9 @@ impl std::fmt::Debug for DefinitionCatalogCache {
 }
 
 struct Owner {
-    hir: Weak<etas_hir::HirProgram>,
+    // Every HIR edit builds a fresh verified index. Key the revision by
+    // that immutable index so weak keys never pin its mutable page cache.
+    hir: Weak<etas_hir::HirTreeIndex>,
     types: Weak<etas_types::TypeFacts>,
     store: Weak<etas_types::TypeStore>,
     effects: Weak<etas_effects::EffectFacts>,
@@ -45,7 +47,7 @@ struct Owner {
 impl Owner {
     fn new(program: &CheckedProgramData) -> Self {
         Self {
-            hir: Arc::downgrade(program.hir.shared_program()),
+            hir: Arc::downgrade(program.hir.shared_index()),
             types: Arc::downgrade(&program.types),
             store: Arc::downgrade(&program.type_store),
             effects: Arc::downgrade(&program.effects),
@@ -69,7 +71,7 @@ impl Owner {
             .as_ref()
             .map(|library| &library.interface)
             .or(program.standard_library_interface.as_ref());
-        if self.hir.as_ptr() != Arc::as_ptr(program.hir.shared_program()) {
+        if self.hir.as_ptr() != Arc::as_ptr(program.hir.shared_index()) {
             Some("hir")
         } else if self.types.as_ptr() != Arc::as_ptr(&program.types) {
             Some("type_facts")
@@ -173,7 +175,7 @@ impl DefinitionCatalogCache {
     /// Drop the weak keys first so they don't prevent exclusive reclamation.
     pub(crate) fn handoff_for_fir<T>(
         checked: &mut CheckedProgramData,
-        freeze: impl FnOnce(&mut Arc<super::ForeignTypeBindings>) -> T,
+        freeze: impl FnOnce(&mut CheckedProgramData) -> T,
     ) -> T {
         let mut current = Some(checked.definition_catalog_cache.as_ref());
         let mut retained = None;
@@ -192,7 +194,7 @@ impl DefinitionCatalogCache {
         checked.release_inference_for_fir(false);
         // Freeze the same checked identities between the old and new weak
         // owner keys. A later Arc::make_mut would invalidate the fresh key.
-        let result = freeze(&mut checked.foreign_type_bindings);
+        let result = freeze(checked);
         if let Some((execution, revision, data)) = retained {
             let _ = checked.definition_catalog_cache.entry.set(Entry {
                 execution,

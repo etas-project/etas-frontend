@@ -339,7 +339,7 @@ fn constructor_signature<E>(
         .or_else(|| ctx.ctx.symbol_fact(symbol))?
     {
         SymbolTypeFact::Flow { signature } | SymbolTypeFact::Tool { signature } => {
-            Some(signature.clone())
+            Some(signature.as_ref().clone())
         }
         SymbolTypeFact::Value { ty } => Some(CallableSignature {
             parameter_interface: None,

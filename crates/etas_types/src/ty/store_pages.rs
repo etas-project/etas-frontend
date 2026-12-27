@@ -3,36 +3,89 @@
 //! appending types to a checked link never renumbers a published slot.
 use super::*;
 use crate::ty::RevisionTypeMap;
-use etas_utils::ProfileHandle;
+use etas_utils::{CompilerExecutor, MemoryBudget, MemoryLease, ProfileHandle};
 use std::sync::{
     OnceLock,
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 const SLOTS: usize = 128;
 
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub(super) struct SdkTypePages {
-    len: usize,
+    catalog: Arc<Catalog>,
     pages: Vec<Page>,
+}
+
+// Every generation uses the same authenticated slots and lookup index.
+// Only the decoded values can change residency between exclusive borrows.
+#[derive(Debug)]
+struct Catalog {
+    len: usize,
     // Packed (hash prefix, local TypeId), sorted by both fields. Equality
     // still compares the complete type. The earliest matching slot wins.
     keys: Vec<u64>,
     contexts: Vec<TypeId>,
     profile: ProfileHandle,
+    budget: Option<MemoryBudget>,
     reads: AtomicUsize,
+    loads: AtomicUsize,
+    loaded_rows: AtomicUsize,
+    loaded_bytes: AtomicUsize,
+    reloaded_bytes: AtomicUsize,
+    resident: AtomicUsize,
+    peak: AtomicUsize,
+    evictions: AtomicUsize,
+    full: AtomicUsize,
+}
+
+#[derive(Clone, Debug)]
+struct Page {
+    encoded: Arc<Backing>,
+    decoded: OnceLock<Arc<Decoded>>,
 }
 
 #[derive(Debug)]
-struct Page {
-    encoded: Vec<u8>,
-    decoded: OnceLock<Vec<Type>>,
+struct Backing {
+    bytes: Vec<u8>,
+    loaded: AtomicBool,
+}
+
+impl etas_core::memory::RetainedSize for Backing {
+    fn visit_retained<'a>(&'a self, visitor: &mut etas_core::memory::MemoryVisitor<'a>) {
+        visitor.enqueue(&self.bytes);
+    }
+}
+
+#[derive(Debug)]
+struct Decoded {
+    types: Vec<Type>,
+    lease: Option<MemoryLease>,
+    catalog: Arc<Catalog>,
+}
+
+impl Drop for Decoded {
+    fn drop(&mut self) {
+        self.catalog.resident.fetch_sub(1, Ordering::Relaxed);
+    }
+}
+
+impl etas_core::memory::RetainedSize for Catalog {
+    fn visit_retained<'a>(&'a self, visitor: &mut etas_core::memory::MemoryVisitor<'a>) {
+        visitor.enqueue(&self.keys);
+        visitor.enqueue(&self.contexts);
+    }
+}
+
+impl etas_core::memory::RetainedSize for Decoded {
+    fn visit_retained<'a>(&'a self, visitor: &mut etas_core::memory::MemoryVisitor<'a>) {
+        visitor.enqueue(&self.types);
+    }
 }
 
 impl etas_core::memory::RetainedSize for SdkTypePages {
     fn visit_retained<'a>(&'a self, visitor: &mut etas_core::memory::MemoryVisitor<'a>) {
-        visitor.enqueue(&self.keys);
-        visitor.enqueue(&self.contexts);
+        visitor.enqueue(&self.catalog);
         visitor.enqueue(&self.pages);
     }
 }
@@ -60,24 +113,63 @@ fn decode(bytes: &[u8]) -> Result<Vec<Type>, String> {
     })
 }
 
-fn hash_prefix(ty: &Type) -> u64 {
-    type_hash(ty) << 32
+fn hash_prefix(hash: u64) -> u64 {
+    hash << 32
 }
 
 impl SdkTypePages {
     pub(super) fn len(&self) -> usize {
-        self.len
+        self.catalog.len
+    }
+
+    pub(super) fn shares_catalog(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.catalog, &other.catalog)
     }
 
     fn page<'a>(&self, page: &'a Page) -> &'a [Type] {
-        if self.profile.is_enabled() {
-            self.reads.fetch_add(1, Ordering::Relaxed);
+        let catalog = &self.catalog;
+        if catalog.profile.is_enabled() {
+            catalog.reads.fetch_add(1, Ordering::Relaxed);
         }
-        page.decoded.get_or_init(|| {
-            // Publication round-trips every page with this codec. The reader
-            // verifies the SDK digest and directory before exposing the store.
-            decode(&page.encoded).expect("verified installed SDK type page")
-        })
+        &page
+            .decoded
+            .get_or_init(|| {
+                // Publication round-trips every page with this codec. The reader
+                // verifies the SDK digest and directory before exposing the store.
+                let types = decode(&page.encoded.bytes).expect("verified installed SDK type page");
+                catalog.loads.fetch_add(1, Ordering::Relaxed);
+                if page.encoded.loaded.swap(true, Ordering::Relaxed) {
+                    catalog
+                        .reloaded_bytes
+                        .fetch_add(page.encoded.bytes.len(), Ordering::Relaxed);
+                    if let Some(budget) = &catalog.budget {
+                        budget.record_reload(page.encoded.bytes.len());
+                    }
+                } else {
+                    catalog
+                        .loaded_rows
+                        .fetch_add(types.len(), Ordering::Relaxed);
+                    catalog
+                        .loaded_bytes
+                        .fetch_add(page.encoded.bytes.len(), Ordering::Relaxed);
+                }
+                let resident = catalog.resident.fetch_add(1, Ordering::Relaxed) + 1;
+                catalog.peak.fetch_max(resident, Ordering::Relaxed);
+                let lease = catalog.budget.as_ref().map(|b| {
+                    // Inline row storage plus the encoded payload as an estimate
+                    // for dynamically allocated fields.
+                    b.reserve_batch(
+                        types.capacity() * size_of::<Type>() + page.encoded.bytes.len(),
+                        1,
+                    )
+                });
+                Arc::new(Decoded {
+                    types,
+                    lease,
+                    catalog: catalog.clone(),
+                })
+            })
+            .types
     }
 
     pub(super) fn get(&self, index: usize) -> Option<&Type> {
@@ -85,13 +177,18 @@ impl SdkTypePages {
     }
 
     pub(super) fn iter(&self) -> impl Iterator<Item = &Type> {
-        self.pages.iter().flat_map(|page| self.page(page))
+        self.pages.iter().enumerate().flat_map(|(i, page)| {
+            if i + 1 == self.pages.len() {
+                self.catalog.full.fetch_add(1, Ordering::Relaxed);
+            }
+            self.page(page)
+        })
     }
 
-    pub(super) fn lookup(&self, ty: &Type) -> Option<TypeId> {
-        let prefix = hash_prefix(ty);
-        let start = self.keys.partition_point(|&entry| entry < prefix);
-        self.keys[start..]
+    pub(super) fn lookup(&self, hash: u64, ty: &Type) -> Option<TypeId> {
+        let prefix = hash_prefix(hash);
+        let start = self.catalog.keys.partition_point(|&entry| entry < prefix);
+        self.catalog.keys[start..]
             .iter()
             .take_while(|&&entry| entry >> 32 == prefix >> 32)
             .map(|&entry| TypeId(entry as u32))
@@ -131,7 +228,7 @@ impl TypeStore {
         let mut rows = Vec::with_capacity(SLOTS);
         for (id, ty) in self.iter() {
             if !dir.nominal.contains_key(&id) && !dir.parameters.contains_key(&id) {
-                dir.keys.push(hash_prefix(ty) | u64::from(id.0));
+                dir.keys.push(hash_prefix(type_hash(ty)) | u64::from(id.0));
             }
             if matches!(ty, Type::AgentContext(_)) {
                 dir.contexts.push(id);
@@ -181,17 +278,31 @@ impl TypeStore {
                 return Err(format!("invalid installed type page {i}"));
             }
             pages.push(Page {
-                encoded: page.bytes,
+                encoded: Arc::new(Backing {
+                    bytes: page.bytes,
+                    loaded: AtomicBool::new(false),
+                }),
                 decoded: OnceLock::new(),
             });
         }
         let sdk = Arc::new(SdkTypePages {
-            len,
             pages,
-            keys: dir.keys,
-            contexts: dir.contexts,
-            profile: profile.clone(),
-            reads: AtomicUsize::new(0),
+            catalog: Arc::new(Catalog {
+                len,
+                keys: dir.keys,
+                contexts: dir.contexts,
+                profile: profile.clone(),
+                budget: CompilerExecutor::current_budget(),
+                reads: AtomicUsize::new(0),
+                loads: AtomicUsize::new(0),
+                loaded_rows: AtomicUsize::new(0),
+                loaded_bytes: AtomicUsize::new(0),
+                reloaded_bytes: AtomicUsize::new(0),
+                resident: AtomicUsize::new(0),
+                peak: AtomicUsize::new(0),
+                evictions: AtomicUsize::new(0),
+                full: AtomicUsize::new(0),
+            }),
         });
         let mut identities = std::collections::BTreeSet::new();
         for (&id, key) in &dir.nominal {
@@ -213,22 +324,25 @@ impl TypeStore {
                 return Err("invalid installed parameter identity".into());
             }
         }
-        Ok(Self {
+        let mut store = Self {
             sdk: Some(sdk),
             nominal_identities: dir.nominal.into(),
             parameter_identities: dir.parameters.into(),
             parameter_ids: parameter_ids.into(),
             ..Self::default()
-        })
+        };
+        // Identity validation is a complete borrow scope of its own.
+        store.retire_sdk_pages();
+        Ok(store)
     }
 
     /// Index the SDK prefix by kind. Appended types belong to the current
     /// binding round and are queried separately, in canonical slot order.
     pub fn agent_contexts(&self) -> impl Iterator<Item = (TypeId, &Type)> {
-        let start = self.sdk.as_ref().map_or(0, |sdk| sdk.len);
+        let start = self.sdk.as_ref().map_or(0, |sdk| sdk.len());
         self.sdk
             .iter()
-            .flat_map(|sdk| sdk.contexts.iter().copied())
+            .flat_map(|sdk| sdk.catalog.contexts.iter().copied())
             .chain((start..self.len()).map(|slot| TypeId(slot as u32)))
             .filter_map(|id| match self.get(id) {
                 Some(ty @ Type::AgentContext(_)) => Some((id, ty)),
@@ -237,37 +351,63 @@ impl TypeStore {
     }
 }
 
-impl Drop for SdkTypePages {
+impl TypeStore {
+    /// Retire the decoded SDK prefix at a borrowing barrier. Existing owners
+    /// keep their page generation until their last borrow ends. Stable slots,
+    /// semantic identities, and lookup keys survive across generations.
+    pub fn retire_sdk_pages(&mut self) {
+        let Some(sdk) = self.sdk.as_mut() else { return };
+        let Some(budget) = sdk.catalog.budget.clone() else {
+            return;
+        };
+        let mut keep = budget.available().min(budget.limit() / 16);
+        let resident = sdk
+            .pages
+            .iter()
+            .filter_map(|p| p.decoded.get())
+            .filter_map(|p| p.lease.as_ref())
+            .map(MemoryLease::bytes)
+            .sum::<usize>();
+        if resident <= keep {
+            return;
+        }
+        let sdk = Arc::make_mut(sdk);
+        for page in &mut sdk.pages {
+            let Some(decoded) = page.decoded.get() else {
+                continue;
+            };
+            let bytes = decoded.lease.as_ref().map_or(0, MemoryLease::bytes);
+            if bytes <= keep {
+                keep -= bytes;
+            } else {
+                if Arc::strong_count(decoded) == 1 {
+                    budget.record_eviction(bytes);
+                }
+                page.decoded.take();
+                sdk.catalog.evictions.fetch_add(1, Ordering::Relaxed);
+            }
+        }
+    }
+}
+
+impl Drop for Catalog {
     fn drop(&mut self) {
         if !self.profile.is_enabled() {
             return;
         }
-        let mut touched = 0;
-        let mut rows = 0;
-        let mut decoded = 0;
-        for page in &self.pages {
-            if let Some(types) = page.decoded.get() {
-                touched += 1;
-                rows += types.len();
-                decoded += page.encoded.len();
-            }
+        let load = |v: &AtomicUsize| v.load(Ordering::Relaxed);
+        for (key, count) in [
+            ("logical_slots", self.len),
+            ("decoded_slots", load(&self.loaded_rows)),
+            ("decoded_bytes", load(&self.loaded_bytes)),
+            ("peak_resident", load(&self.peak)),
+            ("reload_bytes", load(&self.reloaded_bytes)),
+            ("evictions", load(&self.evictions)),
+            ("hits", load(&self.reads).saturating_sub(load(&self.loads))),
+            ("full_materializations", load(&self.full)),
+        ] {
+            self.profile
+                .counter(format!("std.type_pages.{key}"), count as u64);
         }
-        self.profile
-            .counter("std.type_pages.logical_slots", self.len as u64);
-        self.profile
-            .counter("std.type_pages.decoded_slots", rows as u64);
-        self.profile
-            .counter("std.type_pages.decoded_bytes", decoded as u64);
-        self.profile
-            .counter("std.type_pages.peak_resident", touched as u64);
-        self.profile.counter("std.type_pages.reload_bytes", 0);
-        self.profile.counter(
-            "std.type_pages.hits",
-            self.reads.load(Ordering::Relaxed).saturating_sub(touched) as u64,
-        );
-        self.profile.counter(
-            "std.type_pages.full_materializations",
-            u64::from(rows == self.len && rows != 0),
-        );
     }
 }

@@ -9,7 +9,7 @@ use crate::{
     lower::type_ref::lower_type_ref,
     pipeline::{
         body::collect::{
-            expr::{callable_candidate_from_fact, collect_expr},
+            expr::{callable_candidate_from_signature, collect_expr},
             std_member::{
                 raw_std_member_value_type_for_symbol, raw_std_qualified_path_value_type,
                 std_member_callable_signature_for_symbol, std_member_value_type_for_symbol,
@@ -315,8 +315,10 @@ fn source_overload_candidates<E>(
         .collect::<Vec<_>>();
     let mut candidates = Vec::new();
     for symbol in group {
-        let fact = ctx.ctx.symbol_fact(symbol)?.clone();
-        let Some(mut candidate) = callable_candidate_from_fact(ctx, fact, true) else {
+        let Some(signature) = ctx.ctx.symbol_fact(symbol)?.callable().cloned() else {
+            continue;
+        };
+        let Some(mut candidate) = callable_candidate_from_signature(ctx, signature, true) else {
             continue;
         };
         let interface = candidate
@@ -532,14 +534,18 @@ fn collect_callable_callee<E>(
     let Some(symbol) = resolved_callee_symbol(path) else {
         return Ok(None);
     };
-    let Some(fact) = ctx.ctx.symbol_fact(symbol).cloned() else {
+    let Some(fact) = ctx.ctx.symbol_fact(symbol) else {
         return Ok(None);
     };
-    let value_type = match &fact {
+    let value_type = match fact {
         SymbolTypeFact::Agent { signature } => Some(signature.component),
         _ => None,
     };
-    let Some(mut candidate) = callable_candidate_from_fact(ctx, fact, instantiate_schematics)
+    let Some(signature) = fact.callable().cloned() else {
+        return Ok(None);
+    };
+    let Some(mut candidate) =
+        callable_candidate_from_signature(ctx, signature, instantiate_schematics)
     else {
         return Ok(None);
     };
@@ -573,13 +579,7 @@ fn callee_callable_signature<E>(
         .symbol_types
         .get(&symbol)
         .or_else(|| ctx.ctx.symbol_fact(symbol))?;
-    match fact {
-        SymbolTypeFact::Flow { signature } | SymbolTypeFact::Tool { signature } => {
-            Some(signature.clone())
-        }
-        SymbolTypeFact::Agent { signature } => signature.callable().cloned(),
-        _ => None,
-    }
+    fact.callable().cloned()
 }
 
 fn collect_type_constructor_callee<E>(

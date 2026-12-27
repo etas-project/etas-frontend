@@ -323,7 +323,8 @@ pub enum ActionTraceDomain {
         body: Box<ActionTraceDomain>,
     },
     ParameterCall {
-        target: ParameterCallTarget,
+        /// Keep the full lexical identity out of unrelated event variants.
+        target: std::sync::Arc<ParameterCallTarget>,
         parameter: String,
         #[serde(deserialize_with = "etas_hir::deserialize_revision_span")]
         span: Span,
@@ -374,7 +375,9 @@ pub struct SharedActionTrace {
     pub fingerprint: etas_code::CodeFingerprint,
     pub free_references: Vec<etas_code::CodeFingerprint>,
     pub actions: EffectSet,
-    pub parameter_calls: Vec<ParameterCallRef>,
+    /// Derived indexes on successive trace prefixes share their immutable
+    /// calls. The wire format still stores each reference by value.
+    pub parameter_calls: Vec<std::sync::Arc<ParameterCallRef>>,
     pub unordered: bool,
 }
 
@@ -384,7 +387,7 @@ impl SharedActionTrace {
             fingerprint,
             free_references: body.free_references(),
             actions: body.action_set(),
-            parameter_calls: body.parameter_calls(),
+            parameter_calls: body.shared_parameter_calls(),
             unordered: body.has_unordered_approximation(),
             body,
         }
@@ -989,53 +992,65 @@ impl ActionTraceDomain {
         }
     }
 
-    pub(crate) fn collect_parameter_calls(
-        &self,
-        calls: &mut BTreeMap<(ParameterCallTarget, u32, u32, u32), ParameterCallRef>,
+    pub(crate) fn collect_parameter_calls(&self, calls: &mut ParameterCallIndex) {
+        self.visit_parameter_calls(|target, parameter, span, _| {
+            calls.insert(
+                (*target, span.source.0, span.range.start.0, span.range.end.0),
+                ParameterCallRef {
+                    target: *target,
+                    parameter: parameter.to_owned(),
+                    span,
+                },
+            );
+        });
+    }
+
+    fn shared_parameter_calls(&self) -> Vec<std::sync::Arc<ParameterCallRef>> {
+        // Keys borrow the target (which includes a full lexical identity).
+        // Keep the same order and last-site semantics as the owned query.
+        let mut calls = BTreeMap::new();
+        self.visit_parameter_calls(|target, parameter, span, shared| {
+            calls.insert(
+                (target, span.source.0, span.range.start.0, span.range.end.0),
+                shared.cloned().unwrap_or_else(|| {
+                    std::sync::Arc::new(ParameterCallRef {
+                        target: *target,
+                        parameter: parameter.to_owned(),
+                        span,
+                    })
+                }),
+            );
+        });
+        calls.into_values().collect()
+    }
+
+    fn visit_parameter_calls<'a>(
+        &'a self,
+        mut visit: impl FnMut(
+            &'a ParameterCallTarget,
+            &str,
+            Span,
+            Option<&std::sync::Arc<ParameterCallRef>>,
+        ),
     ) {
         let mut pending = vec![self];
         while let Some(trace) = pending.pop() {
             match trace {
                 Self::Shared(body) => {
                     for call in &body.parameter_calls {
-                        calls.insert(
-                            (
-                                call.target,
-                                call.span.source.0,
-                                call.span.range.start.0,
-                                call.span.range.end.0,
-                            ),
-                            call.clone(),
-                        );
+                        visit(&call.target, &call.parameter, call.span, Some(call));
                     }
                 }
                 Self::ParameterCall {
                     target,
                     parameter,
                     span,
-                } => {
-                    calls.insert(
-                        (*target, span.source.0, span.range.start.0, span.range.end.0),
-                        ParameterCallRef {
-                            target: *target,
-                            parameter: parameter.clone(),
-                            span: *span,
-                        },
-                    );
-                }
+                } => visit(target, parameter, *span, None),
                 Self::Widened {
                     parameter_calls, ..
                 } => {
                     for call in parameter_calls {
-                        calls.insert(
-                            (
-                                call.target,
-                                call.span.source.0,
-                                call.span.range.start.0,
-                                call.span.range.end.0,
-                            ),
-                            call.clone(),
-                        );
+                        visit(&call.target, &call.parameter, call.span, None);
                     }
                 }
                 Self::Seq(parts) | Self::Choice(parts) | Self::Parallel(parts) => {
@@ -1078,9 +1093,9 @@ impl ActionTraceDomain {
                     span,
                 } => {
                     calls.insert(
-                        (target, span.source.0, span.range.start.0, span.range.end.0),
+                        (*target, span.source.0, span.range.start.0, span.range.end.0),
                         ParameterCallRef {
-                            target,
+                            target: *target,
                             parameter,
                             span,
                         },
@@ -2096,7 +2111,7 @@ mod tests {
     #[test]
     fn widening_keeps_distinct_parameter_identities_with_the_same_name_and_span() {
         let call = |symbol| ActionTraceDomain::ParameterCall {
-            target: super::ParameterCallTarget::Native(etas_hir::SymbolId(symbol)),
+            target: super::ParameterCallTarget::Native(etas_hir::SymbolId(symbol)).into(),
             parameter: "f".into(),
             span: Span::empty(SourceId(7), TextSize(11)),
         };
@@ -2114,7 +2129,7 @@ mod tests {
     #[test]
     fn fixpoint_stabilization_keeps_regular_parameter_calls_ordered() {
         let trace = ActionTraceDomain::Repeat(Box::new(ActionTraceDomain::ParameterCall {
-            target: super::ParameterCallTarget::Native(etas_hir::SymbolId(3)),
+            target: super::ParameterCallTarget::Native(etas_hir::SymbolId(3)).into(),
             parameter: "f".into(),
             span: Span::empty(SourceId(7), TextSize(11)),
         }));
@@ -2127,7 +2142,7 @@ mod tests {
     fn one_hundred_operations_keep_their_sequence_positions() {
         let parts = (0..100)
             .map(|position| ActionTraceDomain::ParameterCall {
-                target: super::ParameterCallTarget::Native(etas_hir::SymbolId(position)),
+                target: super::ParameterCallTarget::Native(etas_hir::SymbolId(position)).into(),
                 parameter: format!("operation_{position}"),
                 span: Span::empty(SourceId(7), TextSize(position)),
             })

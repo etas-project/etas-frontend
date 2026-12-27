@@ -261,7 +261,9 @@ pub(super) fn action_signature<E>(
         .get(&canonical)
         .or_else(|| ctx.ctx.symbol_fact(canonical))
         .and_then(|fact| match fact {
-            SymbolTypeFact::EffectAction { signature } => Some((symbol, signature.clone())),
+            SymbolTypeFact::EffectAction { signature } => {
+                Some((symbol, signature.as_ref().clone()))
+            }
             _ => None,
         })
 }

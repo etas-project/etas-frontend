@@ -24,7 +24,7 @@ fn invalid(reason: &str) -> EffectSpecializationError {
 
 pub(crate) enum MethodEvidence {
     Resolved(LatentSource),
-    Alternatives(std::collections::BTreeSet<LatentSource>),
+    Alternatives(crate::facts::Origins),
     /// Execution behavior is fixed by a validated standard member contract.
     /// The value observation remains unknown and implementation dispatch stays typed.
     Contract {
@@ -264,7 +264,7 @@ impl EffectSemantics<'_> {
                 }
             }
         }
-        let mut captures = BTreeMap::new();
+        let mut captures = crate::facts::OriginBindings::default();
         for (position, expr) in arguments.into_iter().enumerate() {
             let position = position as u32;
             let Some(expr) = expr else {
@@ -326,7 +326,10 @@ impl EffectSemantics<'_> {
                 // The default is evaluated in its defining revision. A checked
                 // data-only parameter has no callable origins to import into
                 // the caller, just like an explicitly supplied scalar value.
-                captures.insert(ParameterCallTarget::Interface(position), BTreeSet::new());
+                captures.insert(
+                    ParameterCallTarget::Interface(position),
+                    crate::facts::Origins::default(),
+                );
                 for path in required_paths.remove(&position).unwrap_or_default() {
                     let target = self
                         .intern_external_parameter_projection(
@@ -336,7 +339,7 @@ impl EffectSemantics<'_> {
                         .ok_or_else(|| {
                             invalid("default argument projection exceeds its checked graph budget")
                         })?;
-                    captures.insert(target, BTreeSet::new());
+                    captures.insert(target, crate::facts::Origins::default());
                 }
                 continue;
             };
@@ -644,7 +647,7 @@ impl EffectSemantics<'_> {
             });
         }
         summary.action_trace = ActionTraceDomain::ParameterCall {
-            target,
+            target: target.into(),
             parameter: method_fact.name.clone(),
             span,
         };
@@ -824,8 +827,8 @@ impl EffectSemantics<'_> {
         let params = self
             .unit_params(EffectUnit::Item(item))
             .ok_or_else(|| invalid("method implementation parameters are missing"))?;
-        let mut parameters = BTreeMap::new();
-        for (target, origins) in &snapshot.parameters {
+        let mut parameters = crate::facts::OriginBindings::default();
+        for (target, origins) in snapshot.parameters.iter() {
             let (root, path) = self
                 .parameter_projection_target(*target)
                 .unwrap_or((*target, Vec::new()));

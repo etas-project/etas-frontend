@@ -88,6 +88,25 @@ pub struct DefinitionCatalog {
     pub(super) data: Arc<DefinitionCatalogData>,
 }
 
+/// An instance queue needs the declaration lookup, without pinning the
+/// checked program whose expression pages it consumes.
+pub struct DefinitionOwners(Arc<DefinitionCatalogData>);
+
+impl DefinitionOwners {
+    pub fn item_owner(&self, callable: &CallableId) -> Option<HirItemId> {
+        self.0
+            .callables
+            .get(callable)
+            .map(|record| record.native.item)
+    }
+}
+
+impl DefinitionCatalog {
+    pub fn into_owners(self) -> DefinitionOwners {
+        DefinitionOwners(self.data)
+    }
+}
+
 /// Immutable definition indices shared by views of the same checked revision.
 #[derive(serde::Serialize, serde::Deserialize, Clone, etas_core::RetainedSize)]
 pub struct DefinitionCatalogData {

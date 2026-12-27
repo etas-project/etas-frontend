@@ -18,9 +18,9 @@ use crate::{EffectUnit, ParameterCallTarget as Target};
 impl EffectSemantics<'_> {
     // The solver can revisit an already published heap fact without
     // changing it. An absent slot and a known empty slot remain distinct.
-    fn extend_shared_origins<K: Ord, V: Ord>(
+    fn extend_shared_origins<K: Ord, V: Ord + Clone>(
         &self,
-        slot: std::collections::btree_map::Entry<'_, K, BTreeSet<V>>,
+        slot: std::collections::btree_map::Entry<'_, K, crate::SharedSet<V>>,
         incoming: impl IntoIterator<Item = V>,
     ) {
         use std::collections::btree_map::Entry;
@@ -239,7 +239,7 @@ impl EffectSemantics<'_> {
         &self,
         component: TypeId,
         path: &[Step],
-    ) -> Option<BTreeSet<LatentSource>> {
+    ) -> Option<crate::facts::Origins> {
         if path.is_empty() {
             return None;
         }
@@ -272,10 +272,10 @@ impl EffectSemantics<'_> {
         id: etas_code::CodeFingerprint,
         state: &EffectState,
         application: Option<HirExprId>,
-    ) -> Option<BTreeSet<LatentSource>> {
+    ) -> Option<crate::facts::Origins> {
         let (component, path) = self.shared_projection_position(id)?;
         self.dependencies.read(InputFact::HeapState(component));
-        let mut initial = BTreeSet::new();
+        let mut initial = crate::facts::Origins::default();
         let mut known = false;
         for values in [
             &self.call_results.heap_states,
@@ -294,7 +294,7 @@ impl EffectSemantics<'_> {
             .map(|source| (source, Vec::new()))
             .collect::<Vec<_>>();
         let mut visited = BTreeSet::new();
-        let mut resolved = BTreeSet::new();
+        let mut resolved = crate::facts::Origins::default();
         while let Some((source, suffix)) = pending.pop() {
             if !visited.insert((source, suffix.clone())) {
                 continue;
@@ -341,7 +341,7 @@ impl EffectSemantics<'_> {
                         }
                     }
                 }
-                let mut positions = BTreeMap::<Vec<Step>, BTreeSet<LatentSource>>::new();
+                let mut positions = BTreeMap::<Vec<Step>, crate::facts::Origins>::new();
                 for values in [
                     &*self.call_results,
                     &self.discovered_call_results.borrow().origins,

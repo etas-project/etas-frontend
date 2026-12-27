@@ -153,7 +153,7 @@ impl EffectSemantics<'_> {
             let paths = self
                 .value_payload_paths(ty)
                 .ok_or("iteration payload paths exceed the analysis budget")?;
-            let mut sources = BTreeSet::new();
+            let mut sources = crate::facts::Origins::default();
             if paths.is_empty() {
                 sources = self
                     .invoked_value_projection(next, &prefix, state, application)
@@ -274,7 +274,7 @@ impl EffectSemantics<'_> {
         symbol: etas_hir::SymbolId,
         value: HirExprId,
         prefix: &[Step],
-    ) -> Vec<(Vec<Step>, BTreeSet<super::state::LatentSource>)> {
+    ) -> Vec<(Vec<Step>, crate::facts::Origins)> {
         let Some(ty) = self.symbol_value_type(symbol) else {
             return Vec::new();
         };
@@ -288,7 +288,9 @@ impl EffectSemantics<'_> {
             selected.extend(path.iter().cloned());
             let sources = self.projected_sources(value, &selected, state).or_else(|| {
                 stable_state.map(|_| {
-                    BTreeSet::from([super::state::LatentSource::Unavailable { expr: value }])
+                    crate::facts::Origins::from([super::state::LatentSource::Unavailable {
+                        expr: value,
+                    }])
                 })
             });
             if let Some(sources) = sources {
@@ -303,7 +305,7 @@ impl EffectSemantics<'_> {
         state: &EffectState,
         expr: HirExprId,
         path: &[Step],
-    ) -> Option<BTreeSet<super::state::LatentSource>> {
+    ) -> Option<crate::facts::Origins> {
         let key = (expr, path.to_vec());
         if let Some(found) = state.local_latent_values.value_projections.get(&key) {
             if found.iter().all(|source| matches!(source, super::state::LatentSource::Unavailable { expr: missing } if *missing == expr)) {
@@ -374,7 +376,7 @@ impl EffectSemantics<'_> {
         symbol: etas_hir::SymbolId,
         selected: &[Step],
         expr: Option<HirExprId>,
-    ) -> Option<BTreeSet<super::state::LatentSource>> {
+    ) -> Option<crate::facts::Origins> {
         if !state.agent_state.is_empty()
             && let Some(allocation) = self.agent_allocation(symbol)
             && let Some(origins) = state.agent_state.get(&(allocation, selected.to_vec()))
@@ -430,11 +432,11 @@ impl EffectSemantics<'_> {
 
     fn regular_projection_sources<'a>(
         &self,
-        positions: impl Iterator<Item = (&'a [Step], &'a BTreeSet<super::state::LatentSource>)> + Clone,
+        positions: impl Iterator<Item = (&'a [Step], &'a crate::facts::Origins)> + Clone,
         path: &[Step],
         state: &EffectState,
         application: HirExprId,
-    ) -> Option<BTreeSet<super::state::LatentSource>> {
+    ) -> Option<crate::facts::Origins> {
         if !positions.clone().any(|(position, _)| {
             position
                 .iter()
@@ -446,12 +448,13 @@ impl EffectSemantics<'_> {
         if positions.is_empty() {
             return None;
         }
-        positions
-            .into_iter()
-            .try_fold(BTreeSet::new(), |mut result, (sources, suffix)| {
+        positions.into_iter().try_fold(
+            crate::facts::Origins::default(),
+            |mut result, (sources, suffix)| {
                 result.extend(self.project_value_origins(sources, &suffix, state, application)?);
                 Some(result)
-            })
+            },
+        )
     }
 
     pub(crate) fn projected_sources(
@@ -459,9 +462,9 @@ impl EffectSemantics<'_> {
         expr: HirExprId,
         path: &[Step],
         state: &EffectState,
-    ) -> Option<BTreeSet<super::state::LatentSource>> {
+    ) -> Option<crate::facts::Origins> {
         if self.checked_empty_store_projection(expr) {
-            return Some(BTreeSet::new());
+            return Some(crate::facts::Origins::default());
         }
         if let Some(position) = path
             .iter()
@@ -498,12 +501,12 @@ impl EffectSemantics<'_> {
             )
         {
             if !self.type_contains_flow(selected) && !self.type_has_parameters(selected) {
-                return Some(BTreeSet::new());
+                return Some(crate::facts::Origins::default());
             }
             if let Some(children) = self.value_payload_paths(selected)
                 && !children.is_empty()
             {
-                let mut origins = BTreeSet::new();
+                let mut origins = crate::facts::Origins::default();
                 let mut complete = true;
                 for suffix in children {
                     let mut child = path.to_vec();
@@ -521,7 +524,7 @@ impl EffectSemantics<'_> {
         }
         let mut pending = vec![(expr, path.to_vec())];
         let mut seen = BTreeSet::new();
-        let mut result = BTreeSet::new();
+        let mut result = crate::facts::Origins::default();
         while let Some((expr, path)) = pending.pop() {
             if !seen.insert((expr, path.clone())) {
                 continue;
