@@ -47,6 +47,23 @@ impl LibraryObjectIndex {
             .or_else(|| callable.as_method().and_then(|key| self.methods.get(key)))
             .copied()
     }
+    /// Resolve executable identities without conflating value initializers with
+    /// callables. A missing callable can be a consumer-provided spec witness.
+    pub fn checked_roots<'a>(
+        &self,
+        requirements: &'a crate::StandardLibraryRequirements,
+    ) -> Result<Option<BTreeSet<HirItemId>>, &'a str> {
+        Ok(requirements
+            .object_roots()?
+            .map(|id| self.callable(&id))
+            .chain(
+                requirements
+                    .source_value_roots
+                    .iter()
+                    .map(|key| self.declarations.get(key).copied()),
+            )
+            .collect())
+    }
     pub fn selected_modules(&self, definitions: &BTreeSet<HirItemId>) -> BTreeSet<ModuleId> {
         definitions
             .iter()

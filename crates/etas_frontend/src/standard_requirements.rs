@@ -1,7 +1,7 @@
 //! Projection of a checked revision onto the installed SDK. Imports make
 //! interfaces visible. Only value uses and checked operations select bodies.
 use crate::{CheckedProgramData, code::definition::DefinitionCatalog};
-use etas_code::{CallableId, MethodId};
+use etas_code::{CallableId, DefinitionKey, MethodId};
 use etas_hir::{HirExpr, ResolveResult, SymbolDef, SymbolId};
 use etas_std::{StdDecl, StdSymbolId};
 use etas_types::{DefaultArgument, ParameterDefaultRef, method::MethodTarget};
@@ -18,7 +18,6 @@ pub enum StandardLibraryCatalogReason {
     AgentOrTool,
     DefinitionOperation,
     Action,
-    SourceValue,
     ImplicitTarget,
 }
 
@@ -33,6 +32,9 @@ pub struct StandardLibraryRequirements {
     /// Consumer-visible calls. Generic witnesses invoked inside SDK bodies
     /// select additional objects but have no direct caller ABI.
     pub executable_roots: BTreeSet<CallableId>,
+    /// Checked initializers have no caller ABI. Resolve them against the same
+    /// declaration index as callable roots when selecting executable objects.
+    pub source_value_roots: BTreeSet<DefinitionKey>,
     pub generic_witnesses: Result<BTreeSet<MethodId>, String>,
     pub catalog_reason: Option<StandardLibraryCatalogReason>,
 }
@@ -136,6 +138,7 @@ impl StandardLibraryRequirements {
     pub fn requires_execution(&self) -> bool {
         self.catalog_reason.is_some()
             || !self.executable_roots.is_empty()
+            || !self.source_value_roots.is_empty()
             || !matches!(&self.generic_witnesses, Ok(methods) if methods.is_empty())
     }
 
@@ -229,10 +232,11 @@ impl StandardLibraryRequirements {
             referenced_symbols.insert(call.symbol);
             executable_roots.insert(call.callable.clone());
         }
-        let mut catalog_reason = Self::dynamic_catalog(types)
+        let catalog_reason = Self::dynamic_catalog(types)
             .or_else(|| (!types.definition_operations.is_empty()).then_some(DefinitionOperation))
             .or_else(|| (!types.action_calls.is_empty()).then_some(Action));
         let mut aliases = BTreeMap::new();
+        let mut source_value_roots = BTreeSet::new();
         for &symbol in &referenced_symbols {
             if let Some(binding) = registry.body_binding(symbol) {
                 aliases.insert(symbol, binding.callable.clone());
@@ -241,9 +245,9 @@ impl StandardLibraryRequirements {
             if registry
                 .symbol(symbol)
                 .is_some_and(|symbol| matches!(symbol.decl, StdDecl::Value(_)))
-                && registry.declaration_key(symbol).is_some()
+                && let Some(key) = registry.declaration_key(symbol)
             {
-                catalog_reason.get_or_insert(SourceValue);
+                source_value_roots.insert(key.clone());
             }
         }
         let mut required_methods = types.referenced_external_methods();
@@ -270,6 +274,7 @@ impl StandardLibraryRequirements {
             aliases,
             required_methods,
             executable_roots,
+            source_value_roots,
             generic_witnesses,
             catalog_reason,
         }
