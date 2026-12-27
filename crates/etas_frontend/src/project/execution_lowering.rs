@@ -494,6 +494,7 @@ impl<'p> CheckedCompilationSession<'p> {
     /// catalog is pure cache. A lazy owner that has not opened the map yet
     /// must keep its original revision available.
     pub fn release_pages(&mut self, user_indexed: bool, sdk_indexed: bool) {
+        let retained = self.page_window() / 2;
         if let std::borrow::Cow::Owned(project) = &mut self.project
             && let Some(data) = Arc::get_mut(project)
         {
@@ -511,7 +512,7 @@ impl<'p> CheckedCompilationSession<'p> {
                     }
                     &mut owner.hir
                 });
-            let limit = (self.page_window() / 2).min(self.budget.available());
+            let limit = retained.min(self.budget.available());
             data.hir.trim_body_pages(linked, limit);
         }
     }
