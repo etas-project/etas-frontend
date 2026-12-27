@@ -1,13 +1,13 @@
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard, OnceLock, Weak},
+    sync::{Arc, Mutex, MutexGuard, Weak},
 };
 
 use etas_code::{
     RevisionKey,
     definition::{DefinitionOperationError, DefinitionRef, DefinitionResource},
 };
-use etas_core::memory::{MemoryFootprint, MemoryVisitor};
+use etas_core::memory::MemoryVisitor;
 
 use super::{
     NativeAgentMethodView, NativeDefinition, NativeDefinitionError, NativeDefinitionLimits,
@@ -24,7 +24,6 @@ struct Objects {
 struct RetainedDefinitions {
     objects: Mutex<Vec<Weak<NativeDefinition>>>,
     toolchain_base: Option<crate::CheckedProgram>,
-    toolchain_bytes: OnceLock<u64>,
 }
 
 impl RetainedDefinitions {
@@ -33,20 +32,17 @@ impl RetainedDefinitions {
             return 0;
         }
         let mut memory = MemoryVisitor::default();
+        // The installed SDK can materialize more pages between registrations.
+        // Count it first in this visit so shared pages remain uncharged and
+        // private application and revision allocations are counted once.
+        let base_bytes = self.toolchain_base.as_ref().map_or(0, |base| {
+            memory.enqueue(base);
+            memory.retained_bytes()
+        });
         for object in objects {
             memory.enqueue(object);
         }
-        // This ledger already owns the installed SDK. Visiting both roots
-        // counts shared allocations once, including those reached through a
-        // specialized program. Private application and revision data remain
-        // chargeable even when they use the same source-level types.
-        let base_bytes = self.toolchain_base.as_ref().map_or(0, |base| {
-            memory.enqueue(base);
-            *self
-                .toolchain_bytes
-                .get_or_init(|| MemoryFootprint::of(base).estimated_bytes())
-        });
-        memory.finish().estimated_bytes() - base_bytes
+        memory.retained_bytes().saturating_sub(base_bytes)
     }
 }
 
@@ -164,7 +160,6 @@ impl NativeDefinitionStore {
             retained: Arc::new(RetainedDefinitions {
                 objects: Mutex::new(Vec::new()),
                 toolchain_base,
-                toolchain_bytes: OnceLock::new(),
             }),
         }
     }

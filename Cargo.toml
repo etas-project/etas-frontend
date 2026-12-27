@@ -18,7 +18,7 @@ repository = "https://github.com/etas-project/etas-frontend"
 
 [workspace.dependencies]
 etas_cache = { git = "https://github.com/etas-project/etas-core.git", version = ">=0.1.4", package = "etas_cache", default-features = false }
-etas_core = { git = "https://github.com/etas-project/etas-core.git", version = ">=0.2.2", package = "etas_core" }
+etas_core = { git = "https://github.com/etas-project/etas-core.git", version = ">=0.2.3", package = "etas_core" }
 etas_code = { git = "https://github.com/etas-project/etas-core.git", version = ">=0.6.2", package = "etas_code" }
 etas_builtin = { git = "https://github.com/etas-project/etas-core.git", version = ">=0.1.1", package = "etas_builtin" }
 etas_std = { git = "https://github.com/etas-project/etas-core.git", version = ">=0.17.2", package = "etas_std" }

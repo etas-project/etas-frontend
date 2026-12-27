@@ -386,16 +386,9 @@ impl<'revision> CheckedCompilation<'revision> {
             if Arc::strong_count(&data.type_store) == 1 {
                 Arc::make_mut(&mut data.type_store).retire_sdk_pages();
             }
-            // Checked reachability has discharged deferred targets and the
-            // descriptor and reflection phases have consumed callable proofs.
-            // Keep the item contracts, action signatures, suspension and
-            // handler facts queried by the instance validator.
-            if Arc::strong_count(&data.effects) == 1 {
-                let effects = Arc::make_mut(&mut data.effects);
-                effects.expr_effects = Default::default();
-                effects.metadata_callables = Default::default();
-                effects.metadata_call_targets = Default::default();
-            }
+            // A specialized instance may still query deferred methods and
+            // their metadata proofs. Keep the checked execution facts until
+            // the instance queue has drained.
             data.hir.prepare_lowering()
         })?;
         data.semantic_dependencies = Default::default();
