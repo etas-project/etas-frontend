@@ -325,7 +325,7 @@ impl Environment {
                         .descriptors
                         .as_ref()
                         .is_some_and(|d| Arc::ptr_eq(d, &library.descriptors))
-                        && origin.origins == library.origins
+                        && origin.origins == *library.origins
                 })?;
                 Some((
                     position,
@@ -354,7 +354,7 @@ impl Environment {
                 position,
                 crate::ProjectExternalDefinitionOriginsInput {
                     package,
-                    origins: interface.origins.clone(),
+                    origins: (*interface.origins).clone(),
                     descriptors: Some(interface.descriptors.clone()),
                 },
             );

@@ -36,9 +36,9 @@ struct Entry {
 #[derive(Serialize, Deserialize)]
 pub(super) struct RuntimeInterface {
     descriptors: Arc<etas_code::descriptor::DefinitionDescriptorSet>,
-    origins: etas_code::identity::PackageDefinitionOrigins,
+    origins: Arc<etas_code::identity::PackageDefinitionOrigins>,
     package: crate::ProjectExternalPackageInput,
-    modules: Vec<crate::ProjectExternalModuleInput>,
+    modules: Arc<Vec<crate::ProjectExternalModuleInput>>,
     // Public metadata has tagged variants with a self-describing wire format.
     metadata: Vec<u8>,
 }

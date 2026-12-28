@@ -2119,9 +2119,11 @@ pub struct StandardLibraryInterface {
     pub validation: StandardLibraryValidation,
     pub descriptors: Arc<etas_code::descriptor::DefinitionDescriptorSet>,
     pub package: ProjectExternalPackageInput,
-    pub metadata: ProjectExternalPublicMetadataInput,
-    pub modules: Vec<ProjectExternalModuleInput>,
-    pub origins: etas_code::identity::PackageDefinitionOrigins,
+    /// The checking view and the execution view share a declaration image.
+    /// Its immutable tables are independent of the checking signatures.
+    pub metadata: Arc<ProjectExternalPublicMetadataInput>,
+    pub modules: Arc<Vec<ProjectExternalModuleInput>>,
+    pub origins: Arc<etas_code::identity::PackageDefinitionOrigins>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -2271,7 +2273,7 @@ impl StandardLibraryInterface {
             .expect("toolchain package identity capacity");
         let mut identity = self.package.clone();
         identity.id = package;
-        let mut metadata = self.metadata.clone();
+        let mut metadata = (*self.metadata).clone();
         metadata.package = package;
         environment.external_packages.push(identity);
         environment.external_public_metadata.push(metadata);
@@ -2285,7 +2287,7 @@ impl StandardLibraryInterface {
             .external_definition_origins
             .push(ProjectExternalDefinitionOriginsInput {
                 package,
-                origins: self.origins.clone(),
+                origins: (*self.origins).clone(),
                 descriptors: Some(self.descriptors.clone()),
             });
         package
