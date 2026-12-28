@@ -230,6 +230,7 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
         let revision = context.effect_revision.take();
         if !context.collect_body_artifacts {
             if let Some(cache) = &mut cache {
+                let _stage = etas_utils::compiler_memory::stage("effects.cache.capture_types");
                 cache.capture_types(&context.type_body_outputs);
             }
             context.type_body_outputs = Default::default();
@@ -310,6 +311,7 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                 || (context.input.options.execution_target == crate::ExecutionTarget::Abc
                     && context.candidate.is_none()));
         let matching = Instant::now();
+        let matching_stage = etas_utils::compiler_memory::stage("effects.cache.match");
         let previous = cache.as_ref().and_then(|c| c.effects());
         let capture_revision =
             revision.is_some() || cache.as_ref().is_some_and(|c| c.writer.is_some());
@@ -331,6 +333,7 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
             key.as_ref()
                 .and_then(|key| key.restore(revision.as_deref(), None))
         };
+        drop(matching_stage);
         let mut rows_refined = private && hit.is_some();
         let mut refinements = (private && capture_revision && hit.is_none())
             .then(crate::session::effect_revision::Refinements::default);
@@ -342,6 +345,9 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
         };
         let diagnostics_before = context.diagnostics.len();
         let mut session = EffectRoundSession::default();
+        if private && capture_revision {
+            session.set_revision_encoder(crate::session::effect_revision::capture_agent);
+        }
         // Only a fresh project solve can hand off provisional task bindings.
         // Installed libraries and revision replay always need complete facts.
         if library_analysis.is_none() && context.candidate.is_none() && lookup.hit.is_none() {
@@ -464,7 +470,7 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                         }
                         if private {
                             // A provisional result is never written to disk.
-                            let _ = session.take_revision();
+                            let _ = session.take_capture();
                             lookup.capture = capture_revision && refinements.is_some();
                         }
                         if replaying {
@@ -492,7 +498,7 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                             .filter(|id| artifacts.units.iter().any(|u| u.owner() == Some(**id)))
                             .count()
                     });
-                    let saved = session.take_revision();
+                    let saved = session.take_capture();
                     session.publish(artifacts);
                     // The revision store may find matching projection metadata
                     // even when the solver ran. Only analysis replay skips work.
@@ -529,6 +535,7 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                         && context.diagnostics.len() == diagnostics_before
                         && let Some(key) = lookup.key
                     {
+                        let _stage = etas_utils::compiler_memory::stage("effects.cache.pack");
                         record = key.save(
                             revision.as_deref(),
                             first_hit.as_ref(),
@@ -568,6 +575,7 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                             save.elapsed().as_nanos() as u64;
                     }
                     if let Some(cache) = cache {
+                        let _stage = etas_utils::compiler_memory::stage("effects.cache.finish");
                         cache.finish(record);
                     }
                     if let Some(LibraryEffectAnalysisMode::Capture(capture)) = &library_analysis {

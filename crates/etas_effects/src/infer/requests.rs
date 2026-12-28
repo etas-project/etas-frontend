@@ -69,7 +69,9 @@ impl Ord for ParameterRequest {
 )]
 pub enum RequestInstantiationSummary {
     Available {
+        #[serde(with = "super::domain::revision_codec::shared")]
         actions: SharedSet<ActionRequestInstance>,
+        #[serde(with = "super::domain::revision_codec::shared")]
         parameters: SharedSet<ParameterRequest>,
     },
     Unavailable,

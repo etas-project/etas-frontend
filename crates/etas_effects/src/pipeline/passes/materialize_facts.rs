@@ -110,7 +110,7 @@ impl<'a> Pass<EffectPipelineContext<'a>> for MaterializeFactsPass {
                     && effects.facts.task_calls.is_empty()
                     && effects.facts.continuation_transfers.is_empty()
                 {
-                    saved.suspension = Some(effects.facts.suspension.clone());
+                    saved.set_suspension(effects.facts.suspension.clone());
                 }
                 context.effects = Some(effects);
             }

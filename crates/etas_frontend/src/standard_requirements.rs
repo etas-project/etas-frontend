@@ -302,6 +302,40 @@ impl StandardLibraryRequirements {
         }
     }
 
+    // ABC can freeze only declaration-backed reflections. An immutable local
+    // initialized directly from a source flow has no possible SDK target.
+    // Keep the reflection itself and the complete caller catalog: lowering
+    // decides reachability and reports RuntimeRevisionRequired at the same site.
+    fn closed_local_reflections(program: &CheckedProgramData) -> bool {
+        use etas_hir::{HirItem, HirStmt};
+        use etas_types::CheckedReflectionTarget;
+        let types = &program.types;
+        if program.compile_options.execution_target != crate::ExecutionTarget::Abc
+            || !types.agent_inferences.is_empty()
+            || !types.std_intrinsic_calls.is_empty()
+            || !types.action_calls.is_empty()
+            || !types.definition_operations.is_empty()
+            || types.reflections.is_empty()
+        {
+            return false;
+        }
+        let hir = &program.hir;
+        types.reflections.values().all(|fact| {
+            let CheckedReflectionTarget::CallableValue { binding, .. } = fact.target else {
+                return false;
+            };
+            let Some(SymbolDef::Local { binding: statement, initializer: Some(value), .. }) =
+                hir.symbols.get(binding).map(|s| &s.def) else { return false };
+            if !matches!(hir.stmts.get(*statement), Some(HirStmt::Let { value: expr, .. }) if expr == value) {
+                return false;
+            }
+            let Some(HirExpr::Path(path)) = hir.exprs.get(*value) else { return false };
+            let ResolveResult::Resolved(symbol) = path.resolution else { return false };
+            let Some(SymbolDef::Item { item }) = hir.symbols.get(symbol).map(|s| &s.def) else { return false };
+            matches!(hir.items.get(*item), Some(HirItem::Flow(flow)) if flow.symbol == symbol && flow.body.as_block().is_some())
+        })
+    }
+
     fn finish(mut self, program: &CheckedProgramData) -> Self {
         let types = &program.types;
         // Model steps reconstruct provider data through the source Map adapter.
@@ -317,6 +351,14 @@ impl StandardLibraryRequirements {
                     .insert(CallableId::method(method.clone()));
                 self.required_methods.insert(method);
             }
+        }
+        if self.catalog_reason == Some(StandardLibraryCatalogReason::Reflection)
+            && self.executable_roots.is_empty()
+            && self.source_value_roots.is_empty()
+            && matches!(&self.generic_witnesses, Ok(methods) if methods.is_empty())
+            && Self::closed_local_reflections(program)
+        {
+            self.catalog_reason = None;
         }
         if !self.requires_execution() && Self::has_implicit_target(program) {
             self.catalog_reason = Some(StandardLibraryCatalogReason::ImplicitTarget);

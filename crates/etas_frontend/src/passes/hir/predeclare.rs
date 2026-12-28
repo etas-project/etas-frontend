@@ -7,15 +7,28 @@ use etas_utils::{
 };
 
 use crate::passes::artifacts::{
-    MODULE_CATALOG, MODULE_INDEX, MODULE_TOPO_ORDER, PARSED_SOURCE_SET,
-    PREDECLARED_PROJECT_SYMBOLS, RESOLVED_IMPORTS, UNIT_TREE, VALIDATED_EXTERNAL_ENVIRONMENT,
+    COMPACT_SOURCE_DECLARATIONS, MODULE_CATALOG, MODULE_INDEX, MODULE_TOPO_ORDER,
+    PARSED_SOURCE_SET, PENDING_MODULE_SYNTAX, PREDECLARED_PROJECT_SYMBOLS, RESOLVED_IMPORTS,
+    UNIT_TREE, VALIDATED_EXTERNAL_ENVIRONMENT,
 };
 use crate::project::ProjectHirLoweringState;
 use crate::{AstItemKind, ImportTarget, ProjectContext};
 
 use super::common::parsed_by_source;
 
-pub struct PredeclareProjectSymbolsPass;
+pub struct PredeclareProjectSymbolsPass {
+    pub(crate) compact: bool,
+}
+
+impl PredeclareProjectSymbolsPass {
+    fn outputs(&self) -> ArtifactSet {
+        let mut outputs = ArtifactSet::from([PREDECLARED_PROJECT_SYMBOLS, PENDING_MODULE_SYNTAX]);
+        if self.compact {
+            outputs.insert(COMPACT_SOURCE_DECLARATIONS);
+        }
+        outputs
+    }
+}
 
 impl Pass<ProjectContext> for PredeclareProjectSymbolsPass {
     fn descriptor(&self) -> PassDescriptor {
@@ -29,14 +42,14 @@ impl Pass<ProjectContext> for PredeclareProjectSymbolsPass {
                 RESOLVED_IMPORTS,
                 VALIDATED_EXTERNAL_ENVIRONMENT,
             ]))
-            .produces(ArtifactSet::one(PREDECLARED_PROJECT_SYMBOLS))
+            .produces(self.outputs())
     }
 
     fn run(
         &mut self,
         context: &mut ProjectContext,
         _pass_context: &PassContext<ProjectContext>,
-        _manager: &mut PassManager<ProjectContext>,
+        manager: &mut PassManager<ProjectContext>,
     ) -> PassResult {
         let modules = context.modules.as_ref().expect("module index should exist");
         let topo_order = context
@@ -175,7 +188,7 @@ impl Pass<ProjectContext> for PredeclareProjectSymbolsPass {
             .iter()
             .map(|(part_id, part)| (part_id, parsed_by_source[&part.source].parse.clone()))
             .collect();
-        if context.for_fir && context.candidate.is_none() {
+        if self.compact {
             if let Some(cache) = &mut context.fir_cache {
                 cache.capture_sources(&context.parsed_sources);
             }
@@ -195,9 +208,15 @@ impl Pass<ProjectContext> for PredeclareProjectSymbolsPass {
             item_bindings: Default::default(),
             total_parts: modules.parts.len(),
         });
-        PassResult::changed(
-            PreservedArtifacts::All,
-            ArtifactSet::one(PREDECLARED_PROJECT_SYMBOLS),
-        )
+        let preserved = if self.compact {
+            PreservedArtifacts::Some(
+                manager
+                    .available_artifacts()
+                    .difference(&ArtifactSet::one(PARSED_SOURCE_SET)),
+            )
+        } else {
+            PreservedArtifacts::All
+        };
+        PassResult::changed(preserved, self.outputs())
     }
 }

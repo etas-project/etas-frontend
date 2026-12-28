@@ -21,6 +21,24 @@ pub struct RevisionAnalysis {
     edges: Vec<(EffectUnit, EffectUnit)>,
 }
 
+type Suspension = std::collections::BTreeMap<EffectUnit, crate::suspension::SuspensionSummary>;
+
+/// A disk writer borrows the newly solved inputs once, before materialization.
+/// The validated suspension projection becomes available later in the round.
+pub enum RevisionCapture {
+    Native(Box<RevisionAnalysis>),
+    Encoded(Vec<u8>, Option<Suspension>),
+}
+
+impl RevisionCapture {
+    pub(super) fn set_suspension(&mut self, suspension: Suspension) {
+        match self {
+            Self::Native(revision) => revision.suspension = Some(suspension),
+            Self::Encoded(_, slot) => *slot = Some(suspension),
+        }
+    }
+}
+
 type ResultGraph = (EffectAnalysisOutput, CallGraph<EffectUnit>);
 
 impl RevisionAnalysis {
@@ -29,7 +47,8 @@ impl RevisionAnalysis {
         barriers: BTreeSet<HirItemId>,
         output: &mut EffectAnalysisOutput,
         graph: &CallGraph<EffectUnit>,
-    ) -> Self {
+        encoder: Option<fn(&Self) -> Option<Vec<u8>>>,
+    ) -> Option<RevisionCapture> {
         let edges = graph
             .units()
             .into_iter()
@@ -40,18 +59,17 @@ impl RevisionAnalysis {
             })
             .collect();
         let graphs = std::mem::take(&mut output.inputs.external_descriptor_graphs);
-        let summaries = std::mem::take(&mut output.summaries);
-        let mut analysis = output.clone();
-        output.inputs.external_descriptor_graphs = graphs;
-        output.summaries = summaries;
         // Unit inputs already contain all final summaries on successful rounds.
-        if !output
+        let summaries = output
             .summaries
             .iter()
-            .all(|(u, v)| analysis.inputs.unit_effects.get(u) == Some(v))
-        {
-            analysis.summaries = output.summaries.clone();
-        }
+            .all(|(u, v)| output.inputs.unit_effects.get(u) == Some(v))
+            .then(|| std::mem::take(&mut output.summaries));
+        let analysis = if encoder.is_some() {
+            std::mem::take(output)
+        } else {
+            output.clone()
+        };
         let equation_types = snapshots
             .equation_types
             .lock()
@@ -59,14 +77,30 @@ impl RevisionAnalysis {
             .iter()
             .map(|&id| (id, id.0))
             .collect();
-        Self {
+        let revision = Self {
             analysis,
             suspension: None,
             edges,
             barriers,
             opaque_equations: snapshots.opaque_equations(),
             equation_types,
+        };
+        let saved = if let Some(encode) = encoder {
+            let bytes = encode(&revision);
+            *output = revision.analysis;
+            bytes.map(|bytes| RevisionCapture::Encoded(bytes, None))
+        } else {
+            Some(RevisionCapture::Native(Box::new(revision)))
+        };
+        output.inputs.external_descriptor_graphs = graphs;
+        if let Some(summaries) = summaries {
+            output.summaries = summaries;
         }
+        saved
+    }
+
+    pub fn restore_suspension(&mut self, suspension: Option<Suspension>) {
+        self.suspension = suspension;
     }
 
     /// Frame identities for lexical calls are stable under relocation.
@@ -151,6 +185,15 @@ impl EffectRoundSession {
         &self.transferred
     }
     pub fn take_revision(&mut self) -> Option<RevisionAnalysis> {
+        match self.saved.take()? {
+            RevisionCapture::Native(revision) => Some(*revision),
+            RevisionCapture::Encoded(..) => None,
+        }
+    }
+    pub fn set_revision_encoder(&mut self, encoder: fn(&RevisionAnalysis) -> Option<Vec<u8>>) {
+        self.revision_encoder = Some(encoder);
+    }
+    pub fn take_capture(&mut self) -> Option<RevisionCapture> {
         self.saved.take()
     }
 }
@@ -456,12 +499,13 @@ pub(super) fn solve<'a>(
         && solved.0.diagnostics.is_empty()
     {
         let started = std::time::Instant::now();
-        session.saved = Some(RevisionAnalysis::capture(
+        session.saved = RevisionAnalysis::capture(
             &snapshots,
             std::mem::take(&mut session.revision_barriers),
             &mut solved.0,
             &solved.1,
-        ));
+            session.revision_encoder,
+        );
         session.current.revision_save_ns += started.elapsed().as_nanos() as u64;
     }
     Ok(solved)

@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use etas_effects::{
-    infer::domain::{revision_codec::with_receiver_origins, trace_codec::TraceCodecScope},
-    pipeline::RevisionAnalysis,
+    infer::domain::{revision_codec::with_shared_rows, trace_codec::TraceCodecScope},
+    pipeline::{RevisionAnalysis, RevisionCapture},
 };
 use etas_hir::HirExprId;
 use etas_types::{
@@ -14,7 +14,7 @@ use etas_types::{
 };
 use serde::{Deserialize, Serialize};
 
-use super::{EFFECT_BUDGET, EffectRecord, NodeFacts, ProjectContext, encode};
+use super::{EFFECT_BUDGET, EffectRecord, ProjectContext, pages};
 
 #[derive(Default, Serialize, Deserialize)]
 pub(crate) struct Refinements(Vec<Step>);
@@ -50,6 +50,7 @@ impl Refinements {
     }
 
     pub fn apply(self, context: &mut ProjectContext) -> Option<()> {
+        let _stage = etas_utils::compiler_memory::stage("effects.cache.refine_tasks");
         let hir = &context.hir.as_ref()?.hir;
         let mut types = context.types.clone()?;
         for step in self.0 {
@@ -72,42 +73,35 @@ impl Refinements {
     }
 }
 
-// Cap both the on-disk record and the temporary decode buffer. Oversized
-// revisions may still reuse the independent parse and body layers.
-const EXPANDED: usize = 64 << 20;
-
-pub(super) fn pack(
-    analysis: RevisionAnalysis,
-    nodes: NodeFacts,
-    refinements: Refinements,
-) -> Option<Vec<u8>> {
-    let bytes = with_receiver_origins(|| encode((analysis, nodes, refinements), EXPANDED))?;
-    let capacity = zstd::zstd_safe::compress_bound(bytes.len()).min(EFFECT_BUDGET);
-    let mut compressed = Vec::with_capacity(capacity);
-    zstd::bulk::Compressor::new(3)
-        .ok()?
-        .compress_to_buffer(&bytes, &mut compressed)
-        .ok()?;
-    Some(compressed)
+pub(crate) fn capture_agent(analysis: &RevisionAnalysis) -> Option<Vec<u8>> {
+    let _stage = etas_utils::compiler_memory::stage("effects.cache.pack_analysis");
+    let _trace = TraceCodecScope::enter();
+    with_shared_rows(|| pages::append(Vec::with_capacity(EFFECT_BUDGET), analysis))
 }
 
-pub(super) fn unpack(
-    record: EffectRecord<'_>,
-) -> Option<(RevisionAnalysis, NodeFacts, Refinements)> {
+pub(super) fn pack(capture: RevisionCapture, refinements: Refinements) -> Option<Vec<u8>> {
+    let RevisionCapture::Encoded(bytes, suspension) = capture else {
+        return None;
+    };
+    // Complete the transaction only after the ordinary task row checks.
+    let split = bytes.len() as u32;
+    let mut bytes = pages::append(bytes, (suspension, refinements))?;
+    if bytes.len() > EFFECT_BUDGET - 4 {
+        return None;
+    }
+    bytes.extend_from_slice(&split.to_le_bytes());
+    Some(bytes)
+}
+
+pub(super) fn unpack(record: EffectRecord<'_>) -> Option<(RevisionAnalysis, Refinements)> {
     record.decode_agent_facts(|bytes| {
-        let size = zstd::zstd_safe::get_frame_content_size(bytes).ok()??;
-        let capacity = usize::try_from(size).ok()?.min(EXPANDED);
-        let bytes = zstd::bulk::decompress(bytes, capacity).ok()?;
-        // Bincode charges for decoded primitives as well as their short
-        // varint representation. Keep this allowance local to Agent facts.
+        let (bytes, split) = bytes.split_at_checked(bytes.len().checked_sub(4)?)?;
+        let (analysis, tail) =
+            bytes.split_at_checked(u32::from_le_bytes(split.try_into().ok()?) as usize)?;
+        let (suspension, refinements) = pages::decode(tail)?;
         let _trace = TraceCodecScope::enter();
-        let (value, used) = with_receiver_origins(|| {
-            bincode::serde::borrow_decode_from_slice(
-                &bytes,
-                bincode::config::standard().with_limit::<{ 2 * EXPANDED }>(),
-            )
-        })
-        .ok()?;
-        (used == bytes.len()).then_some(value)
+        let mut revision: RevisionAnalysis = with_shared_rows(|| pages::decode(analysis))?;
+        revision.restore_suspension(suspension);
+        Some((revision, refinements))
     })
 }

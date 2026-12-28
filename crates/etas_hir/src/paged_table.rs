@@ -116,7 +116,7 @@ impl<T, const PAGE: usize> PagedTable<T, PAGE> {
                 let frequency = &mut loads.frequency[*slot];
                 if std::mem::take(state.touched[*slot].get_mut()) {
                     *frequency = (*frequency + 1).min((sweep.bins.len() - 1) as u8);
-                    if *frequency >= 2 {
+                    if *frequency >= 2 && !lease.transient() {
                         sweep.bins[*frequency as usize] += lease.bytes();
                     }
                 } else {
@@ -132,7 +132,7 @@ impl<T, const PAGE: usize> PagedTable<T, PAGE> {
         loads.active.retain(|(slot, lease)| {
             let frequency = &mut loads.frequency[*slot];
             let allowance = &mut sweep.bins[*frequency as usize];
-            if *allowance >= lease.bytes() {
+            if !lease.transient() && *allowance >= lease.bytes() {
                 *allowance -= lease.bytes();
                 return true;
             }
@@ -278,6 +278,15 @@ impl<T: DeserializeOwned, const PAGE: usize> PagedTable<T, PAGE> {
         }
         page.decoded
             .get_or_init(|| {
+                // Reserve the maximum fixed row storage and an estimate of
+                // the variable operands before either codec allocates.
+                let raw = page.raw_len as usize;
+                let payload = if raw == 0 { page.data.0.len() } else { raw };
+                let lease = self.resident.as_ref().map(|state| {
+                    state
+                        .budget
+                        .reserve_page(PAGE * size_of::<T>() + payload + raw)
+                });
                 let values = if self.resident.is_some() && page.raw_len != 0 {
                     BODY_DECODER.with(|cell| {
                         let mut decoder = cell.take().unwrap_or_default();
@@ -290,16 +299,14 @@ impl<T: DeserializeOwned, const PAGE: usize> PagedTable<T, PAGE> {
                 } else {
                     page.decode::<PAGE>(&mut PageDecoder::default())?
                 };
-                if let Some(state) = self.resident.as_deref() {
-                    // Include the node records and an estimate for their variable
-                    // operands. Only the winner of the once-cell charges this page.
-                    let bytes = std::mem::size_of_val(&*values)
-                        + if page.raw_len == 0 {
-                            page.data.0.len()
-                        } else {
-                            page.raw_len as usize
-                        };
-                    let lease = state.budget.reserve_batch(bytes, 1);
+                if let (Some(state), Some(mut lease)) = (self.resident.as_deref(), lease) {
+                    let capacity = std::mem::size_of_val(&*values);
+                    let bytes = capacity + payload;
+                    // Release decoder scratch and unused rows in the tail page.
+                    lease.reconcile(bytes);
+                    state
+                        .budget
+                        .record_decoded_page(page.data.0.len(), capacity, bytes);
                     let mut loads = state.loads.lock().unwrap();
                     if loads.frequency[index] != 0 {
                         state.budget.record_reload(bytes);

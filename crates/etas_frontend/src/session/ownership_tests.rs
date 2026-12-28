@@ -779,3 +779,39 @@ fn editing_an_impl_signature_rechecks_its_callers_on_the_matching_receiver() {
         &clean.check(project, CheckRequest::full_project()).unwrap(),
     );
 }
+
+#[test]
+fn lowering_query_releases_the_body_page_before_the_next_instance() {
+    use crate::{CheckedCompilation, CheckedCompilationSession};
+    use std::borrow::Cow;
+
+    let input = ProjectInput::single_source(SourceInput::anonymous(SOURCE));
+    let program = FrontendSession::new()
+        .check_entry_for_fir(input, false)
+        .unwrap()
+        .output
+        .checked
+        .unwrap();
+    etas_utils::CompilerExecutor::with_memory_budget(1, 1024).scope(|| {
+        let program = CheckedCompilation::prepare_owned(program).unwrap();
+        let mut session = CheckedCompilationSession::new(Cow::Owned(program));
+        let first = {
+            let view = session.view(false).unwrap();
+            let hir = &view.program().hir;
+            let (id, expr) = hir.exprs.iter().next().unwrap();
+            let _ = view.at(id).unwrap();
+            assert!(hir.body_page_bytes() > 0);
+            (id, expr.clone())
+        };
+        assert!(session.needs_release());
+        session.release_pages(true, false);
+        let view = session.view(false).unwrap();
+        let hir = &view.program().hir;
+        assert_eq!(hir.body_page_bytes(), 0);
+        let encode = |expr: &etas_hir::HirExpr| {
+            bincode::serde::encode_to_vec(expr, bincode::config::standard()).unwrap()
+        };
+        assert_eq!(encode(&hir.exprs[first.0]), encode(&first.1));
+        assert!(hir.body_page_bytes() > 0);
+    });
+}

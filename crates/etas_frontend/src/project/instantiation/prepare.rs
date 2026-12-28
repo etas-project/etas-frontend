@@ -383,6 +383,9 @@ pub(crate) fn prepare_from_targets(
                 ),
             });
         }
+        // No substitution from the previous instance can still borrow a
+        // type here. Keep the same slots and checked interning index.
+        interner.trim_sdk_pages();
         let owner = instance.owner;
         (|| -> Result<(), InstantiationError> {
             let template = signature(&types.facts, instance.owner);
@@ -741,6 +744,7 @@ pub(crate) fn prepare_from_targets(
             other => other,
         })?;
     }
+    interner.trim_sdk_pages();
     // Preserve the checked arena and its requirement proofs if preparation
     // only interned existing layouts. Identity includes nominal and binder keys.
     let store = if types.store.len() == interner.store().len()

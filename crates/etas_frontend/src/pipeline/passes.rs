@@ -34,12 +34,13 @@ use crate::{
 
 #[cfg(test)]
 pub fn project_pipeline(plan: &crate::optimization::OptimizationPlan) -> Pipeline<ProjectContext> {
-    project_pipeline_for_source_build(plan, false)
+    project_pipeline_for_source_build(plan, false, false)
 }
 
 pub(super) fn project_pipeline_for_source_build(
     plan: &crate::optimization::OptimizationPlan,
     source_build: bool,
+    compact: bool,
 ) -> Pipeline<ProjectContext> {
     Pipeline::new("frontend.check_project")
         .group(
@@ -57,7 +58,7 @@ pub(super) fn project_pipeline_for_source_build(
                     Pipeline::new("frontend.standard_library_source").pass(ParseSourceFilePass),
                 ),
         )
-        .group(semantic_pipeline(false, source_build, plan))
+        .group(semantic_pipeline(false, source_build, compact, plan))
         .pass(BuildCheckedProjectPass)
 }
 
@@ -67,7 +68,7 @@ pub(crate) fn candidate_body_pipeline(
     Pipeline::new("frontend.check_candidate_body")
         .pass(crate::code::pipeline::passes::FreezeDefinitionEnvironmentPass)
         .pass(crate::code::pipeline::passes::ParseCandidateDependencySourcesPass)
-        .group(semantic_pipeline(true, false, plan))
+        .group(semantic_pipeline(true, false, false, plan))
         .pass(BuildCheckedProjectPass)
         .pass(crate::code::pipeline::passes::MaterializeCandidateInvocationTypesPass)
         .pass(crate::code::pipeline::passes::BuildDefinitionDescriptorsPass)
@@ -78,6 +79,7 @@ pub(crate) fn candidate_body_pipeline(
 fn semantic_pipeline(
     candidate: bool,
     source_build: bool,
+    compact: bool,
     plan: &crate::optimization::OptimizationPlan,
 ) -> Pipeline<ProjectContext> {
     let mut pipeline = Pipeline::new("frontend.project_semantics")
@@ -91,7 +93,7 @@ fn semantic_pipeline(
         .pass(DetectImportCyclesPass)
         .pass(ComputeModuleTopoOrderPass)
         .pass(ComputeAffectedModulesPass)
-        .pass(PredeclareProjectSymbolsPass);
+        .pass(PredeclareProjectSymbolsPass { compact });
     if candidate {
         pipeline.push_pass(crate::code::pipeline::passes::ApplyCandidateBodyOverlaysPass);
     }
@@ -117,7 +119,7 @@ fn semantic_pipeline(
         .pass(ValidateTopLevelLetPass)
         .pass(ValidateItemAnnotationsPass)
         .pass(InferCallableOutputsPass)
-        .pass(RetainDefinitionSourcesPass)
+        .pass(RetainDefinitionSourcesPass { compact })
         .pass(ComputeDefinitionAnalysisReachabilityPass)
         .pass(PrepareBodyTypeEnvironmentPass)
         .pass(PrepareEffectRegistryPass)

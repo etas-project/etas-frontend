@@ -6,9 +6,9 @@ use crate::{
         identity::{DefinitionOrigins, SourceDeclaration, standard_package_key},
     },
     passes::artifacts::{
-        CALLABLE_OUTPUT_FACTS, DEFINITION_SOURCES, HIR_OUTPUT, MODULE_CATALOG, MODULE_INDEX,
-        PARSED_SOURCE_SET, RESOLVED_IMPORTS, SOURCE_SET, VALIDATED_EXTERNAL_ENVIRONMENT,
-        global_with_diagnostics,
+        CALLABLE_OUTPUT_FACTS, COMPACT_SOURCE_DECLARATIONS, DEFINITION_SOURCES, HIR_OUTPUT,
+        MODULE_CATALOG, MODULE_INDEX, PARSED_SOURCE_SET, RESOLVED_IMPORTS, SOURCE_SET,
+        VALIDATED_EXTERNAL_ENVIRONMENT, global_with_diagnostics,
     },
 };
 use etas_core::{Diagnostic, SourceId, Span, TextRange, TextSize, TypeDiagnosticCode};
@@ -18,14 +18,20 @@ use etas_utils::{
 };
 use std::sync::Arc;
 
-pub struct RetainDefinitionSourcesPass;
+pub struct RetainDefinitionSourcesPass {
+    pub(crate) compact: bool,
+}
 
 impl Pass<ProjectContext> for RetainDefinitionSourcesPass {
     fn descriptor(&self) -> PassDescriptor {
         PassDescriptor::new("RetainDefinitionSourcesPass", PassKind::Analysis)
             .requires(ArtifactSet::from([
                 HIR_OUTPUT,
-                PARSED_SOURCE_SET,
+                if self.compact {
+                    COMPACT_SOURCE_DECLARATIONS
+                } else {
+                    PARSED_SOURCE_SET
+                },
                 MODULE_INDEX,
                 SOURCE_SET,
                 VALIDATED_EXTERNAL_ENVIRONMENT,
@@ -40,7 +46,7 @@ impl Pass<ProjectContext> for RetainDefinitionSourcesPass {
         &mut self,
         context: &mut ProjectContext,
         _: &PassContext<ProjectContext>,
-        _: &mut PassManager<ProjectContext>,
+        manager: &mut PassManager<ProjectContext>,
     ) -> PassResult {
         if context.diagnostics.iter().any(|diagnostic| {
             diagnostic.severity == etas_core::Severity::Error
@@ -69,8 +75,11 @@ impl Pass<ProjectContext> for RetainDefinitionSourcesPass {
             );
         };
         let declarations;
-        let declarations = if let Some(declarations) = context.fir_source_declarations.as_deref() {
-            declarations
+        let declarations = if self.compact {
+            context
+                .fir_source_declarations
+                .as_deref()
+                .expect("declared compact sources")
         } else {
             declarations = SourceDeclaration::capture(&context.parsed_sources);
             &declarations
@@ -170,9 +179,15 @@ impl Pass<ProjectContext> for RetainDefinitionSourcesPass {
                 ));
             }
         }
-        PassResult::changed(
-            PreservedArtifacts::All,
-            ArtifactSet::one(DEFINITION_SOURCES),
-        )
+        let preserved = if self.compact && context.fir_source_declarations.is_none() {
+            PreservedArtifacts::Some(
+                manager
+                    .available_artifacts()
+                    .difference(&ArtifactSet::one(COMPACT_SOURCE_DECLARATIONS)),
+            )
+        } else {
+            PreservedArtifacts::All
+        };
+        PassResult::changed(preserved, ArtifactSet::one(DEFINITION_SOURCES))
     }
 }

@@ -1,6 +1,8 @@
 mod adapters;
 mod passes;
 mod scheduler;
+#[cfg(test)]
+mod source_artifacts;
 
 pub(crate) use passes::candidate_body_pipeline;
 #[cfg(test)]

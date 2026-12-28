@@ -112,7 +112,7 @@ pub(crate) fn run_controlled_check_pipeline(
         context.input.options.standard_library_mode == crate::StandardLibraryMode::SourceBootstrap;
     run_controlled_context_pipeline(
         context,
-        project_pipeline_for_source_build(&optimization_plan, source_build),
+        project_pipeline_for_source_build(&optimization_plan, source_build, for_fir),
         collect_timing,
         memory_probe,
         control,

@@ -298,8 +298,35 @@ pub struct CheckedCompilation<'revision> {
 }
 
 impl<'revision> CheckedCompilation<'revision> {
-    pub fn program(&self) -> &'revision CheckedProgram {
+    /// The view cannot be cloned into a new strong reference to the revision.
+    pub fn program(&self) -> &'revision CheckedProgramData {
         self.inputs.program
+    }
+
+    pub fn application_stats(&self) -> CheckedApplicationStats {
+        self.inputs.application_stats()
+    }
+
+    pub fn owner_bindings_ref(&self, owner: HirItemId) -> &[CheckedExecutionBindings] {
+        self.inputs.owner_bindings_ref(owner)
+    }
+
+    pub fn at(&self, site: HirExprId) -> Result<Vec<CheckedExecutionBindings>, String> {
+        self.inputs.at(site)
+    }
+
+    pub fn at_for_application(
+        &self,
+        site: HirExprId,
+        key: Option<CheckedExecutionBindings>,
+    ) -> Result<Vec<CheckedExecutionBindings>, String> {
+        self.inputs.at_for_application(site, key)
+    }
+
+    /// Resolve callable IDs without exporting a catalog that owns this revision.
+    pub fn definition_owners(&self) -> Result<crate::code::definition::DefinitionOwners, String> {
+        crate::code::definition::DefinitionCatalog::for_execution(self.inputs.program)
+            .map(|catalog| catalog.into_owners())
     }
 
     /// FIR needs the verdict, not a callable permit. Memoize the verdict
@@ -323,7 +350,8 @@ impl<'revision> CheckedCompilation<'revision> {
             .verified
             .get_or_init(|| {
                 index.validations.fetch_add(1, Ordering::Relaxed);
-                self.program()
+                self.inputs
+                    .program
                     .checked_callable_application_with_owner_bindings(
                         owner,
                         &key.types,
@@ -394,13 +422,6 @@ impl<'revision> CheckedCompilation<'revision> {
         data.semantic_dependencies = Default::default();
         data.cpu_parallel = Default::default();
         Ok(())
-    }
-}
-
-impl<'revision> std::ops::Deref for CheckedCompilation<'revision> {
-    type Target = ExecutionLoweringInputs<&'revision CheckedProgram>;
-    fn deref(&self) -> &Self::Target {
-        &self.inputs
     }
 }
 
@@ -487,7 +508,11 @@ impl<'p> CheckedCompilationSession<'p> {
                 .as_ref()
                 .filter(|sdk| Arc::strong_count(sdk) == 1 && Arc::strong_count(&sdk.program) == 1)
                 .map_or(0, |sdk| sdk.program.hir.body_page_bytes());
-        bytes > 0 && (bytes >= self.page_window() || self.budget.available() == 0)
+        (bytes > 0 && (bytes >= self.page_window() || self.budget.available() == 0))
+            || p.type_store.sdk_pages_under_pressure()
+            || p.standard_library
+                .as_ref()
+                .is_some_and(|lib| lib.program.type_store.sdk_pages_under_pressure())
     }
 
     /// Once the queue has copied the callable-to-item map, its original
@@ -495,12 +520,18 @@ impl<'p> CheckedCompilationSession<'p> {
     /// must keep its original revision available.
     pub fn release_pages(&mut self, user_indexed: bool, sdk_indexed: bool) {
         let retained = self.page_window() / 2;
+        let retire = |store: &mut Arc<etas_types::TypeStore>| {
+            if store.sdk_pages_under_pressure() && Arc::strong_count(store) == 1 {
+                Arc::make_mut(store).retire_sdk_pages();
+            }
+        };
         if let std::borrow::Cow::Owned(project) = &mut self.project
             && let Some(data) = Arc::get_mut(project)
         {
             if user_indexed && data.definition_catalog_cache.has_entries() {
                 data.definition_catalog_cache = Default::default();
             }
+            retire(&mut data.type_store);
             let linked = data
                 .standard_library
                 .as_mut()
@@ -510,6 +541,7 @@ impl<'p> CheckedCompilationSession<'p> {
                     if sdk_indexed && owner.definition_catalog_cache.has_entries() {
                         owner.definition_catalog_cache = Default::default();
                     }
+                    retire(&mut owner.type_store);
                     &mut owner.hir
                 });
             let limit = retained.min(self.budget.available());

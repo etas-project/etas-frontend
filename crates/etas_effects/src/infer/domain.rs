@@ -14,7 +14,7 @@ pub mod trace_codec;
     Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, etas_core::RetainedSize,
 )]
 pub struct EffectSummary {
-    #[serde(default)]
+    #[serde(default, with = "revision_codec::shared")]
     pub default_behavior: Option<std::sync::Arc<super::DefaultBehavior>>,
     pub handler_requests: super::RequestInstantiationSummary,
     #[serde(default)]

@@ -464,6 +464,9 @@ impl StandardLibrary {
             })
             .collect();
         let mut interner = TypeInterner::from_checked_store(&base_program.type_store);
+        // The catalog's borrowed descriptor graph has been reduced to IDs.
+        // Do not pin the following relocation faults in a shared SDK arena.
+        interner.trim_sdk_pages();
         correspondence
             .reserve_parameters(&source, &reachable, &mut interner, &budget)
             .map_err(|e| relocation_error("consumer binder relocation", &consumer.type_store, e))?;
@@ -506,6 +509,7 @@ impl StandardLibrary {
         )
         .map_err(|e| relocation_error("consumer into std", &consumer.type_store, e))?;
         let mut interner = foreign.interner;
+        interner.trim_sdk_pages();
         let declarations = foreign.declarations;
         let mut foreign_type_bindings = base_program
             .foreign_type_bindings
@@ -683,6 +687,7 @@ impl StandardLibrary {
                     .collect::<Vec<_>>(),
             );
         }
+        interner.trim_sdk_pages();
         let spec_facts = spec_plan
             .materialize(crate::code::definition::SpecMaterializationInput {
                 source: &consumer.type_store,

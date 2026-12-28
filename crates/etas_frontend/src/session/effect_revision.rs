@@ -5,7 +5,10 @@
 use std::collections::{BTreeSet, HashMap};
 use std::sync::{Arc, OnceLock};
 
-use etas_effects::{EffectSummary, pipeline::RevisionAnalysis};
+use etas_effects::{
+    EffectSummary,
+    pipeline::{RevisionAnalysis, RevisionCapture},
+};
 use etas_hir::{HirExpr, HirItemId, HirLiteral, HirStmt};
 use etas_hir::{HirExprId, RevisionRelocation};
 use serde::{Deserialize, Serialize};
@@ -16,7 +19,8 @@ use super::fir_cache::{
 use crate::{CheckScope, ProjectContext};
 
 mod agents;
-pub(crate) use agents::Refinements;
+mod pages;
+pub(crate) use agents::{Refinements, capture_agent};
 
 type Digest = [u8; 32];
 
@@ -548,17 +552,19 @@ impl Key {
             has_agents: self.has_agents,
         };
         let (mut hit, map) = self.compare(&key)?;
-        let (mut analysis, nodes): (RevisionAnalysis, NodeFacts) = if self.has_agents {
+        let analysis = if self.has_agents {
             if !hit.unchanged() {
                 return None;
             }
-            let (analysis, nodes, refinements) = agents::unpack(record)?;
+            let (analysis, refinements) = agents::unpack(record)?;
             hit.refinements = Some(refinements);
-            (analysis, nodes)
+            analysis
         } else {
-            self.types.scope(|| map.decode(|| record.decode_facts()))?
+            let (mut analysis, nodes): (RevisionAnalysis, NodeFacts) =
+                self.types.scope(|| map.decode(|| record.decode_facts()))?;
+            nodes.restore(&mut analysis)?;
+            analysis
         };
-        nodes.restore(&mut analysis)?;
         hit.analysis = Some(analysis);
         hit.validate()
     }
@@ -567,7 +573,7 @@ impl Key {
         self,
         session: Option<&Session>,
         reuse: Option<&Match>,
-        analysis: Option<RevisionAnalysis>,
+        capture: Option<RevisionCapture>,
         verified: Option<Verified>,
         refinements: Option<Refinements>,
     ) -> Option<EffectUpdate> {
@@ -576,7 +582,10 @@ impl Key {
             let analysis = if unchanged {
                 session.previous.as_ref()?.analysis.clone()
             } else {
-                Arc::new(analysis?)
+                let RevisionCapture::Native(analysis) = capture? else {
+                    return None;
+                };
+                Arc::from(analysis)
             };
             let _ = session.next.set(Revision {
                 key: self,
@@ -597,15 +606,17 @@ impl Key {
         let positions = (!unchanged).then_some(self.positions);
         let facts = if unchanged {
             None
+        } else if self.has_agents {
+            Some(agents::pack(capture?, refinements?)?)
         } else {
-            let mut analysis = analysis?;
+            let RevisionCapture::Native(mut analysis) = capture? else {
+                return None;
+            };
             let nodes = NodeFacts::extract(&mut analysis);
-            Some(if self.has_agents {
-                agents::pack(analysis, nodes, refinements?)?
-            } else {
+            Some(
                 self.types
-                    .scope(|| encode((analysis, nodes), EFFECT_BUDGET - key.len()))?
-            })
+                    .scope(|| encode((analysis, nodes), EFFECT_BUDGET - key.len()))?,
+            )
         };
         Some(EffectUpdate {
             key,
@@ -667,6 +678,7 @@ impl NodeFacts {
                 })
                 .collect()
         }
+        let _stage = etas_utils::compiler_memory::stage("effects.cache.extract_nodes");
         let mut rows = vec![Arc::new(EffectSummary::default())];
         let expressions = intern(&mut output.analysis.inputs.expr_effects, &mut rows);
         let statements = intern(&mut output.analysis.inputs.stmt_effects, &mut rows);
@@ -678,6 +690,7 @@ impl NodeFacts {
     }
 
     fn restore(self, output: &mut RevisionAnalysis) -> Option<()> {
+        let _stage = etas_utils::compiler_memory::stage("effects.cache.restore_nodes");
         output
             .analysis
             .inputs

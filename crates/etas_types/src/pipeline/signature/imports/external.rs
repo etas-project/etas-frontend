@@ -37,6 +37,32 @@ pub struct ExternalBindingState {
     spec_signatures: HashMap<(ExternalPackageKey, Vec<String>), crate::ExternalSpecSignatureInput>,
 }
 
+impl ExternalBindingState {
+    /// Partition only exact-path lookups in bind_external_signature_input.
+    /// Alias and method resolution continue to use the complete declaration index.
+    pub fn into_modules(self) -> std::collections::BTreeMap<Vec<String>, Self> {
+        let mut modules = std::collections::BTreeMap::<Vec<String>, Self>::new();
+        macro_rules! split {
+            ($($field:ident),*) => {$(
+                for (key, value) in self.$field {
+                    let module = key.1[..key.1.len().saturating_sub(1)].to_vec();
+                    modules.entry(module).or_default().$field.insert(key, value);
+                }
+            )*};
+        }
+        split!(symbols, scoped, actions, trace_specs, spec_signatures);
+        modules
+    }
+
+    pub fn append_module(&mut self, module: Self) {
+        self.symbols.extend(module.symbols);
+        self.scoped.extend(module.scoped);
+        self.actions.extend(module.actions);
+        self.trace_specs.extend(module.trace_specs);
+        self.spec_signatures.extend(module.spec_signatures);
+    }
+}
+
 pub fn apply_external_signature_input(
     ctx: &mut TypePipelineContext<'_>,
     input: &ExternalSignatureInput,

@@ -14,6 +14,7 @@ use std::{
 
 mod edges;
 mod pages;
+mod shared;
 pub use edges::DependencyIndex;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -24,6 +25,8 @@ pub struct LibraryObjectIndex {
     paged: bool,
     #[serde(skip)]
     pages: Option<BTreeMap<ModuleId, pages::Module>>,
+    #[serde(skip)]
+    shared: Option<shared::Directory>,
     pub dependencies: Arc<DependencyIndex>,
     pub declarations: BTreeMap<etas_code::DefinitionKey, HirItemId>,
     pub methods: BTreeMap<etas_code::MethodId, HirItemId>,
@@ -33,6 +36,11 @@ pub struct LibraryObjectIndex {
 impl LibraryObjectIndex {
     pub fn encode(&self) -> Result<Vec<u8>, LibraryHirImageError> {
         if let Some(pages) = &self.pages {
+            if let Some(shared) = &self.shared {
+                let mut bytes = b"ETASOBJ6".to_vec();
+                bytes.extend(encode_prepared_value(&(self, pages, shared))?);
+                return Ok(bytes);
+            }
             let mut bytes = b"ETASOBJ5".to_vec();
             bytes.extend(encode_prepared_value(&(self, pages))?);
             return Ok(bytes);
@@ -43,14 +51,22 @@ impl LibraryObjectIndex {
     }
     pub fn decode(bytes: &[u8]) -> Result<Self, LibraryHirImageError> {
         let (paged, payload) = match bytes.split_first_chunk::<8>() {
-            Some((b"ETASOBJ5", payload)) => (true, payload),
+            Some((b"ETASOBJ6", payload)) | Some((b"ETASOBJ5", payload)) => (true, payload),
             Some((b"ETASOBJ4", payload)) => (true, payload),
             Some((b"ETASOBJ3", payload)) => (false, payload),
             _ => return Err(error("incompatible checked object index")),
         };
-        let mut index: Self = if bytes.starts_with(b"ETASOBJ5") {
+        let mut index: Self = if bytes.starts_with(b"ETASOBJ5") || bytes.starts_with(b"ETASOBJ6") {
             let (mut index, pages): (Self, BTreeMap<ModuleId, pages::Module>) =
-                decode_prepared_value(payload)?;
+                if bytes.starts_with(b"ETASOBJ6") {
+                    let (mut index, pages, shared): (Self, _, shared::Directory) =
+                        decode_prepared_value(payload)?;
+                    shared.validate(&index)?;
+                    index.shared = Some(shared);
+                    (index, pages)
+                } else {
+                    decode_prepared_value(payload)?
+                };
             for (id, module) in &pages {
                 module.validate(*id, &index.definitions)?;
             }
@@ -315,6 +331,7 @@ impl LibraryHirImage {
             .collect::<BTreeMap<_, _>>();
         let mut index = LibraryObjectIndex {
             pages: None,
+            shared: None,
             compiler_version: self.compiler_version.clone(),
             paged: true,
             dependencies: Arc::new(
@@ -656,19 +673,8 @@ impl LibraryHirImage {
         }
         common.program = Arc::new(program);
         index.pages = Some(pages);
-        let store = std::mem::take(&mut common.type_store);
-        let pages = store.encode_sdk_pages().map_err(error)?;
-        let layouts = std::mem::take(&mut Arc::make_mut(&mut common.types).enum_layouts)
-            .encode_sdk_pages()
-            .map_err(error)?;
-        let mut shared = b"ETASSHR5".to_vec();
-        shared.extend_from_slice(&u32::try_from(pages.len()).map_err(error)?.to_le_bytes());
-        shared.extend_from_slice(&pages);
-        drop(pages);
-        shared.extend_from_slice(&u32::try_from(layouts.len()).map_err(error)?.to_le_bytes());
-        shared.extend_from_slice(&layouts);
-        drop(layouts);
-        shared.extend(common.encode_prepared()?);
+        let (directory, shared) = shared::encode(common, &index)?;
+        index.shared = Some(directory);
         Ok(LibraryObjectArchive {
             shared,
             index,
@@ -720,9 +726,18 @@ impl LibraryHirImage {
         profile: &etas_utils::ProfileHandle,
         usage: ObjectUse,
     ) -> Result<Self, LibraryHirImageError> {
-        let mut image = {
+        let image = {
             let _phase = profile.span("std.decode_shared_object", "std");
-            if index.paged {
+            if let Some(directory) = &index.shared {
+                directory
+                    .load(
+                        std::io::Cursor::new(shared.as_ref()),
+                        index,
+                        definitions,
+                        profile,
+                    )?
+                    .0
+            } else if index.paged {
                 let (size, payload) = shared
                     .as_ref()
                     .strip_prefix(if index.pages.is_some() {
@@ -773,7 +788,17 @@ impl LibraryHirImage {
         // The decoder owns its result. Let callers move the verified buffers
         // in and retire the last pack reference before building HIR indices.
         drop(shared);
+        Self::attach_definitions(image, index, modules, definitions, profile, usage)
+    }
 
+    fn attach_definitions(
+        mut image: Self,
+        index: &LibraryObjectIndex,
+        modules: impl IntoIterator<Item = Result<impl AsRef<[u8]>, impl std::fmt::Display>>,
+        definitions: &BTreeSet<HirItemId>,
+        profile: &etas_utils::ProfileHandle,
+        usage: ObjectUse,
+    ) -> Result<Self, LibraryHirImageError> {
         image.declarations = index.declarations.clone();
         image.methods = index.methods.clone();
         let program = Arc::make_mut(&mut image.program);

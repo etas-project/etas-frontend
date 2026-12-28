@@ -13,6 +13,10 @@ pub(crate) const IMPORT_GRAPH: ArtifactKey = ArtifactKey::new("frontend", "impor
 pub(crate) const MODULE_TOPO_ORDER: ArtifactKey = ArtifactKey::new("frontend", "module_topo_order");
 pub(crate) const AFFECTED_MODULE_SET: ArtifactKey =
     ArtifactKey::new("frontend", "affected_module_set");
+pub(crate) const COMPACT_SOURCE_DECLARATIONS: ArtifactKey =
+    ArtifactKey::new("frontend", "compact_source_declarations");
+pub(crate) const PENDING_MODULE_SYNTAX: ArtifactKey =
+    ArtifactKey::new("frontend", "pending_module_syntax");
 pub(crate) const PREDECLARED_PROJECT_SYMBOLS: ArtifactKey =
     ArtifactKey::new("frontend", "predeclared_project_symbols");
 pub(crate) const NORMALIZED_MODULE_IMPORTS: ArtifactKey =

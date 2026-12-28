@@ -4,7 +4,8 @@ use etas_utils::{
 };
 
 use crate::passes::artifacts::{
-    LOWERED_MODULE_ITEMS, NORMALIZED_MODULE_IMPORTS, PREDECLARED_PROJECT_SYMBOLS,
+    LOWERED_MODULE_ITEMS, NORMALIZED_MODULE_IMPORTS, PENDING_MODULE_SYNTAX,
+    PREDECLARED_PROJECT_SYMBOLS,
 };
 use crate::{MODULE_PART_UNIT_KIND, ProjectContext};
 
@@ -16,7 +17,10 @@ impl Pass<ProjectContext> for NormalizeModuleImportsPass {
     fn descriptor(&self) -> PassDescriptor {
         PassDescriptor::new("NormalizeModuleImportsPass", PassKind::Transform)
             .scope(PassScope::Unit(MODULE_PART_UNIT_KIND))
-            .requires(ArtifactSet::one(PREDECLARED_PROJECT_SYMBOLS))
+            .requires(ArtifactSet::from([
+                PREDECLARED_PROJECT_SYMBOLS,
+                PENDING_MODULE_SYNTAX,
+            ]))
             .produces(ArtifactSet::from_iter([ArtifactRef::unit_kind(
                 NORMALIZED_MODULE_IMPORTS,
                 MODULE_PART_UNIT_KIND,
@@ -63,6 +67,7 @@ impl Pass<ProjectContext> for LowerModuleItemsPass {
             .scope(PassScope::Unit(MODULE_PART_UNIT_KIND))
             .requires(ArtifactSet::from_iter([
                 ArtifactRef::global(PREDECLARED_PROJECT_SYMBOLS),
+                ArtifactRef::global(PENDING_MODULE_SYNTAX),
                 ArtifactRef::unit_kind(NORMALIZED_MODULE_IMPORTS, MODULE_PART_UNIT_KIND),
             ]))
             .produces(ArtifactSet::from_iter([ArtifactRef::unit_kind(
@@ -75,7 +80,7 @@ impl Pass<ProjectContext> for LowerModuleItemsPass {
         &mut self,
         context: &mut ProjectContext,
         pass_context: &PassContext<ProjectContext>,
-        _manager: &mut PassManager<ProjectContext>,
+        manager: &mut PassManager<ProjectContext>,
     ) -> PassResult {
         let part_id = match current_module_part(pass_context) {
             Ok(part_id) => part_id,
@@ -116,8 +121,17 @@ impl Pass<ProjectContext> for LowerModuleItemsPass {
         }
         lowering.lowered_parts.insert(part_id);
 
+        let preserved = if lowering.programs.is_empty() {
+            PreservedArtifacts::Some(
+                manager
+                    .available_artifacts()
+                    .difference(&ArtifactSet::one(PENDING_MODULE_SYNTAX)),
+            )
+        } else {
+            PreservedArtifacts::All
+        };
         PassResult::changed(
-            PreservedArtifacts::All,
+            preserved,
             ArtifactSet::from_iter([ArtifactRef::unit_kind(
                 LOWERED_MODULE_ITEMS,
                 MODULE_PART_UNIT_KIND,

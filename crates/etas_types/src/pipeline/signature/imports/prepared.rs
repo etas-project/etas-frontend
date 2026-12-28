@@ -1,6 +1,25 @@
 use super::external::{self, ExternalBindingState};
 use crate::{ExternalPackageKey, ExternalSignatureInput, TypeFacts, TypeInterner, TypeStore};
-use std::{collections::HashMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap},
+    sync::Arc,
+};
+
+/// Driver-owned, authenticated binding pages paired with this prepared type arena.
+pub trait ImportedBindingSource:
+    std::fmt::Debug + Send + Sync + etas_core::memory::RetainedSize
+{
+    fn read(&self, modules: &BTreeSet<Vec<String>>) -> Result<ExternalBindingState, String>;
+}
+
+#[derive(Clone, Debug)]
+struct ImportedPages(Arc<dyn ImportedBindingSource>);
+
+impl etas_core::memory::RetainedSize for ImportedPages {
+    fn visit_retained<'a>(&'a self, visitor: &mut etas_core::memory::MemoryVisitor<'a>) {
+        visitor.visit_shared_arc(&self.0);
+    }
+}
 
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize, etas_core::RetainedSize)]
 pub struct PreparedExternalSignatures {
@@ -8,6 +27,8 @@ pub struct PreparedExternalSignatures {
     base: crate::ty::SharedTypeBase,
     facts: TypeFacts,
     bindings: ExternalBindingState,
+    #[serde(skip)]
+    pages: Option<ImportedPages>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
     paths: HashMap<Vec<String>, crate::TypeId>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
@@ -49,12 +70,22 @@ pub fn prepare(
         base: crate::ty::SharedTypeBase::new(ctx.interner.into_store()),
         facts: ctx.signature_facts,
         bindings,
+        pages: None,
         paths: ctx.external_type_paths,
         aliases: ctx.external_type_aliases,
     })
 }
 
 impl PreparedExternalSignatures {
+    pub fn take_binding_pages(&mut self) -> BTreeMap<Vec<String>, ExternalBindingState> {
+        std::mem::take(&mut self.bindings).into_modules()
+    }
+
+    pub fn with_binding_pages(mut self, pages: Arc<dyn ImportedBindingSource>) -> Self {
+        self.pages = Some(ImportedPages(pages));
+        self
+    }
+
     pub(crate) fn initialize(
         &self,
         ctx: &mut crate::pipeline::context::TypePipelineContext<'_>,
@@ -90,7 +121,38 @@ impl PreparedExternalSignatures {
                 .std_callable_signatures
                 .extend(self.facts.std_callable_signatures.clone());
         }
-        external::bind_external_signature_input(ctx, input, &self.bindings);
+        let selected;
+        let bindings = if let Some(pages) = &self.pages {
+            let modules = input
+                .symbol_bindings
+                .iter()
+                .map(|b| (b.package, &b.path))
+                .chain(input.action_bindings.iter().map(|b| (b.package, &b.path)))
+                .filter(|(package, _)| *package == self.package)
+                .map(|(_, path)| path[..path.len().saturating_sub(1)].to_vec())
+                .collect::<BTreeSet<_>>();
+            selected = match pages.0.read(&modules) {
+                Ok(selected) => selected,
+                Err(reason) => {
+                    let span = input
+                        .package_anchors
+                        .iter()
+                        .find(|(key, _)| *key == self.package)
+                        .expect("prepared package anchor")
+                        .1;
+                    ctx.diagnostics.push(etas_core::Diagnostic::type_check(
+                        etas_core::TypeDiagnosticCode::IncompleteTypeFacts,
+                        span,
+                        reason,
+                    ));
+                    return;
+                }
+            };
+            &selected
+        } else {
+            &self.bindings
+        };
+        external::bind_external_signature_input(ctx, input, bindings);
     }
 
     pub(crate) fn project_reflection(

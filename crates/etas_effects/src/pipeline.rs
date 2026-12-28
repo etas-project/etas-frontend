@@ -15,7 +15,7 @@ mod context;
 mod passes;
 mod prepared_registry;
 mod revision;
-pub use revision::RevisionAnalysis;
+pub use revision::{RevisionAnalysis, RevisionCapture};
 mod rounds;
 pub use prepared_registry::PreparedEffectRegistry;
 pub use rounds::{

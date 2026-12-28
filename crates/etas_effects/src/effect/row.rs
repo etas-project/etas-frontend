@@ -45,6 +45,7 @@ impl Effect {
     etas_core::RetainedSize,
 )]
 pub struct EffectSet {
+    #[serde(with = "crate::infer::domain::revision_codec::shared")]
     effects: SharedSet<Effect>,
 }
 

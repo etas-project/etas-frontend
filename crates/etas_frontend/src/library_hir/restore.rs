@@ -64,7 +64,7 @@ pub(super) fn restore(
         .pass(passes::BuildModuleCatalogPass)
         .pass(passes::ValidateExternalEnvironmentPass)
         .pass(passes::ValidateItemAnnotationsPass)
-        .pass(passes::RetainDefinitionSourcesPass)
+        .pass(passes::RetainDefinitionSourcesPass { compact: false })
         .pass(passes::PrepareEffectRegistryPass)
         .pass(passes::RunEffectPipelinePass)
         .pass(passes::ValidateResidualBackendSupportPass)
