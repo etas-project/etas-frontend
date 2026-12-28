@@ -431,15 +431,27 @@ impl TypePrefixIndex {
     // On a miss, return the local hash for insertion.
     fn lookup_or_hash(&self, store: &TypeStore, ty: &Type) -> Result<TypeId, u64> {
         let key = type_hash(ty);
+        // Binding can shadow a structural entry in an immutable directory.
+        // Check the current revision while probing, so an equal later
+        // structural slot can still be selected.
+        let unbound = |id: TypeId| {
+            !matches!(ty, Type::Nominal(_) | Type::Enum(_))
+                || !store.nominal_identities.contains_key(&id)
+        };
         if let Some(base) = &self.base
-            && let Some(id) = base
-                .0
-                .ids
-                .get(key, ty, |id| base.0.types.get(id.0 as usize))
+            && let Some(id) = base.0.ids.get(key, ty, |id| {
+                unbound(id)
+                    .then(|| base.0.types.get(id.0 as usize))
+                    .flatten()
+            })
         {
             return Ok(id);
         }
-        if let Some(id) = store.sdk.as_ref().and_then(|sdk| sdk.lookup(key, ty)) {
+        if let Some(id) = store
+            .sdk
+            .as_ref()
+            .and_then(|sdk| sdk.lookup(key, ty, unbound))
+        {
             return Ok(id);
         }
         self.local(store, ty, key).ok_or(key)
@@ -577,9 +589,12 @@ impl TypeStore {
         match self.checked_lookup.0.get() {
             Some(index) if self.specializations.is_none() => index.get(self, ty),
             _ if self.sdk.is_some() => TypeLookupIndex::for_checked(self).get(self, ty),
-            _ => self
-                .iter()
-                .find_map(|(id, candidate)| (candidate == ty).then_some(id)),
+            _ => self.iter().find_map(|(id, candidate)| {
+                (candidate == ty
+                    && self.nominal_identity(id).is_none()
+                    && self.parameter_identity(id).is_none())
+                .then_some(id)
+            }),
         }
     }
 
@@ -1484,6 +1499,33 @@ mod tests {
         let mut invalid = identities;
         invalid.insert(base_id, identity("forged"));
         assert!(TypeStore::with_local_parts(base, types, invalid, parameters).is_err());
+    }
+
+    #[test]
+    fn structural_interning_after_binding_agrees_across_revisions_and_sdk_roundtrip() {
+        let mut source = TypeInterner::new();
+        let slot = source.intern(nominal());
+        let store = Arc::new(source.into_store());
+        let roundtrip = |store: &TypeStore| {
+            let pages = store.encode_sdk_pages().unwrap();
+            TypeInterner::from_store(
+                TypeStore::from_sdk_pages(&pages, &etas_utils::ProfileHandle::disabled()).unwrap(),
+            )
+        };
+        for mut types in [
+            TypeInterner::from_store((*store).clone()),
+            TypeInterner::from_checked_store(&store),
+            roundtrip(&store),
+        ] {
+            let key = identity("test");
+            types.bind_canonical_nominal(slot, key.clone()).unwrap();
+            let mut restored = roundtrip(types.store());
+            let structural = types.intern(nominal());
+            assert_eq!(structural, TypeId(1));
+            assert_eq!(restored.intern(nominal()), structural);
+            assert_eq!(types.canonical_nominal(&key), Some(slot));
+            assert_eq!(types.store().nominal_identity(structural), None);
+        }
     }
 
     #[test]

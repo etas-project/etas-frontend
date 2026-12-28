@@ -185,14 +185,19 @@ impl SdkTypePages {
         })
     }
 
-    pub(super) fn lookup(&self, hash: u64, ty: &Type) -> Option<TypeId> {
+    pub(super) fn lookup(
+        &self,
+        hash: u64,
+        ty: &Type,
+        unbound: impl Fn(TypeId) -> bool,
+    ) -> Option<TypeId> {
         let prefix = hash_prefix(hash);
         let start = self.catalog.keys.partition_point(|&entry| entry < prefix);
         self.catalog.keys[start..]
             .iter()
             .take_while(|&&entry| entry >> 32 == prefix >> 32)
             .map(|&entry| TypeId(entry as u32))
-            .find(|id| self.get(id.0 as usize) == Some(ty))
+            .find(|id| unbound(*id) && self.get(id.0 as usize) == Some(ty))
     }
 }
 
