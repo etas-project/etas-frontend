@@ -132,19 +132,83 @@ pub fn refine_task_value_rows_with_changes(
     solved: &[ResolvedEffectRowInstantiation],
 ) -> Result<TaskRowChanges, String> {
     let mut changes = TaskRowChanges::default();
-    if !output.facts.generic_instantiations.keys().any(|call| {
-        output
-            .facts
-            .expr_types
-            .get(call)
-            .is_some_and(|ty| value_row(&output.store, &output.facts, *ty).is_some())
-    }) {
-        return Ok(changes);
-    }
-    let facts = output.facts.as_ref();
-    let known = &facts.known_std_types;
-    let mut interner = crate::TypeInterner::from_checked_store(&output.store);
     let mut edits = CallEdits::default();
+    refine_into(
+        hir,
+        &output.facts,
+        &mut output.store,
+        &mut changes,
+        &mut edits,
+        solved,
+    )?;
+    if !changes.is_empty() {
+        edits.publish(Arc::make_mut(&mut output.facts), &changes);
+    }
+    Ok(changes)
+}
+
+/// A validated snapshot step. Type positions refer to the preceding step's
+/// staged store and cannot be rebased independently.
+pub struct TaskRowReplay {
+    pub before: usize,
+    pub derived: Vec<Type>,
+    pub solutions: Option<Vec<ResolvedEffectRowInstantiation>>,
+}
+
+/// Hold a private suffix of the paged arena and sparse edits for the entire
+/// replay. A bad coordinate or failed call check drops both. Each later round
+/// reads earlier edits, without retaining a second owner of all TypeFacts.
+pub fn replay_task_value_rows(
+    hir: &HirProgram,
+    output: &mut TypeOutput,
+    steps: impl IntoIterator<Item = TaskRowReplay>,
+) -> Result<(), String> {
+    let mut store = output.store.clone();
+    let mut changes = TaskRowChanges::default();
+    let mut edits = CallEdits::default();
+    for step in steps {
+        if step.before != store.len() {
+            return Err("task replay type position changed".into());
+        }
+        for ty in step.derived {
+            Arc::make_mut(&mut store).intern(ty);
+        }
+        if let Some(solved) = step.solutions {
+            refine_into(
+                hir,
+                &output.facts,
+                &mut store,
+                &mut changes,
+                &mut edits,
+                &solved,
+            )?;
+        }
+    }
+    if !changes.is_empty() {
+        edits.publish(Arc::make_mut(&mut output.facts), &changes);
+    }
+    output.store = store;
+    Ok(())
+}
+
+fn refine_into(
+    hir: &HirProgram,
+    facts: &crate::TypeFacts,
+    store: &mut Arc<crate::TypeStore>,
+    changes: &mut TaskRowChanges,
+    edits: &mut CallEdits,
+    solved: &[ResolvedEffectRowInstantiation],
+) -> Result<(), String> {
+    if !facts.generic_instantiations.keys().any(|call| {
+        changes
+            .expression(facts, *call)
+            .is_some_and(|ty| value_row(store, facts, ty).is_some())
+    }) {
+        return Ok(());
+    }
+    let known = &facts.known_std_types;
+    let mut interner = crate::TypeInterner::from_checked_store(store);
+    let mut any_changes = false;
     let solved = solved
         .iter()
         .map(|value| (value.call, &value.bindings))
@@ -155,9 +219,17 @@ pub fn refine_task_value_rows_with_changes(
         .copied()
         .collect::<Vec<_>>();
     calls.sort();
+    let mut uses = RowUses::default();
+    let mut first = true;
+    let mut active = HashSet::new();
+    let mut full_scan = false;
     loop {
         let mut changed = false;
+        let mut updated = Vec::new();
         for call in &calls {
+            if !first && !full_scan && !active.contains(call) {
+                continue;
+            }
             let Some(old) = changes.expression(facts, *call) else {
                 continue;
             };
@@ -186,64 +258,37 @@ pub fn refine_task_value_rows_with_changes(
             {
                 changes.payload_abi_changed |= !value_refines(interner.store(), facts, old, ty);
                 changes.expressions.insert(*call, (old, ty));
+                updated.push(*call);
                 changed = true;
             }
         }
-        // Local aliases retain the value origin. An explicit closed contract is
-        // kept; only an unsolved task row can acquire this checked refinement.
-        loop {
-            let mut local_change = false;
-            for symbol in hir.symbols.iter() {
-                let SymbolDef::Local {
-                    initializer: Some(source),
-                    ..
-                } = symbol.def
-                else {
-                    continue;
-                };
-                let Some(ty) = changes.expression(facts, source) else {
-                    continue;
-                };
-                if !value_row(interner.store(), facts, ty).is_some_and(|row| row.tail.is_none()) {
-                    continue;
-                }
-                if let Some(SymbolTypeFact::Local {
-                    ty: old,
-                    mutable: false,
-                }) = facts.symbol_types.get(&symbol.id)
-                    && !changes.locals.contains_key(&symbol.id)
-                    && value_refines(interner.store(), facts, *old, ty)
-                {
-                    changes.locals.insert(symbol.id, (*old, ty));
-                    local_change = true;
-                }
-            }
-            for (expr, node) in hir.exprs.iter() {
-                let HirExpr::Path(path) = node else { continue };
-                let ResolveResult::Resolved(symbol) = path.resolution else {
-                    continue;
-                };
-                let Some(SymbolTypeFact::Local { ty, .. }) = facts.symbol_types.get(&symbol) else {
-                    continue;
-                };
-                let ty = changes.locals.get(&symbol).map_or(*ty, |&(_, next)| next);
-                let Some(old) = changes.expression(facts, expr) else {
-                    continue;
-                };
-                if value_refines(interner.store(), facts, old, ty) {
-                    changes.expressions.insert(expr, (old, ty));
-                    local_change = true;
-                }
-            }
-            if !local_change {
-                break;
-            }
-            changed = true;
+        if first {
+            let before = changes.expressions.len();
+            uses.seed_aliases(hir, facts, interner.store(), changes, &mut updated);
+            changed |= before != changes.expressions.len();
         }
+        changed |= uses.propagate(facts, interner.store(), changes, &mut updated, &mut active);
+        let mut next = HashSet::new();
         for &call in &calls {
-            let Some((mut signature, args)) = call_signature(hir, facts, &edits, call) else {
+            if !first && !full_scan && !active.contains(&call) {
+                continue;
+            }
+            let Some((mut signature, args)) = call_signature(hir, facts, edits, call) else {
+                // Unknown argument mapping prevents proving a complete chain.
+                full_scan = true;
                 continue;
             };
+            if first {
+                // Argument mapping is taken from the same checked signature
+                // as inference, including method receivers and callbacks.
+                for &arg in &args {
+                    if changes.expression(facts, arg).is_some_and(|ty| {
+                        value_row(interner.store(), facts, ty).is_some_and(|row| row.tail.is_some())
+                    }) {
+                        uses.consumers.entry(arg).or_default().push(call);
+                    }
+                }
+            }
             // A producer may already have its final row before this pass.
             // Its action consumers still need their own declaration binders
             // solved from that closed Task value.
@@ -368,6 +413,7 @@ pub fn refine_task_value_rows_with_changes(
             }
             edits.bindings.insert(call, fact);
             changes.bindings.insert(call);
+            next.insert(call);
             let mut engine =
                 crate::TypeSubstitutionEngine::materializing(&mut interner, &names, None)
                     .with_effect_arguments(&rows);
@@ -431,15 +477,117 @@ pub fn refine_task_value_rows_with_changes(
             }
             changed = true;
         }
-        if !changed {
+        any_changes |= changed;
+        if next.is_empty() {
             break;
         }
+        first = false;
+        active = next;
     }
-    if !changes.is_empty() {
-        edits.publish(Arc::make_mut(&mut output.facts), &changes);
-        output.store = Arc::new(interner.into_store());
+    if any_changes {
+        *store = Arc::new(interner.into_store());
     }
-    Ok(changes)
+    Ok(())
+}
+
+/// Only an open row can change. Index those aliases once per refinement,
+/// then follow changed definitions to their path reads and direct consumers.
+/// A new round starts with a complete scan, including pre-closed producers.
+#[derive(Default)]
+struct RowUses {
+    definitions: HashMap<HirExprId, Vec<(etas_hir::SymbolId, TypeId)>>,
+    reads: HashMap<etas_hir::SymbolId, Vec<(HirExprId, TypeId)>>,
+    consumers: HashMap<HirExprId, Vec<HirExprId>>,
+}
+
+impl RowUses {
+    fn seed_aliases(
+        &mut self,
+        hir: &HirProgram,
+        facts: &crate::TypeFacts,
+        store: &crate::TypeStore,
+        changes: &mut TaskRowChanges,
+        pending: &mut Vec<HirExprId>,
+    ) {
+        for symbol in hir.symbols.iter() {
+            let SymbolDef::Local {
+                initializer: Some(source),
+                ..
+            } = symbol.def
+            else {
+                continue;
+            };
+            if let Some(SymbolTypeFact::Local { ty, mutable: false }) =
+                facts.symbol_types.get(&symbol.id)
+                && !changes.locals.contains_key(&symbol.id)
+                && value_row(store, facts, *ty).is_some_and(|row| row.tail.is_some())
+            {
+                self.definitions
+                    .entry(source)
+                    .or_default()
+                    .push((symbol.id, *ty));
+                pending.push(source);
+            }
+        }
+        for (expr, node) in hir.exprs.iter() {
+            let HirExpr::Path(path) = node else { continue };
+            let ResolveResult::Resolved(symbol) = path.resolution else {
+                continue;
+            };
+            let Some(SymbolTypeFact::Local { ty, .. }) = facts.symbol_types.get(&symbol) else {
+                continue;
+            };
+            let Some(old) = changes.expression(facts, expr) else {
+                continue;
+            };
+            if !value_row(store, facts, old).is_some_and(|row| row.tail.is_some()) {
+                continue;
+            }
+            let ty = changes.locals.get(&symbol).map_or(*ty, |&(_, next)| next);
+            if value_refines(store, facts, old, ty) {
+                changes.expressions.insert(expr, (old, ty));
+                pending.push(expr);
+            } else if !changes.locals.contains_key(&symbol) {
+                self.reads.entry(symbol).or_default().push((expr, old));
+            }
+        }
+    }
+
+    fn propagate(
+        &self,
+        facts: &crate::TypeFacts,
+        store: &crate::TypeStore,
+        changes: &mut TaskRowChanges,
+        pending: &mut Vec<HirExprId>,
+        active: &mut HashSet<HirExprId>,
+    ) -> bool {
+        let mut changed = false;
+        while let Some(source) = pending.pop() {
+            if let Some(calls) = self.consumers.get(&source) {
+                active.extend(calls);
+            }
+            let Some(definitions) = self.definitions.get(&source) else {
+                continue;
+            };
+            let Some(ty) = changes.expression(facts, source) else {
+                continue;
+            };
+            for &(symbol, old) in definitions {
+                if changes.locals.contains_key(&symbol) || !value_refines(store, facts, old, ty) {
+                    continue;
+                }
+                changes.locals.insert(symbol, (old, ty));
+                changed = true;
+                for &(expr, original) in self.reads.get(&symbol).into_iter().flatten() {
+                    if value_refines(store, facts, original, ty) {
+                        changes.expressions.insert(expr, (original, ty));
+                        pending.push(expr);
+                    }
+                }
+            }
+        }
+        changed
+    }
 }
 
 fn value_refines(

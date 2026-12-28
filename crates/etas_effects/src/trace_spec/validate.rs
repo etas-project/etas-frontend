@@ -137,19 +137,19 @@ fn reject_uncovered_residuals(
             queue(DiagnosticAnchor::Unit(EffectUnit::Item(*item)), Some(*item))?;
         }
     }
-    for (expr, summary) in &effects.facts.expr_effects {
+    for (expr, summary) in effects.facts.expr_effects.iter() {
         if !summary.residual_checks.is_empty() && !covered(&summary.residual_checks) {
             queue(
-                DiagnosticAnchor::Expr(*expr),
-                hir.index().expr_item.get(expr).copied(),
+                DiagnosticAnchor::Expr(expr),
+                hir.index().expr_item.get(&expr).copied(),
             )?;
         }
     }
-    for (stmt, summary) in &effects.facts.stmt_effects {
+    for (stmt, summary) in effects.facts.stmt_effects.iter() {
         if !summary.residual_checks.is_empty() && !covered(&summary.residual_checks) {
             queue(
-                DiagnosticAnchor::Stmt(*stmt),
-                hir.index().stmt_item.get(stmt).copied(),
+                DiagnosticAnchor::Stmt(stmt),
+                hir.index().stmt_item.get(&stmt).copied(),
             )?;
         }
     }

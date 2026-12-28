@@ -112,7 +112,9 @@ impl Page {
                     + self.bytes.len();
                 (
                     fact,
-                    CompilerExecutor::current_budget().map(|b| b.reserve_batch(size, 1)),
+                    CompilerExecutor::current_budget().map(|b| {
+                        b.reserve_batch_for(etas_utils::compiler_memory::Owner::BodyTypes, size, 1)
+                    }),
                 )
             })
             .0

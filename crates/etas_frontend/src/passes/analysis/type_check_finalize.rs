@@ -6,6 +6,99 @@ use etas_utils::{
 use crate::passes::artifacts::{HIR_OUTPUT, SIGNATURE_FACTS, TYPE_ENVIRONMENT, TYPE_OUTPUT};
 use crate::{CheckScope, ProjectContext, UnitId};
 
+impl ProjectContext {
+    /// Session clients own independent local snapshots. One-shot FIR checks
+    /// can move each checked (or restored) body into the current round.
+    pub(crate) fn streams_type_bodies(&self) -> bool {
+        self.for_fir
+            && !self.collect_body_artifacts
+            && self.candidate.is_none()
+            && !(self.fir_cache.is_some()
+                && self.input.options.standard_library_mode
+                    == crate::StandardLibraryMode::SourceBootstrap)
+            && self.body_artifact_reuse.type_outputs.is_empty()
+    }
+
+    pub(super) fn commit_checked_body(
+        &mut self,
+        unit: UnitId,
+        body: std::sync::Arc<etas_types::BodyTypeOutput>,
+        reused: bool,
+    ) -> Result<(), String> {
+        let stream = &mut self.type_stream;
+        // The initial pass and each finite reachability extension use stable
+        // unit order. Earlier discoveries always retain their published IDs.
+        if stream.last.is_some_and(|last| unit <= last) {
+            return Err("out-of-order body in a type reachability round".into());
+        }
+        let base = self
+            .type_environment
+            .as_ref()
+            .ok_or("missing signature environment")?;
+        if stream.active.is_none() {
+            let mut commit = match self.types.take() {
+                Some(output) => etas_types::BodyCommit::resume(base, output)?,
+                None => etas_types::BodyCommit::start(base),
+            };
+            if self.input.options.standard_library_mode
+                != crate::StandardLibraryMode::SourceBootstrap
+            {
+                commit.retire_body_dependencies();
+            }
+            stream.active = Some(commit);
+        }
+        if !body.diagnostics.is_empty() {
+            // Initially restored diagnostics used to precede freshly checked
+            // ones. Preserve that order even though cache decoding is lazy.
+            if reused && let Some(cursor) = &mut stream.reused_cursor {
+                self.diagnostics
+                    .splice(*cursor..*cursor, body.diagnostics.iter().cloned());
+                *cursor += body.diagnostics.len();
+            } else {
+                self.diagnostics.extend(body.diagnostics.iter().cloned());
+            }
+            stream.diagnostics.insert(unit, body.diagnostics.clone());
+        }
+        if let Some(cache) = &mut self.fir_cache {
+            cache.stage_body(unit, &body);
+        }
+        let commit = stream.active.as_mut().unwrap();
+        commit.consume(base, body)?;
+        stream.committed += 1;
+        stream.last = Some(unit);
+        Ok(())
+    }
+
+    fn finish_streamed_types(&mut self) -> PassResult {
+        use etas_utils::compiler_memory as memory;
+        let Some(base) = &self.type_environment else {
+            return PassResult::failed("missing signature environment");
+        };
+        let stream = &mut self.type_stream;
+        let commit = stream
+            .active
+            .take()
+            .unwrap_or_else(|| etas_types::BodyCommit::start(base));
+        let mut output = match commit.finish() {
+            Ok(output) => output,
+            Err(error) => return PassResult::failed(error),
+        };
+        if stream.prefix != 0 && !stream.diagnostics.is_empty() {
+            output.diagnostics.truncate(base.diagnostics().len());
+            output
+                .diagnostics
+                .extend(stream.diagnostics.values().flatten().cloned());
+        }
+        memory::count("types.replay_start", stream.prefix);
+        memory::count("types.committed_total", stream.committed);
+        memory::count("types.committed_round", stream.committed - stream.prefix);
+        stream.prefix = stream.committed;
+        stream.reused_cursor = None;
+        stream.last = None;
+        publish(self, output)
+    }
+}
+
 pub struct FinalizeTypeFactsPass;
 
 impl Pass<ProjectContext> for FinalizeTypeFactsPass {
@@ -25,6 +118,9 @@ impl Pass<ProjectContext> for FinalizeTypeFactsPass {
         _pass_context: &PassContext<ProjectContext>,
         _manager: &mut PassManager<ProjectContext>,
     ) -> PassResult {
+        if context.streams_type_bodies() {
+            return context.finish_streamed_types();
+        }
         let Some(base) = &context.type_environment else {
             return PassResult::failed("type finalization requires prepared signature environment");
         };
@@ -99,6 +195,13 @@ impl Pass<ProjectContext> for ExtendTypeFactsPass {
         _: &PassContext<ProjectContext>,
         _: &mut PassManager<ProjectContext>,
     ) -> PassResult {
+        if context.streams_type_bodies() {
+            let stream = &context.type_stream;
+            if stream.committed - stream.prefix != self.0.len() {
+                return PassResult::failed("newly reachable body has no type delta");
+            }
+            return context.finish_streamed_types();
+        }
         let (Some(base), Some(previous), Some(reachable)) = (
             &context.type_environment,
             context.types.take(),

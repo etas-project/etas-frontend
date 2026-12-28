@@ -141,7 +141,9 @@ fn build_hir_body_bindings(
         bindings.body_items.insert(body.clone(), item);
         if let Some(root_block) = item_body_block(hir_view, item) {
             bindings.ast_to_root_block.insert(body.clone(), root_block);
-            bindings.root_block_to_ast.insert(root_block, body.clone());
+            if context.collect_body_artifacts || !context.for_fir {
+                bindings.root_block_to_ast.insert(root_block, body.clone());
+            }
         }
 
         let (blocks, exprs) = collect_item_hir_nodes(hir_view, item);
@@ -150,7 +152,7 @@ fn build_hir_body_bindings(
                 bindings.block_to_ast.insert(*block, body.clone());
             }
         }
-        if context.collect_body_artifacts || context.fir_cache.is_some() {
+        if context.collect_body_artifacts || (context.fir_cache.is_some() && !context.for_fir) {
             for expr in &exprs {
                 bindings.expr_to_ast.insert(*expr, body.clone());
             }

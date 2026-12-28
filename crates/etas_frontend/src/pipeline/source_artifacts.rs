@@ -34,7 +34,8 @@ fn check_source_lifetime(compact: bool) {
     let mut context = ProjectContext::new(input);
     context.for_fir = compact;
     let plan = OptimizationPlan::from_options(&context.input.options);
-    let mut pipeline = project_pipeline_for_source_build(&plan, false, compact);
+    let mut pipeline =
+        project_pipeline_for_source_build(&plan, super::passes::BodySchedule::Standard, compact);
     let mut manager = PassManager::with_config(
         PipelineConfig::default().stop_after("RetainDefinitionSourcesPass"),
     );

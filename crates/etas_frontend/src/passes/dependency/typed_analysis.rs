@@ -137,7 +137,9 @@ impl Pass<ProjectContext> for CompleteTypedAnalysisReachabilityPass {
             reachability.analysis_items.extend(items);
             reachability.analysis_bodies.extend(bodies);
             changed = true;
-            let mut body = Pipeline::new("frontend.type_body").pass(TypeCheckBodyPass);
+            let mut body = TypeCheckBodyPass::pipeline(
+                context.streams_type_bodies() && context.fir_cache.is_some(),
+            );
             for unit in &added {
                 // ExtendTypeFactsPass still merges all newly reachable bodies
                 // in order, regardless of how their type deltas were obtained.

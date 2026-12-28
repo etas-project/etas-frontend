@@ -392,12 +392,18 @@ pub(super) fn solve<'a>(
             // Another stage may reserve a page between the estimate and
             // the atomic claim. Only a single SCC may exceed the budget.
             let _reservation = if count == 1 {
-                budget.reserve_batch(bytes, 1)
-            } else if let Some(lease) = budget.try_reserve(bytes) {
+                budget.reserve_batch_for(etas_utils::compiler_memory::Owner::Effects, bytes, 1)
+            } else if let Some(lease) =
+                budget.try_reserve_for(etas_utils::compiler_memory::Owner::Effects, bytes)
+            {
                 lease
             } else {
                 count = 1;
-                budget.reserve_batch(indexes.work.component_bytes(&components[remaining[0].0]), 1)
+                budget.reserve_batch_for(
+                    etas_utils::compiler_memory::Owner::Effects,
+                    indexes.work.component_bytes(&components[remaining[0].0]),
+                    1,
+                )
             };
             if count < remaining.len() {
                 budget.record_reduced_batch();

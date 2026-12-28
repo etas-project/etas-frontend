@@ -15,6 +15,7 @@ mod store;
 mod substitution;
 
 pub(crate) use store::TypeBaseBuildError;
+pub(crate) use store::canonical_type;
 pub use store::{
     CanonicalTypeParameterIdentity, SharedTypeBase, TypeBaseId, TypeInterner, TypeLookupIndex,
     TypeStore,

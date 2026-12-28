@@ -24,6 +24,10 @@ impl<Id, T> Default for Arena<Id, T> {
     }
 }
 impl<Id: Idx, T> Arena<Id, T> {
+    pub(crate) fn storage_bytes(&self) -> usize {
+        self.values.storage_bytes()
+    }
+
     pub(crate) fn node_bytes(&self) -> usize {
         self.values.len() * std::mem::size_of::<T>()
     }
@@ -93,7 +97,7 @@ impl<Id: Idx, T> Arena<Id, T> {
     }
     pub fn get_mut(&mut self, id: Id) -> Option<&mut T> {
         let index = self.position(id)?;
-        self.values.editable().get_mut(index)
+        self.values.edit_row(index)
     }
     /// Link disjoint checked objects while preserving their original IDs.
     pub fn extend_linked(&mut self, values: impl IntoIterator<Item = (Id, T)>) {

@@ -122,7 +122,7 @@ pub(super) fn separate(
     }
     types.symbol_types.shrink_to_fit();
     let sites = MethodSites {
-        calls: std::mem::take(&mut types.checked_method_calls),
+        calls: std::mem::take(&mut types.checked_method_calls).into_map(),
         bound: std::mem::take(&mut types.bound_method_values),
         packs: std::mem::take(&mut types.existential_packs),
     };
@@ -285,7 +285,7 @@ impl Section<'_> {
             let raw = super::entry::unpack(methods)?;
             let sites: MethodSites = crate::library_hir::decode_prepared_value(&raw).ok()?;
             let types = Arc::make_mut(&mut program.types);
-            types.checked_method_calls = sites.calls;
+            types.checked_method_calls = sites.calls.into();
             types.bound_method_values = sites.bound;
             types.existential_packs = sites.packs;
         }

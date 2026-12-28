@@ -53,6 +53,21 @@ impl<T> ImageRows<T> {
     pub fn iter(&self) -> impl ExactSizeIterator<Item = &T> {
         (0..self.len()).map(|index| self.get(index).expect("stored arena position"))
     }
+    pub(crate) fn edit_row(&mut self, index: usize) -> Option<&mut T> {
+        match self {
+            Self::Editable(rows) => rows.get_mut(index),
+            Self::Archived { pages, get, .. } => {
+                get(pages, index)?;
+                pages.edit_loaded(index)
+            }
+        }
+    }
+    pub(crate) fn storage_bytes(&self) -> usize {
+        match self {
+            Self::Editable(rows) => rows.capacity() * size_of::<T>(),
+            Self::Archived { pages, .. } => pages.backing_bytes(),
+        }
+    }
     pub fn editable(&mut self) -> &mut Vec<T> {
         if matches!(self, Self::Archived { .. }) {
             let Self::Archived {
@@ -86,6 +101,7 @@ impl<T: Serialize + DeserializeOwned> ImageRows<T> {
             };
         }
         if let Self::Archived { pages, .. } = self {
+            pages.commit_edits()?;
             pages.track_body(budget.clone());
         }
         Ok(())
@@ -101,6 +117,9 @@ impl<T: Serialize> Serialize for ImageRows<T> {
             };
         }
         match self {
+            Self::Archived { pages, .. } if pages.edited() => Pages::encode(self.iter())
+                .map_err(serde::ser::Error::custom)?
+                .serialize(serializer),
             Self::Archived { pages, .. } => pages.serialize(serializer),
             Self::Editable(rows) => Pages::encode(rows.iter())
                 .map_err(serde::ser::Error::custom)?
@@ -135,5 +154,27 @@ impl<T: RetainedSize> RetainedSize for ImageRows<T> {
             Self::Editable(values) => values.visit_retained(visitor),
             Self::Archived { pages, .. } => pages.visit_retained(visitor),
         }
+    }
+}
+
+#[test]
+fn frozen_arena_reopens_a_late_binding_at_the_same_row() {
+    let budget = etas_utils::CompilerExecutor::for_request(1).memory_budget();
+    let mut arena = ImageRows::Editable((0..96u32).collect());
+    arena.freeze_body(&budget).unwrap();
+    assert_eq!(arena.get(47), Some(&47));
+    *arena.edit_row(47).unwrap() = 441;
+    let mut fork = arena.clone();
+    *fork.edit_row(47).unwrap() = 552;
+    for (table, expected) in [(&mut arena, 441), (&mut fork, 552)] {
+        table.freeze_body(&budget).unwrap();
+        assert_eq!(table.get(47), Some(&expected));
+        let ImageRows::Archived { pages, .. } = table else {
+            unreachable!()
+        };
+        assert!(pages.trim_pages(0) > 0);
+        assert_eq!(table.body_bytes(), 0);
+        assert_eq!(table.get(47), Some(&expected));
+        assert_eq!(table.get(68), Some(&68));
     }
 }

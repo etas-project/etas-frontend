@@ -27,6 +27,18 @@ use crate::{
 pub const ANALYZED_BODY_UNIT_FILTER: UnitFilterKey =
     UnitFilterKey::new("frontend", "analyzed_body");
 
+/// One-shot checks commit bodies as they are consumed. Retain only
+/// diagnostics that may need sorting after a later discovery round.
+#[derive(Default)]
+pub(crate) struct TypeBodyStream {
+    pub(crate) active: Option<etas_types::BodyCommit>,
+    pub(crate) diagnostics: std::collections::BTreeMap<UnitId, Vec<Diagnostic>>,
+    pub(crate) reused_cursor: Option<usize>,
+    pub(crate) committed: usize,
+    pub(crate) prefix: usize,
+    pub(crate) last: Option<UnitId>,
+}
+
 pub struct ProjectContext {
     pub(crate) reflection_targets: Option<Arc<crate::code::reflection::CheckedReflectionTargets>>,
     pub(crate) native_instantiations: Option<Arc<super::instantiation::NativeInstantiationPlan>>,
@@ -71,12 +83,14 @@ pub struct ProjectContext {
     pub resolved_paths: Option<std::sync::Arc<ResolvedPaths>>,
     pub hir_item_bindings: Option<HirItemBindings>,
     pub hir_body_bindings: Option<HirBodyBindings>,
+    pub(crate) body_index: Option<super::body_index::BodyIndex>,
     pub hir: Option<HirOutput>,
     pub(crate) signature_types: Option<TypeOutput>,
     pub(crate) type_environment: Option<etas_types::SignatureEnvironment>,
     pub(crate) prepared_effect_registry: Option<etas_effects::PreparedEffectRegistry>,
     pub(crate) library_effect_analysis: Option<crate::library_hir::LibraryEffectAnalysisMode>,
     pub top_level_lets: Option<TopLevelLetFacts>,
+    pub(crate) type_stream: TypeBodyStream,
     pub(crate) type_body_outputs: HashMap<UnitId, Arc<etas_types::BodyTypeOutput>>,
     pub(crate) effect_body_outputs: HashMap<UnitId, Arc<etas_effects::BodyEffectOutput>>,
     pub(crate) effect_pipeline_artifacts: Option<Arc<EffectPipelineArtifacts>>,
@@ -232,12 +246,14 @@ impl ProjectContext {
             resolved_paths: None,
             hir_item_bindings: None,
             hir_body_bindings: None,
+            body_index: None,
             hir: None,
             signature_types: None,
             type_environment: None,
             prepared_effect_registry: None,
             library_effect_analysis: None,
             top_level_lets: None,
+            type_stream: Default::default(),
             type_body_outputs: HashMap::new(),
             effect_body_outputs: HashMap::new(),
             effect_pipeline_artifacts: None,

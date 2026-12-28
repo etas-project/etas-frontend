@@ -61,6 +61,19 @@ impl PreparedEffectRegistry {
         &self.dependencies
     }
 
+    /// After the last signature query, only the two action columns are
+    /// required to validate the registry against the completed type output.
+    /// A shared signature snapshot remains untouched for its other readers.
+    pub fn retire_signature_facts(&mut self) {
+        if let Some(facts) = Arc::get_mut(&mut self.facts) {
+            *facts = etas_types::TypeFacts {
+                action_signatures: std::mem::take(&mut facts.action_signatures),
+                qualified_action_signatures: std::mem::take(&mut facts.qualified_action_signatures),
+                ..Default::default()
+            };
+        }
+    }
+
     pub(super) fn finish(
         mut self,
         input: &EffectPipelineInput<'_>,

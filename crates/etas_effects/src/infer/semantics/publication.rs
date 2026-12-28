@@ -14,27 +14,8 @@ impl PublishedSummary {
         Arc::make_mut(&mut self.0)
     }
 
-    pub(crate) fn into_owned(self, bytes: Option<&mut u64>) -> EffectSummary {
-        Arc::try_unwrap(self.0).unwrap_or_else(|shared| Self::copy_for_output(&shared, bytes))
-    }
-
-    pub(crate) fn copy_for_output(
-        source: &EffectSummary,
-        bytes: Option<&mut u64>,
-    ) -> EffectSummary {
-        let copy = source.clone();
-        if let Some(total) = bytes {
-            // The visitor deduplicates shared traces, rows and graph nodes.
-            let mut both = etas_core::memory::MemoryVisitor::default();
-            both.enqueue(source);
-            both.enqueue(&copy);
-            let extra = both
-                .finish()
-                .estimated_bytes()
-                .saturating_sub(etas_core::memory::MemoryFootprint::of(source).estimated_bytes());
-            *total += std::mem::size_of::<EffectSummary>() as u64 + extra;
-        }
-        copy
+    pub(crate) fn into_shared(self) -> Arc<EffectSummary> {
+        self.0
     }
 }
 

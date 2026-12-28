@@ -27,7 +27,9 @@ pub use effects::{
     EffectActionSignature, HandlerTypeBinding,
 };
 pub use enums::{EnumLayoutFact, EnumVariantLayoutFact};
+mod body_column;
 mod impl_methods;
+pub use body_column::BodyColumn;
 pub use expressions::{
     CheckedIndexKind, CheckedSliceKind, CheckedStdCallFact, DeferredEffectRowObligation,
     EffectRowEquation, FieldProjectionFact, GenericInstantiationFact, TryExprTypeFact,
@@ -64,8 +66,8 @@ pub struct TypeFacts {
     /// Calls to the installed Trusted constructor whose payload is a source string literal.
     #[serde(default)]
     pub trusted_literals: std::collections::BTreeSet<HirExprId>,
-    #[serde(default, serialize_with = "etas_utils::serde_ordered::map")]
-    pub declared_call_arguments: HashMap<HirExprId, crate::ArgumentBinding>,
+    #[serde(default)]
+    pub declared_call_arguments: BodyColumn<crate::ArgumentBinding>,
     #[serde(default, serialize_with = "etas_utils::serde_ordered::map")]
     pub source_execution_roles: HashMap<SymbolId, etas_std::StdExecutionRole>,
     #[serde(default, serialize_with = "etas_utils::serde_ordered::map")]
@@ -82,8 +84,7 @@ pub struct TypeFacts {
     #[serde(default)]
     pub methods: std::sync::Arc<crate::method::MethodIndex>,
     #[serde(default)]
-    #[serde(serialize_with = "etas_utils::serde_ordered::map")]
-    pub checked_method_calls: HashMap<HirExprId, CheckedMethodCallFact>,
+    pub checked_method_calls: BodyColumn<CheckedMethodCallFact>,
     #[serde(default)]
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
     pub bound_method_values: HashMap<HirExprId, methods::CheckedBoundMethodValueFact>,
@@ -120,12 +121,10 @@ pub struct TypeFacts {
     pub agent_method_calls: HashMap<HirExprId, SymbolId>,
     #[serde(default, serialize_with = "etas_utils::serde_ordered::map")]
     pub source_flow_calls: HashMap<HirExprId, SymbolId>,
-    #[serde(default, serialize_with = "etas_utils::serde_ordered::map")]
-    pub library_flow_calls: HashMap<HirExprId, expressions::CheckedLibraryCallFact>,
-    #[serde(serialize_with = "etas_utils::serde_ordered::map")]
-    pub std_intrinsic_calls: HashMap<HirExprId, CheckedStdCallFact>,
-    #[serde(serialize_with = "etas_utils::serde_ordered::map")]
-    pub action_calls: HashMap<HirExprId, CheckedActionCallFact>,
+    #[serde(default)]
+    pub library_flow_calls: BodyColumn<expressions::CheckedLibraryCallFact>,
+    pub std_intrinsic_calls: BodyColumn<CheckedStdCallFact>,
+    pub action_calls: BodyColumn<CheckedActionCallFact>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
     pub expr_types: HashMap<HirExprId, TypeId>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
@@ -150,8 +149,7 @@ pub struct TypeFacts {
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
     pub expr_memory_places: HashMap<HirExprId, TypeId>,
     #[serde(default)]
-    #[serde(serialize_with = "etas_utils::serde_ordered::map")]
-    pub field_projections: HashMap<HirExprId, Vec<FieldProjectionFact>>,
+    pub field_projections: BodyColumn<Vec<FieldProjectionFact>>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
     pub stmt_types: HashMap<HirStmtId, TypeId>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
@@ -200,8 +198,7 @@ pub struct TypeFacts {
     pub slice_facts: HashMap<HirExprId, CheckedSliceKind>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
     pub checked_index_errors: HashMap<HirExprId, TypeId>,
-    #[serde(serialize_with = "etas_utils::serde_ordered::map")]
-    pub generic_instantiations: HashMap<HirExprId, GenericInstantiationFact>,
+    pub generic_instantiations: BodyColumn<GenericInstantiationFact>,
     #[serde(serialize_with = "etas_utils::serde_ordered::map")]
     pub try_facts: HashMap<HirExprId, TryExprTypeFact>,
 }

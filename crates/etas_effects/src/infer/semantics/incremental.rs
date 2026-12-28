@@ -19,8 +19,6 @@ pub(super) type SpecTargets =
 pub(crate) struct Transfers {
     published: HashMap<EffectUnit, super::publication::PublishedSummary>,
     pub(crate) inputs: crate::EffectMaterializationInputs,
-    pure_exprs: super::pure_sites::PureSites<HirExprId>,
-    pure_stmts: super::pure_sites::PureSites<etas_hir::HirStmtId>,
     generic_effect_rows: RefCell<HashMap<HirExprId, Vec<(String, crate::EffectRow)>>>,
     frozen_call_targets: HashMap<HirExprId, HirItemId>,
     pub(super) recipes: Option<super::parameter_projection::NativeParameterProjectionIndex>,
@@ -38,8 +36,6 @@ impl EffectSemantics<'_> {
             published: take(&mut self.published),
             inputs: take(&mut self.inputs),
             recipes: Some(take(self.parameter_projection_index.get_mut())),
-            pure_exprs: take(&mut self.pure_exprs),
-            pure_stmts: take(&mut self.pure_stmts),
             generic_effect_rows: take(&mut self.generic_effect_rows),
             frozen_call_targets: take(&mut self.frozen_call_targets),
             discovered_external_method_sources: take(&mut self.discovered_external_method_sources),
@@ -107,8 +103,6 @@ impl EffectSemantics<'_> {
         results.value_nodes += incoming.value_nodes;
         results.touched_values.extend(incoming.touched_values);
         results.origins.values.extend(incoming.origins.values);
-        self.pure_exprs.extend(worker.pure_exprs);
-        self.pure_stmts.extend(worker.pure_stmts);
         self.generic_effect_rows
             .get_mut()
             .extend(worker.generic_effect_rows.into_inner());
@@ -151,8 +145,6 @@ impl EffectSemantics<'_> {
             inputs: self.inputs.clone(),
             // A new typed round starts from its original projection seeds.
             recipes: None,
-            pure_exprs: self.pure_exprs.clone(),
-            pure_stmts: self.pure_stmts.clone(),
             generic_effect_rows: self.generic_effect_rows.clone(),
             frozen_call_targets: self.frozen_call_targets.clone(),
             discovered_external_method_sources: self.discovered_external_method_sources.clone(),
@@ -277,12 +269,6 @@ impl EffectSemantics<'_> {
             calls.retain(clean_expr);
             !calls.is_empty()
         });
-        self.pure_exprs = old.pure_exprs;
-        self.pure_stmts = old.pure_stmts;
-        if filter {
-            self.pure_exprs.retain(clean_expr);
-            self.pure_stmts.retain(clean_stmt);
-        }
         self.generic_effect_rows = old.generic_effect_rows;
         self.generic_effect_rows
             .get_mut()

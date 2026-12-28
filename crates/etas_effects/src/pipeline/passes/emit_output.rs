@@ -84,6 +84,7 @@ impl<'a> Pass<EffectPipelineContext<'a>> for EmitOutputPass {
         effects
             .diagnostics
             .append(&mut context.registry_diagnostics);
+        effects.facts.report_sites(context.input.hir);
         context.effects = Some(effects);
         context.artifacts = Some(artifacts);
         produced(EFFECT_OUTPUT)

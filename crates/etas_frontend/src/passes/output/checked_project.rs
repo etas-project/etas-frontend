@@ -258,6 +258,7 @@ impl Pass<ProjectContext> for BuildCheckedProjectPass {
                 // checked call sites alongside the application.
                 context.units = None;
                 context.hir_body_bindings = None;
+                context.body_index = None;
                 context.module_catalog = None;
                 context.resolved_paths = None;
                 context.types = None;
@@ -364,6 +365,11 @@ impl Pass<ProjectContext> for BuildCheckedProjectPass {
                 if let Err(reason) = data.hir.freeze_body_pages() {
                     return PassResult::failed(reason);
                 }
+                if let Some(facts) = std::sync::Arc::get_mut(&mut data.types)
+                    && let Err(reason) = facts.freeze_body_columns()
+                {
+                    return PassResult::failed(reason);
+                }
             }
             if let Err(reason) = link_library(context, &mut data) {
                 return PassResult::failed(reason);
@@ -438,7 +444,26 @@ fn link_library(context: &ProjectContext, data: &mut CheckedProgramData) -> Resu
         program.release_inference_for_fir(false);
         if !preserves_base {
             program.hir.freeze_body_pages()?;
+            if let Some(facts) = std::sync::Arc::get_mut(&mut program.types) {
+                facts.freeze_body_columns()?;
+            }
         }
+    }
+    let transient_fir = context.for_fir && !context.collect_body_artifacts && !preserves_base;
+    if transient_fir && let Some(interface) = &mut data.standard_library_interface {
+        // Trim before the link creates any reverse owner edges. Keep a
+        // reusable provider and its checking interface untouched.
+        let execution = interface.for_execution(&data.std_registry);
+        if let Some(library) = &mut data.standard_library
+            && std::sync::Arc::ptr_eq(interface, &library.interface)
+            && !std::sync::Arc::ptr_eq(interface, &execution)
+        {
+            std::sync::Arc::make_mut(library).interface = execution.clone();
+            library
+                .profile
+                .counter("std.queries.released_checking_interface", 1);
+        }
+        *interface = execution;
     }
     if let Some(library) = data.standard_library.clone() {
         let _link = etas_utils::compiler_memory::stage("sdk.link");
@@ -453,10 +478,7 @@ fn link_library(context: &ProjectContext, data: &mut CheckedProgramData) -> Resu
                     .unwrap_or_else(|| library.program.clone()),
             );
         }
-        data.standard_library = match library.link_for_execution(
-            data,
-            context.for_fir && !context.collect_body_artifacts && !preserves_base,
-        ) {
+        data.standard_library = match library.link_for_execution(data, transient_fir) {
             Ok(library) => Some(library),
             Err(reason) => return Err(reason),
         };

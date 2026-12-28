@@ -226,6 +226,20 @@ impl ForeignTypeBindings {
         Ok(())
     }
 
+    pub(crate) fn is_sealed(&self) -> bool {
+        self.bindings
+            .values()
+            .map(|b| &b.owner)
+            .chain(self.specs.values().map(|b| &b.owner))
+            .chain(self.methods.values().map(|b| &b.owner))
+            .chain(self.effects.values().map(|b| &b.owner))
+            .all(|owner| matches!(owner.identities, SourceIdentities::Sealed(_)))
+    }
+
+    pub(crate) fn proof_count(&self) -> usize {
+        self.bindings.len() + self.specs.len() + self.methods.len() + self.effects.len()
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         self.bindings.is_empty()
             && self.specs.is_empty()

@@ -12,6 +12,48 @@ use super::type_check_common::{body_unit_id, hir_item_for_body_unit};
 
 pub struct TypeCheckBodyPass;
 
+impl TypeCheckBodyPass {
+    pub(crate) fn pipeline(lazy_cache: bool) -> etas_utils::Pipeline<ProjectContext> {
+        let body = etas_utils::Pipeline::new("frontend.type_body").pass(Self);
+        if lazy_cache {
+            etas_utils::Pipeline::new("frontend.restore_or_check")
+                .pass(RestoreOrCheckBodyPass(body))
+        } else {
+            body
+        }
+    }
+}
+
+/// Restore and commit at the body's ordinal. Only actual cache misses run
+/// TypeCheckBodyPass and contribute to the type-check execution count.
+struct RestoreOrCheckBodyPass(etas_utils::Pipeline<ProjectContext>);
+
+impl Pass<ProjectContext> for RestoreOrCheckBodyPass {
+    fn descriptor(&self) -> PassDescriptor {
+        let mut pass = TypeCheckBodyPass.descriptor();
+        pass.name = "RestoreOrCheckBodyPass";
+        pass
+    }
+
+    fn run(
+        &mut self,
+        context: &mut ProjectContext,
+        cx: &PassContext<ProjectContext>,
+        manager: &mut PassManager<ProjectContext>,
+    ) -> PassResult {
+        if context.streams_type_bodies()
+            && let Ok(unit) = body_unit_id(cx)
+            && let Some(output) = crate::session::fir_cache::restore_at_commit(context, unit)
+        {
+            return consume(context, unit, output, true);
+        }
+        PassResult {
+            control: manager.run_nested_pipeline(&mut self.0, context, cx.current_unit),
+            ..PassResult::unchanged()
+        }
+    }
+}
+
 impl Pass<ProjectContext> for TypeCheckBodyPass {
     fn descriptor(&self) -> PassDescriptor {
         PassDescriptor::new("TypeCheckBodyPass", PassKind::Transform)
@@ -113,10 +155,13 @@ impl Pass<ProjectContext> for TypeCheckBodyPass {
             Ok(output) => output,
             Err(interruption) => return PassResult::interrupted(interruption),
         };
+        context.body_counts.type_checked += 1;
+        if context.streams_type_bodies() {
+            return consume(context, unit, std::sync::Arc::new(output), false);
+        }
         context
             .diagnostics
             .extend(output.diagnostics.iter().cloned());
-        context.body_counts.type_checked += 1;
         context
             .type_body_outputs
             .insert(unit, std::sync::Arc::new(output));
@@ -124,6 +169,31 @@ impl Pass<ProjectContext> for TypeCheckBodyPass {
             PreservedArtifacts::All,
             ArtifactSet::from_iter([ArtifactRef::unit_kind(TYPE_OUTPUT, BODY_UNIT_KIND)]),
         )
+    }
+}
+
+fn consume(
+    context: &mut ProjectContext,
+    unit: crate::UnitId,
+    body: std::sync::Arc<etas_types::BodyTypeOutput>,
+    reused: bool,
+) -> PassResult {
+    use etas_utils::compiler_memory::{self, Owner};
+    compiler_memory::retained(Owner::BodyTypes, || {
+        let mut sizes = etas_core::memory::MemoryVisitor::default();
+        if std::sync::Arc::strong_count(&body) == 1 {
+            sizes.enqueue(&body);
+        }
+        sizes.retained_bytes() as usize
+    });
+    let result = context.commit_checked_body(unit, body, reused);
+    compiler_memory::retained(Owner::BodyTypes, || 0);
+    match result {
+        Ok(()) => PassResult::changed(
+            PreservedArtifacts::All,
+            ArtifactSet::from_iter([ArtifactRef::unit_kind(TYPE_OUTPUT, BODY_UNIT_KIND)]),
+        ),
+        Err(error) => PassResult::failed(error),
     }
 }
 
@@ -192,27 +262,56 @@ impl Pass<ProjectContext> for CheckLibraryBodiesPass {
                 ..PassResult::unchanged()
             };
         }
-        let hir = &context.hir.as_ref().expect("prepared library HIR").hir;
-        let base = context
-            .type_environment
-            .as_ref()
-            .expect("prepared signature environment");
-        let registry = &context.std_registry;
         let control = manager.execution_control();
-        // Each worker keeps its own type interner and body-local constraints.
         let executor = etas_utils::CompilerExecutor::for_request(8).limited(work.len() / 8);
-        let bodies = match executor.try_map(work.as_slice(), control, |(_, item)| {
-            check_body(hir, base, *item, registry, control)
-        }) {
-            Ok(bodies) => bodies,
-            Err(interruption) => return PassResult::interrupted(interruption),
+        let stream = context.streams_type_bodies();
+        // Only one bounded wave of checked bodies is pending at a time.
+        // Published library snapshots retain their own independently readable rows.
+        let wave = if stream {
+            executor.jobs().max(1) * 4
+        } else {
+            work.len()
         };
-        context.body_counts.type_checked += work.len();
-        for ((unit, _), body) in work.into_iter().zip(bodies) {
-            context.diagnostics.extend(body.diagnostics.iter().cloned());
-            context
-                .type_body_outputs
-                .insert(unit, std::sync::Arc::new(body));
+        for batch in work.chunks(wave) {
+            let hir = &context.hir.as_ref().expect("prepared library HIR").hir;
+            let base = context
+                .type_environment
+                .as_ref()
+                .expect("prepared signature environment");
+            let registry = &context.std_registry;
+            let bodies = match executor.try_map(batch, control, |(_, item)| {
+                check_body(hir, base, *item, registry, control)
+            }) {
+                Ok(bodies) => bodies,
+                Err(interruption) => return PassResult::interrupted(interruption),
+            };
+            context.body_counts.type_checked += batch.len();
+            use etas_utils::compiler_memory::{self, Owner};
+            if stream {
+                compiler_memory::retained(Owner::BodyTypes, || {
+                    let mut sizes = etas_core::memory::MemoryVisitor::default();
+                    sizes.enqueue(&bodies);
+                    sizes.retained_bytes() as usize
+                });
+            }
+            for (&(unit, _), body) in batch.iter().zip(bodies) {
+                if stream {
+                    if let Err(error) =
+                        context.commit_checked_body(unit, std::sync::Arc::new(body), false)
+                    {
+                        compiler_memory::retained(Owner::BodyTypes, || 0);
+                        return PassResult::failed(error);
+                    }
+                } else {
+                    context.diagnostics.extend(body.diagnostics.iter().cloned());
+                    context
+                        .type_body_outputs
+                        .insert(unit, std::sync::Arc::new(body));
+                }
+            }
+            if stream {
+                compiler_memory::retained(Owner::BodyTypes, || 0);
+            }
         }
         PassResult::changed(PreservedArtifacts::All, produced)
     }

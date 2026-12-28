@@ -32,14 +32,20 @@ use crate::{
     project::ANALYZED_BODY_UNIT_FILTER,
 };
 
+pub(super) enum BodySchedule {
+    Standard,
+    LazyCache,
+    SourceBuild,
+}
+
 #[cfg(test)]
 pub fn project_pipeline(plan: &crate::optimization::OptimizationPlan) -> Pipeline<ProjectContext> {
-    project_pipeline_for_source_build(plan, false, false)
+    project_pipeline_for_source_build(plan, BodySchedule::Standard, false)
 }
 
 pub(super) fn project_pipeline_for_source_build(
     plan: &crate::optimization::OptimizationPlan,
-    source_build: bool,
+    schedule: BodySchedule,
     compact: bool,
 ) -> Pipeline<ProjectContext> {
     Pipeline::new("frontend.check_project")
@@ -58,7 +64,7 @@ pub(super) fn project_pipeline_for_source_build(
                     Pipeline::new("frontend.standard_library_source").pass(ParseSourceFilePass),
                 ),
         )
-        .group(semantic_pipeline(false, source_build, compact, plan))
+        .group(semantic_pipeline(false, schedule, compact, plan))
         .pass(BuildCheckedProjectPass)
 }
 
@@ -68,7 +74,7 @@ pub(crate) fn candidate_body_pipeline(
     Pipeline::new("frontend.check_candidate_body")
         .pass(crate::code::pipeline::passes::FreezeDefinitionEnvironmentPass)
         .pass(crate::code::pipeline::passes::ParseCandidateDependencySourcesPass)
-        .group(semantic_pipeline(true, false, false, plan))
+        .group(semantic_pipeline(true, BodySchedule::Standard, false, plan))
         .pass(BuildCheckedProjectPass)
         .pass(crate::code::pipeline::passes::MaterializeCandidateInvocationTypesPass)
         .pass(crate::code::pipeline::passes::BuildDefinitionDescriptorsPass)
@@ -78,7 +84,7 @@ pub(crate) fn candidate_body_pipeline(
 
 fn semantic_pipeline(
     candidate: bool,
-    source_build: bool,
+    schedule: BodySchedule,
     compact: bool,
     plan: &crate::optimization::OptimizationPlan,
 ) -> Pipeline<ProjectContext> {
@@ -133,13 +139,13 @@ fn semantic_pipeline(
         filter: Some(ANALYZED_BODY_UNIT_FILTER),
     };
     pipeline = pipeline.pass(ReuseTypeBodyFactsPass);
-    pipeline = if source_build {
+    pipeline = if matches!(schedule, BodySchedule::SourceBuild) {
         pipeline.pass(crate::passes::CheckLibraryBodiesPass(bodies))
     } else {
         pipeline.for_each(
             bodies,
             UnitOrder::Stable,
-            Pipeline::new("frontend.type_body").pass(TypeCheckBodyPass),
+            TypeCheckBodyPass::pipeline(matches!(schedule, BodySchedule::LazyCache)),
         )
     };
     pipeline = pipeline

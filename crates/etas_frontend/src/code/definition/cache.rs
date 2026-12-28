@@ -9,10 +9,55 @@ use etas_code::descriptor::DescriptorLimits;
 use etas_utils::ProfileHandle;
 use std::sync::{
     Arc, OnceLock, Weak,
-    atomic::{AtomicU64, Ordering},
+    atomic::{AtomicU64, AtomicUsize, Ordering},
 };
 
 static REVISION: AtomicU64 = AtomicU64::new(1);
+
+thread_local! {
+    static DIRECTORY_BYTES: Arc<AtomicUsize> = Arc::default();
+}
+
+// Diagnostics belong to the immutable directory, not the first cache
+// entry pointing at it. Handing off a revision neither charges a second
+// copy nor releases a directory still referenced by a proof.
+pub(super) struct DirectoryCapacity {
+    live: Arc<AtomicUsize>,
+    bytes: usize,
+}
+
+impl etas_core::memory::RetainedSize for DirectoryCapacity {
+    fn visit_retained<'a>(&'a self, _: &mut etas_core::memory::MemoryVisitor<'a>) {}
+}
+
+impl DirectoryCapacity {
+    fn record(data: &mut Arc<DefinitionCatalogData>) {
+        use etas_utils::compiler_memory::{Owner, retained};
+        retained(Owner::Directory, || {
+            DIRECTORY_BYTES.with(|live| {
+                let Some(data) = Arc::get_mut(data) else {
+                    return live.load(Ordering::Relaxed);
+                };
+                let bytes = etas_core::memory::MemoryFootprint::of(data).estimated_bytes() as usize;
+                data.capacity = Some(Arc::new(Self {
+                    live: live.clone(),
+                    bytes,
+                }));
+                live.fetch_add(bytes, Ordering::Relaxed) + bytes
+            })
+        });
+    }
+}
+
+impl Drop for DirectoryCapacity {
+    fn drop(&mut self) {
+        use etas_utils::compiler_memory::{Owner, retained};
+        self.live.fetch_sub(self.bytes, Ordering::Relaxed);
+        retained(Owner::Directory, || {
+            DIRECTORY_BYTES.with(|live| live.load(Ordering::Relaxed))
+        });
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct DefinitionCatalogCache {
@@ -134,6 +179,7 @@ pub(super) fn build(
         limits,
         execution,
         &ProfileHandle::disabled(),
+        "explicit_origins",
     )
 }
 
@@ -151,12 +197,21 @@ impl DefinitionCatalog {
         program: &CheckedProgram,
         profile: &ProfileHandle,
     ) -> Result<Self, String> {
+        Self::for_consumer(program, profile, "execution")
+    }
+
+    pub(crate) fn for_consumer(
+        program: &CheckedProgram,
+        profile: &ProfileHandle,
+        consumer: &'static str,
+    ) -> Result<Self, String> {
         query(
             program,
             None,
             Default::default(),
             !program.requires_definition_catalog(),
             profile,
+            consumer,
         )
         .map_err(|error| error.to_string())
     }
@@ -174,6 +229,70 @@ impl DefinitionCatalogCache {
         })
     }
 
+    /// Advance only the type arena of the canonical execution query.
+    /// Signatures refer exclusively to the already checked prefix. Materialized
+    /// structural types have no declaration, binder or foreign origin of their
+    /// own. A replacement, or an addition carrying an identity, must reproject.
+    pub(crate) fn install_materialized(
+        checked: &mut CheckedProgramData,
+        store: Arc<etas_types::TypeStore>,
+        reason: &'static str,
+    ) -> bool {
+        if Arc::ptr_eq(&checked.type_store, &store) {
+            return true;
+        }
+        let previous = checked.type_store.len();
+        let unchanged = checked.type_store.is_checked_prefix_of(&store)
+            && (previous..store.len()).all(|slot| {
+                let id = etas_types::TypeId(slot as u32);
+                store.nominal_identity(id).is_none()
+                    && store.parameter_identity(id).is_none()
+                    && !matches!(store.get(id), Some(etas_types::Type::AgentContext(_)))
+            });
+        if unchanged && previous == store.len() {
+            return true;
+        }
+        if unchanged {
+            Self::rebind(checked, reason, |checked| checked.type_store = store);
+        } else {
+            checked.type_store = store;
+            checked.definition_catalog_cache = Self::invalidated(reason);
+        }
+        unchanged
+    }
+
+    fn canonical_entry(checked: &CheckedProgramData) -> Option<&Entry> {
+        let mut cache = checked.definition_catalog_cache.as_ref();
+        while let Some(entry) = cache.entry.get() {
+            if entry.origins.is_none() && entry.owner.mismatch(checked).is_none() {
+                return Some(entry);
+            }
+            cache = cache.next.get()?;
+        }
+        None
+    }
+
+    /// Sealing replaces each live owner with the exact checked identities
+    /// previously observed by the catalog. Rebind only after every proof
+    /// succeeds; the type arena can now retire pages without stale weak keys.
+    pub(crate) fn seal_link(checked: &mut CheckedProgramData) -> Result<(), String> {
+        let needs_proofs = !checked.foreign_type_bindings.is_sealed();
+        let retire = Arc::strong_count(&checked.type_store) == 1
+            && checked.type_store.sdk_pages_under_pressure();
+        if !needs_proofs && !retire {
+            return Ok(());
+        }
+        Self::rebind(checked, "sealed_link", |checked| {
+            if needs_proofs {
+                Arc::make_mut(&mut checked.foreign_type_bindings).freeze_for_fir()?;
+            }
+            if retire {
+                Arc::make_mut(&mut checked.type_store).retire_sdk_pages();
+            }
+            Ok(())
+        })
+    }
+
     /// FIR discards parsed sources, reverse syntax maps and solver scratch
     /// data. None participate in a checked descriptor once origins are frozen.
     /// Drop the weak keys first so they don't prevent exclusive reclamation.
@@ -181,21 +300,23 @@ impl DefinitionCatalogCache {
         checked: &mut CheckedProgramData,
         freeze: impl FnOnce(&mut CheckedProgramData) -> T,
     ) -> T {
-        let mut current = Some(checked.definition_catalog_cache.as_ref());
-        let mut retained = None;
-        while let Some(cache) = current {
-            if let Some(entry) = cache.entry.get()
-                && entry.origins.is_none()
-                && entry.owner.mismatch(checked).is_none()
-            {
-                retained = Some((entry.execution, entry.revision, entry.data.clone()));
-                break;
-            }
-            current = cache.next.get().map(Arc::as_ref);
-        }
-        checked.definition_catalog_cache = Self::invalidated("fir_handoff");
-        checked.release_parsed_sources();
-        checked.release_inference_for_fir(false);
+        Self::rebind(checked, "fir_handoff", |checked| {
+            checked.release_parsed_sources();
+            checked.release_inference_for_fir(false);
+            freeze(checked)
+        })
+    }
+
+    // Only these identity-preserving operations can carry a proof forward.
+    // All fallible callers discard the private revision on failure.
+    fn rebind<T>(
+        checked: &mut CheckedProgramData,
+        reason: &'static str,
+        freeze: impl FnOnce(&mut CheckedProgramData) -> T,
+    ) -> T {
+        let retained = Self::canonical_entry(checked)
+            .map(|entry| (entry.execution, entry.revision, entry.data.clone()));
+        checked.definition_catalog_cache = Self::invalidated(reason);
         // Freeze the same checked identities between the old and new weak
         // owner keys. A later Arc::make_mut would invalidate the fresh key.
         let result = freeze(checked);
@@ -219,11 +340,21 @@ fn query(
     limits: DescriptorLimits,
     execution: bool,
     profile: &ProfileHandle,
+    consumer: &'static str,
 ) -> Result<DefinitionCatalog, ProjectionError> {
     let mut cache = checked.definition_catalog_cache.as_ref();
     let mut reason = cache.reason.unwrap_or("cold");
     let trace = |reason: &str, revision: u64| {
         profile.is_enabled().then(|| {
+            let hit = reason == "hit";
+            profile.counter(
+                if hit {
+                    "std.catalog.shared_hits"
+                } else {
+                    "std.catalog.constructions"
+                },
+                1,
+            );
             profile.span_with_attrs(
                 "std.execution_catalog",
                 "std",
@@ -239,6 +370,28 @@ fn query(
                     ),
                     ("types".into(), checked.type_store.len().to_string()),
                     ("reason".into(), reason.into()),
+                    ("consumer".into(), consumer.into()),
+                    (
+                        "selection".into(),
+                        if execution { "execution" } else { "complete" }.into(),
+                    ),
+                    (
+                        "origins".into(),
+                        if origins.is_some() {
+                            "explicit"
+                        } else {
+                            "canonical"
+                        }
+                        .into(),
+                    ),
+                    (
+                        "binding_overlay".into(),
+                        checked.foreign_type_bindings.proof_count().to_string(),
+                    ),
+                    (
+                        "instance_overlay".into(),
+                        checked.native_instantiations.instances().len().to_string(),
+                    ),
                 ]
                 .into(),
             )
@@ -275,7 +428,8 @@ fn query(
         };
         &canonical
     };
-    let catalog = super::collect::build(checked.clone(), selected, limits, execution)?;
+    let mut catalog = super::collect::build(checked.clone(), selected, limits, execution)?;
+    DirectoryCapacity::record(&mut catalog.data);
     let _ = cache.entry.set(Entry {
         execution,
         revision,

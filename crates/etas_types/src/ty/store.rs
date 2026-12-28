@@ -748,6 +748,17 @@ impl TypeStore {
         identities
     }
 
+    /// Sparse binder directory in stable TypeId order, including inherited slots.
+    pub fn checked_parameters(
+        &self,
+    ) -> impl Iterator<Item = (TypeId, &CanonicalTypeParameterIdentity)> {
+        self.base
+            .iter()
+            .flat_map(|base| &base.0.parameter_identities)
+            .chain(self.parameter_identities.iter())
+            .map(|(&id, identity)| (id, identity))
+    }
+
     pub fn parameter_identity(&self, id: TypeId) -> Option<&CanonicalTypeParameterIdentity> {
         self.parameter_identities
             .get(&id)
@@ -911,12 +922,12 @@ impl TypeStore {
         )
     }
 
-    pub fn with_local_parts(
-        base: SharedTypeBase,
-        types: Vec<Type>,
-        nominal_identities: BTreeMap<TypeId, etas_code::DefinitionKey>,
-        parameter_identities: BTreeMap<TypeId, CanonicalTypeParameterIdentity>,
-    ) -> Result<Self, &'static str> {
+    pub(crate) fn validate_local_parts(
+        base: &SharedTypeBase,
+        types: &[Type],
+        nominal_identities: &BTreeMap<TypeId, etas_code::DefinitionKey>,
+        parameter_identities: &BTreeMap<TypeId, CanonicalTypeParameterIdentity>,
+    ) -> Result<(), &'static str> {
         let base_len = base.len();
         // Most body deltas only add structural types. Building sets of the
         // entire SDK's declaration and generic identities for every body
@@ -925,7 +936,7 @@ impl TypeStore {
         if !nominal_identities.is_empty() {
             keys.extend(base.0.nominal_identities.values());
         }
-        for (id, key) in &nominal_identities {
+        for (id, key) in nominal_identities {
             let local = (id.0 as usize).checked_sub(base_len);
             if !local
                 .and_then(|index| types.get(index))
@@ -935,18 +946,32 @@ impl TypeStore {
                 return Err("invalid or duplicate body nominal identity");
             }
         }
-        let mut parameter_ids = HashMap::with_capacity(parameter_identities.len());
-        for (id, key) in &parameter_identities {
+        let mut parameters = std::collections::HashSet::with_capacity(parameter_identities.len());
+        for (id, key) in parameter_identities {
             let local = (id.0 as usize).checked_sub(base_len);
             if !key.valid_owner()
                 || !matches!(local.and_then(|index| types.get(index)), Some(Type::Named(name)) if name.source_parameter.is_none())
                 || base.0.parameter_ids.contains_key(key)
-                || parameter_ids.insert(key.clone(), *id).is_some()
+                || !parameters.insert(key)
                 || nominal_identities.contains_key(id)
             {
                 return Err("invalid or duplicate body parameter identity");
             }
         }
+        Ok(())
+    }
+
+    pub fn with_local_parts(
+        base: SharedTypeBase,
+        types: Vec<Type>,
+        nominal_identities: BTreeMap<TypeId, etas_code::DefinitionKey>,
+        parameter_identities: BTreeMap<TypeId, CanonicalTypeParameterIdentity>,
+    ) -> Result<Self, &'static str> {
+        Self::validate_local_parts(&base, &types, &nominal_identities, &parameter_identities)?;
+        let parameter_ids = parameter_identities
+            .iter()
+            .map(|(&id, key)| (key.clone(), id))
+            .collect::<HashMap<_, _>>();
         Ok(Self {
             checked_lookup: Default::default(),
             specializations: None,
@@ -1255,7 +1280,7 @@ impl TypeInterner {
     }
 }
 
-fn canonical_type(ty: Type) -> Type {
+pub(crate) fn canonical_type(ty: Type) -> Type {
     match ty {
         Type::Existential { mut bounds } => {
             bounds.sort_by(|left, right| {

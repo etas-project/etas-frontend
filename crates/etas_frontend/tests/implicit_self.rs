@@ -217,7 +217,7 @@ flow main() -> Result<never, string> {
         .iter()
         .find(|(expr, _)| {
             matches!(
-                checked.hir.exprs.get(**expr),
+                checked.hir.exprs.get(*expr),
                 Some(etas_hir::HirExpr::SpecMethodCall { .. })
             )
         })

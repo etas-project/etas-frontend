@@ -67,7 +67,117 @@ impl MethodTable {
 #[derive(Serialize, Deserialize)]
 enum StoredTypes {
     Full(Arc<etas_types::TypeStore>),
-    Prefix { sdk: bool, len: usize },
+    Prefix {
+        sdk: bool,
+        len: usize,
+    },
+    // Keep the old discriminants readable. The authenticated link key binds
+    // this suffix to this exact checked caller/SDK, never just an arena length.
+    Append {
+        sdk: bool,
+        base_len: usize,
+        rows: Vec<AppendedType>,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+enum AppendedType {
+    Structural(etas_types::Type),
+    Nominal(etas_code::DefinitionKey, etas_types::Type),
+    Parameter(etas_types::ty::CanonicalTypeParameterIdentity, String),
+}
+
+impl StoredTypes {
+    fn capture(
+        sdk: bool,
+        base: &etas_types::TypeStore,
+        store: &Arc<etas_types::TypeStore>,
+    ) -> Self {
+        if store.is_checked_prefix_of(base) {
+            return Self::Prefix {
+                sdk,
+                len: store.len(),
+            };
+        }
+        if store.len() <= base.len() || !base.is_checked_prefix_of(store) {
+            return Self::Full(store.clone());
+        }
+        // Index directly into the appended slots. Iterating from slot zero
+        // would fault every type page of a large sparse SDK during caching.
+        let mut rows = Vec::with_capacity(store.len() - base.len());
+        for slot in base.len()..store.len() {
+            let id = etas_types::TypeId(slot as u32);
+            let Some(ty) = store.get(id) else {
+                return Self::Full(store.clone());
+            };
+            rows.push(if let Some(key) = store.nominal_identity(id) {
+                AppendedType::Nominal(key.clone(), ty.clone())
+            } else if let Some(key) = store.parameter_identity(id) {
+                let etas_types::Type::Named(name) = ty else {
+                    return Self::Full(store.clone());
+                };
+                AppendedType::Parameter(key.clone(), name.name.clone())
+            } else {
+                AppendedType::Structural(ty.clone())
+            });
+        }
+        Self::Append {
+            sdk,
+            base_len: base.len(),
+            rows,
+        }
+    }
+
+    fn restore(
+        self,
+        caller: &CheckedProgramData,
+        sdk: &CheckedProgram,
+    ) -> Option<Arc<etas_types::TypeStore>> {
+        let base = |library| {
+            if library {
+                &sdk.type_store
+            } else {
+                &caller.type_store
+            }
+        };
+        match self {
+            Self::Full(store) => Some(store),
+            Self::Prefix { sdk, len } => {
+                let owner = base(sdk);
+                if len == owner.len() {
+                    Some(owner.clone())
+                } else {
+                    Some(Arc::new(owner.checked_prefix(len)?))
+                }
+            }
+            Self::Append {
+                sdk,
+                base_len,
+                rows,
+            } => {
+                let owner = base(sdk);
+                if owner.len() != base_len {
+                    return None;
+                }
+                let mut interner = etas_types::TypeInterner::from_checked_store(owner);
+                for (offset, row) in rows.into_iter().enumerate() {
+                    let id = match row {
+                        AppendedType::Structural(ty) => interner.intern(ty),
+                        AppendedType::Nominal(key, ty) => {
+                            interner.intern_canonical_nominal(key, ty).ok()?
+                        }
+                        AppendedType::Parameter(key, name) => {
+                            interner.intern_canonical_parameter(key, name).ok()?
+                        }
+                    };
+                    if id.0 as usize != base_len + offset {
+                        return None;
+                    }
+                }
+                Some(Arc::new(interner.into_store()))
+            }
+        }
+    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -160,14 +270,7 @@ impl LinkImage {
                 .or_insert_with(|| {
                     let store = &program.type_store;
                     self.stores
-                        .push(if store.is_checked_prefix_of(&base.type_store) {
-                            StoredTypes::Prefix {
-                                sdk: is_sdk,
-                                len: store.len(),
-                            }
-                        } else {
-                            StoredTypes::Full(store.clone())
-                        });
+                        .push(StoredTypes::capture(is_sdk, &base.type_store, store));
                     self.stores.len() - 1
                 })
         });
@@ -201,17 +304,7 @@ impl LinkImage {
         let stores = self
             .stores
             .into_iter()
-            .map(|store| match store {
-                StoredTypes::Full(store) => Some(store),
-                StoredTypes::Prefix { sdk: library, len } => {
-                    let owner = if library { sdk.as_ref() } else { caller };
-                    if len == owner.type_store.len() {
-                        Some(owner.type_store.clone())
-                    } else {
-                        Some(Arc::new(owner.type_store.checked_prefix(len)?))
-                    }
-                }
-            })
+            .map(|store| store.restore(caller, sdk))
             .collect::<Option<Vec<_>>>()?;
         for node in self.nodes {
             let mut program = if node.sdk { sdk.as_ref() } else { caller }.clone();

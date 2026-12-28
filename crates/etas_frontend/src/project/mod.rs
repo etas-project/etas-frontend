@@ -28,6 +28,7 @@ pub(crate) use dependency_namespaces::DependencyModuleNamespaces;
 pub(crate) use external_anchors::ExternalImportAnchorIndex;
 pub(crate) use standard_library::LinkImage;
 pub(crate) use standard_library::catalog;
+pub(crate) mod body_index;
 mod hir_bindings;
 mod import_graph;
 mod incremental;

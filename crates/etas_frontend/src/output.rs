@@ -1940,7 +1940,14 @@ impl CheckedProgramData {
             return true;
         }
         let Some(library) = self.standard_library_interface.as_ref().filter(|library| {
-            library.prepared_signatures.is_some() || library.prepared_external.is_some()
+            library.prepared_signatures.is_some()
+                || library.prepared_external.is_some()
+                || (library.has_installed_validation(&self.std_registry)
+                    && library
+                        .validation
+                        .0
+                        .get()
+                        .is_some_and(|owner| owner.hydrated))
         }) else {
             return false;
         };
@@ -2122,6 +2129,7 @@ pub struct StandardLibraryValidation(std::sync::OnceLock<Arc<StandardLibraryVali
 
 #[derive(Debug)]
 struct StandardLibraryValidationOwner {
+    hydrated: bool,
     descriptor_fingerprint: Option<etas_code::CodeFingerprint>,
     contracts: Option<Arc<StandardLibraryContracts>>,
     interface: std::sync::Weak<StandardLibraryInterface>,
@@ -2167,12 +2175,42 @@ impl StandardLibraryInterface {
     ) {
         self.validation.0.get_or_init(|| {
             Arc::new(StandardLibraryValidationOwner {
+                hydrated: false,
                 contracts,
                 descriptor_fingerprint,
                 interface: Arc::downgrade(self),
                 registry: Arc::downgrade(registry),
             })
         });
+    }
+
+    /// A one-shot FIR graph needs declaration identities and original
+    /// metadata, but never imports signatures or checks signatures again.
+    /// Rebind the proof only for this exact validated interface and registry.
+    pub(crate) fn for_execution(
+        self: &Arc<Self>,
+        registry: &Arc<etas_std::StdRegistry>,
+    ) -> Arc<Self> {
+        if self.prepared_external.is_none() || !self.has_installed_validation(registry) {
+            return self.clone();
+        }
+        let view = Arc::new(Self {
+            prepared_signatures: None,
+            prepared_external: None,
+            signature_fallback: None,
+            validation: Default::default(),
+            ..self.as_ref().clone()
+        });
+        view.validation.0.get_or_init(|| {
+            Arc::new(StandardLibraryValidationOwner {
+                hydrated: true,
+                contracts: None,
+                descriptor_fingerprint: self.installed_fingerprint(&self.descriptors),
+                interface: Arc::downgrade(&view),
+                registry: Arc::downgrade(registry),
+            })
+        });
+        view
     }
 
     // Cloning or mutating an interface must not transfer the validation of

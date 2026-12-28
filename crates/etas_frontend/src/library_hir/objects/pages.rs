@@ -136,8 +136,8 @@ impl Module {
         if encoded.len() == size {
             return decode_prepared_value(encoded);
         }
-        let _lease =
-            etas_utils::CompilerExecutor::current_budget().map(|b| b.reserve_batch(size, 1));
+        let _lease = etas_utils::CompilerExecutor::current_budget()
+            .map(|b| b.reserve_batch_for(etas_utils::compiler_memory::Owner::Sdk, size, 1));
         let payload = decompressor.decompress(encoded, size).map_err(error)?;
         if payload.len() != size {
             return Err(error("truncated decompressed definition page"));

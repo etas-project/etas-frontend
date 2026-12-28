@@ -46,6 +46,7 @@ impl Pass<ProjectContext> for BuildSignatureFactsPass {
             .extend(output.diagnostics.iter().cloned());
         context.signature_types = Some(output);
         context.type_body_outputs.clear();
+        context.type_stream = Default::default();
         context.types = None;
         PassResult::changed(PreservedArtifacts::All, ArtifactSet::one(SIGNATURE_FACTS))
     }

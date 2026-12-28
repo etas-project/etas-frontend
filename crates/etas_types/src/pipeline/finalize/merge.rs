@@ -1,17 +1,17 @@
-use std::sync::Arc;
+use std::borrow::Cow;
 
-use crate::{BodyTypeOutput, SignatureEnvironment, TypeInterner, TypeOutput, TypeStore};
+use super::BodyCommit;
+use crate::{BodyTypeOutput, SignatureEnvironment, TypeOutput};
 
 pub fn merge_body_deltas<'a>(
     base: &SignatureEnvironment,
     bodies: impl IntoIterator<Item = &'a BodyTypeOutput>,
 ) -> Result<TypeOutput, String> {
-    let output = TypeOutput {
-        facts: base.facts.clone(),
-        store: Arc::new(TypeStore::with_base(base.types.clone())),
-        diagnostics: base.diagnostics.to_vec(),
-    };
-    output.extend_body_deltas(base, bodies)
+    let mut commit = BodyCommit::start(base);
+    for body in bodies {
+        commit.append(base, Cow::Borrowed(body))?;
+    }
+    commit.finish()
 }
 
 impl TypeOutput {
@@ -19,29 +19,15 @@ impl TypeOutput {
     /// expression facts stay in place. Each new body still has its own local
     /// type namespace relative to the original frozen signatures.
     pub fn extend_body_deltas<'a>(
-        mut self,
+        self,
         base: &SignatureEnvironment,
         bodies: impl IntoIterator<Item = &'a BodyTypeOutput>,
     ) -> Result<Self, String> {
-        if !self
-            .store
-            .base()
-            .is_some_and(|owner| owner.ptr_eq(&base.types))
-        {
-            return Err("type facts belong to a different signature type base".into());
-        }
-        let mut interner = TypeInterner::from_store(Arc::unwrap_or_clone(self.store));
+        let mut commit = BodyCommit::resume(base, self)?;
         for body in bodies {
-            let body_facts = super::remap::remap_body_delta(body, base, &mut interner)?;
-            merge_facts(Arc::make_mut(&mut self.facts), body_facts)?;
-            self.diagnostics.extend(body.diagnostics.iter().cloned());
+            commit.append(base, Cow::Borrowed(body))?;
         }
-        // Enum layouts and the global representation budget apply to the
-        // entire result, even when a round adds a single body.
-        super::runtime_layouts::materialize(&self.facts, &mut interner)
-            .map_err(|error| error.to_string())?;
-        self.store = Arc::new(interner.into_store());
-        Ok(self)
+        commit.finish()
     }
 }
 
@@ -60,7 +46,10 @@ pub fn merge_body_deltas_with_application<'a>(
     )
 }
 
-fn merge_facts(facts: &mut crate::TypeFacts, body: crate::TypeFacts) -> Result<(), String> {
+pub(super) fn merge_facts(
+    facts: &mut crate::TypeFacts,
+    body: crate::TypeFacts,
+) -> Result<(), String> {
     facts
         .body_spec_dependencies
         .extend(body.body_spec_dependencies);

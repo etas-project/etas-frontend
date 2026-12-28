@@ -43,13 +43,13 @@ impl Pass<ProjectContext> for AgentEffectLegalityPass {
             Ok(items) => items,
             Err(reason) => return PassResult::failed(reason),
         };
-        for (expression, summary) in &effects.facts.expr_effects {
-            let Some(owner) = hir.index().expr_item.get(expression).copied() else {
+        for (expression, summary) in effects.facts.expr_effects.iter() {
+            let Some(owner) = hir.index().expr_item.get(&expression).copied() else {
                 continue;
             };
-            let (reads, version_dependencies) = dependencies(hir, *expression);
+            let (reads, version_dependencies) = dependencies(hir, expression);
             facts.expressions.insert(
-                *expression,
+                expression,
                 AgentExpressionLegalityFact {
                     owner,
                     reads,

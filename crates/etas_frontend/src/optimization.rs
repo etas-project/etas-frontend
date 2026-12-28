@@ -216,6 +216,13 @@ pub(crate) fn current_optimization_body(
         .expect("body optimization pass requires a current unit");
     assert_eq!(unit.kind, BODY_UNIT_KIND);
     let unit_id = UnitId(unit.id as u32);
+    if let Some(index) = &context.body_index {
+        let (blocks, expressions) = index.nodes(unit_id);
+        return OptimizationBody {
+            blocks: blocks.to_vec(),
+            expressions: expressions.to_vec(),
+        };
+    }
     let units = context
         .units
         .as_ref()

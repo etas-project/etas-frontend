@@ -74,7 +74,7 @@ pub(super) fn append(output: Vec<u8>, value: impl Serialize) -> Option<Vec<u8>> 
     let size = budget
         .as_ref()
         .map_or(MAX_PAGE, |b| b.available().clamp(MIN_PAGE, MAX_PAGE));
-    let lease = budget.map(|b| b.reserve_page(size));
+    let lease = budget.map(|b| b.reserve_page_for(etas_utils::compiler_memory::Owner::Cache, size));
     let mut writer = Encoder {
         codec: zstd::bulk::Compressor::new(3).ok()?,
         raw: Vec::with_capacity(size),
@@ -119,7 +119,8 @@ impl Decoder<'_> {
         if self.page.capacity() < size {
             self.page = Vec::new();
             self._lease = None;
-            self._lease = CompilerExecutor::current_budget().map(|b| b.reserve_page(size));
+            self._lease = CompilerExecutor::current_budget()
+                .map(|b| b.reserve_page_for(etas_utils::compiler_memory::Owner::Cache, size));
             self.page = Vec::with_capacity(size);
         }
         self.page.clear();

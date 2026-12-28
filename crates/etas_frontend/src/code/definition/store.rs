@@ -115,6 +115,8 @@ impl DefinitionCatalog {
 /// Immutable definition indices shared by views of the same checked revision.
 #[derive(serde::Serialize, serde::Deserialize, Clone, etas_core::RetainedSize)]
 pub struct DefinitionCatalogData {
+    #[serde(skip)]
+    pub(super) capacity: Option<Arc<super::cache::DirectoryCapacity>>,
     pub(super) origins: Arc<DefinitionOrigins>,
     pub(super) identities: DefinitionIdentityIndex,
     #[serde(skip)]
@@ -584,23 +586,21 @@ impl DefinitionCatalog {
                 })
                 .or_insert(Some(identity));
         }
-        for ty in (0..self.checked.type_store.len() as u32).map(etas_types::TypeId) {
-            let identity = self
-                .checked
-                .type_store
-                .parameter_identity(ty)
-                .cloned()
-                .or_else(|| {
-                    let parameter = self.identities.implementation_parameter(ty)?;
-                    CanonicalTypeParameterIdentity::new_scoped(
-                        parameter.owner.clone(),
-                        parameter.position,
-                    )
-                    .ok()
-                });
-            if let Some(identity) = identity {
+        // Keep the same precedence as parameter_identity(..).or_else(..).
+        // A structural slot cannot contribute a binder. Visiting it here
+        // would turn each cross-program relocation into a full arena scan.
+        for (ty, parameter) in self.identities.implementation_parameters() {
+            if (ty.0 as usize) < self.checked.type_store.len()
+                && let Ok(identity) = CanonicalTypeParameterIdentity::new_scoped(
+                    parameter.owner.clone(),
+                    parameter.position,
+                )
+            {
                 parameters.insert(ty, Some(identity));
             }
+        }
+        for (ty, identity) in self.checked.type_store.checked_parameters() {
+            parameters.insert(ty, Some(identity.clone()));
         }
         parameters
             .into_iter()

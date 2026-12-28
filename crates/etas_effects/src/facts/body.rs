@@ -75,7 +75,6 @@ impl BodyEffectOutput {
             iteration_call_sources,
             metadata_call_targets,
             generic_effect_rows,
-            expr_effects,
             handler_values,
             handle_applications,
             performed_actions,
@@ -93,13 +92,21 @@ impl BodyEffectOutput {
                     .insert(*key, projection.clone());
             }
         }
-        for (stmt, fact) in &facts.stmt_effects {
+        for (expr, fact) in facts.expr_effects.iter() {
+            let owner = index.expr_item.get(&expr).ok_or_else(|| {
+                format!("effect fact has no validated expression owner: {expr:?}")
+            })?;
+            if let Some(body) = bodies.get_mut(owner) {
+                body.facts.expr_effects.insert(expr, fact.clone());
+            }
+        }
+        for (stmt, fact) in facts.stmt_effects.iter() {
             let owner = index
                 .stmt_item
-                .get(stmt)
+                .get(&stmt)
                 .ok_or_else(|| format!("effect fact has no validated statement owner: {stmt:?}"))?;
             if let Some(body) = bodies.get_mut(owner) {
-                body.facts.stmt_effects.insert(*stmt, fact.clone());
+                body.facts.stmt_effects.insert(stmt, fact.clone());
             }
         }
         for (symbol, summary) in &facts.inferred_parameter_effects {
@@ -174,7 +181,7 @@ impl BodyEffectOutput {
                     .insert(reference.clone(), analysis.clone());
             }
         }
-        for (unit, fact) in &facts.unit_effects {
+        for (unit, fact) in facts.unit_effects.shared() {
             let owner = match unit {
                 EffectUnit::Item(item) => item,
                 EffectUnit::HandlerArm { owner, .. }
@@ -194,7 +201,7 @@ impl BodyEffectOutput {
             }
         }
         for (item, body) in &mut bodies {
-            if let Some(summary) = facts.item_effects.get(item) {
+            if let Some(summary) = facts.item_effects.shared().get(item) {
                 body.facts.item_effects.insert(*item, summary.clone());
             }
             if let Some(requirements) = facts.requirements.items.get(item) {
@@ -229,7 +236,7 @@ impl BodyEffectOutput {
             let body = bodies.get_mut(&item).ok_or_else(|| {
                 format!("effect symbol {symbol:?} has no projected body {item:?}")
             })?;
-            if let Some(summary) = facts.symbol_effects.get(&symbol) {
+            if let Some(summary) = facts.symbol_effects.shared().get(&symbol) {
                 body.facts.symbol_effects.insert(symbol, summary.clone());
             }
             if let Some(requirements) = facts.requirements.symbols.get(&symbol) {

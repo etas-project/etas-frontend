@@ -1,12 +1,13 @@
 //! A manifest-authenticated directory separates declarations, type lookup,
-//! encoded type pages, layouts and module-specific checked execution facts.
+//! encoded type pages and layouts. New images place execution proofs with
+//! each definition. The previous module proof directory remains readable.
 //! Random type lookup is infallible after installation. Keep a small verified
 //! encoded backing for dynamic reads and inflate only visited type pages.
 use super::*;
 use etas_utils::{CompilerExecutor, ProfileHandle};
 use std::io::{Read, Seek, SeekFrom};
 
-const MAGIC: &[u8; 8] = b"ETASSHR6";
+const MAGIC: &[u8; 8] = b"ETASSHR7";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 struct Block {
@@ -65,7 +66,9 @@ impl Block {
     ) -> Result<T, LibraryHirImageError> {
         let compressed = self.size < self.raw;
         let scratch = self.size as usize + if compressed { self.raw as usize } else { 0 };
-        let _lease = CompilerExecutor::current_budget().map(|b| b.reserve_batch(scratch.max(1), 1));
+        let _lease = CompilerExecutor::current_budget().map(|b| {
+            b.reserve_batch_for(etas_utils::compiler_memory::Owner::Sdk, scratch.max(1), 1)
+        });
         source.seek(SeekFrom::Start(self.offset)).map_err(error)?;
         let mut bytes = vec![0; self.size as usize];
         source.read_exact(&mut bytes).map_err(error)?;
@@ -86,46 +89,46 @@ impl Block {
     }
 }
 
-pub(super) fn encode(
-    mut image: LibraryHirImage,
-    index: &LibraryObjectIndex,
-) -> Result<(Directory, Vec<u8>), LibraryHirImageError> {
-    // These rows are filtered by into_execution_slice using exactly these
-    // owner relations. A selected module can include additional rows; the
-    // original definition-level projection still runs after assembly.
-    let mut groups = BTreeMap::<ModuleId, etas_effects::EffectFacts>::new();
-    let effects = Arc::make_mut(&mut image.effects);
-    let owners = image
-        .program
+// Same owners as into_execution_slice. Each binding proof is authenticated
+// in the same page as its owning body. Data with no definition owner remains
+// in the shared image for the final conservative projection.
+pub(super) fn split_proofs(
+    program: &HirProgram,
+    effects: &mut etas_effects::EffectFacts,
+    parts: &mut BTreeMap<HirItemId, ModuleBodies>,
+) {
+    let owners = program
         .items
         .iter()
-        .filter_map(|(id, item)| item.symbol().map(|symbol| (symbol, index.definitions[&id])))
+        .filter_map(|(id, item)| item.symbol().map(|symbol| (symbol, id)))
         .collect::<BTreeMap<_, _>>();
     macro_rules! split {
-        ($field:ident $(.$child:ident)?, $module:expr) => {
+        ($field:ident $(.$child:ident)?, $owner:expr) => {
             for (id, value) in std::mem::take(&mut effects.$field$(.$child)?) {
-                if let Some(module) = ($module)(id) {
-                    groups.entry(module).or_default().$field$(.$child)?.insert(id, value);
+                if let Some(body) = ($owner)(id).and_then(|item| parts.get_mut(&item)) {
+                    body.effects.$field$(.$child)?.insert(id, value);
                 } else {
                     effects.$field$(.$child)?.insert(id, value);
                 }
             }
         };
     }
-    split!(requirements.items, |id| index.definitions.get(&id).copied());
-    split!(interpreter_support.items, |id| index
-        .definitions
-        .get(&id)
-        .copied());
+    split!(requirements.items, Some);
+    split!(interpreter_support.items, Some);
     split!(requirements.symbols, |id| owners.get(&id).copied());
     split!(symbol_effects, |id| owners.get(&id).copied());
     split!(
         inferred_parameter_effects,
-        |id| match image.program.symbols.get(id).map(|s| &s.def) {
-            Some(SymbolDef::Param { owner, .. }) => index.definitions.get(owner).copied(),
+        |id| match program.symbols.get(id).map(|s| &s.def) {
+            Some(SymbolDef::Param { owner, .. }) => Some(*owner),
             _ => None,
         }
     );
+}
+
+pub(super) fn encode(
+    mut image: LibraryHirImage,
+) -> Result<(Directory, Vec<u8>), LibraryHirImageError> {
     let store = std::mem::take(&mut image.type_store);
     let layouts = std::mem::take(&mut Arc::make_mut(&mut image.types).enum_layouts);
     let mut bytes = MAGIC.to_vec();
@@ -140,20 +143,13 @@ pub(super) fn encode(
     let types = Block::append(&mut bytes, dir, true)?;
     let payload = Block::append(&mut bytes, pages, false)?;
     let layouts = Block::append(&mut bytes, layouts.encode_sdk_pages().map_err(error)?, true)?;
-    let mut facts = BTreeMap::new();
-    for (module, group) in groups {
-        facts.insert(
-            module,
-            Block::append(&mut bytes, encode_prepared_value(&group)?, true)?,
-        );
-    }
     Ok((
         Directory {
             image,
             types,
             payload,
             layouts,
-            facts,
+            facts: BTreeMap::new(),
             size: bytes.len() as u64,
         },
         bytes,
@@ -172,7 +168,10 @@ impl Directory {
             }
             next += page.size as u64;
         }
-        if next != self.size || self.facts.keys().any(|m| !index.modules.contains_key(m)) {
+        if next != self.size
+            || (index.definition_proofs && !self.facts.is_empty())
+            || self.facts.keys().any(|m| !index.modules.contains_key(m))
+        {
             return Err(error("incomplete installed shared object directory"));
         }
         Ok(())
@@ -187,7 +186,12 @@ impl Directory {
     ) -> Result<(LibraryHirImage, usize), LibraryHirImageError> {
         let mut header = [0; 8];
         source.read_exact(&mut header).map_err(error)?;
-        if &header != MAGIC || source.seek(SeekFrom::End(0)).map_err(error)? != self.size {
+        let expected = if index.definition_proofs {
+            MAGIC
+        } else {
+            b"ETASSHR6"
+        };
+        if &header != expected || source.seek(SeekFrom::End(0)).map_err(error)? != self.size {
             return Err(error("incompatible installed shared object"));
         }
         let mut total = header.len() as u64;
@@ -221,28 +225,30 @@ impl Directory {
         }
         let effects = Arc::make_mut(&mut image.effects);
         let mut count = 0;
-        for id in index.selected_modules(definitions) {
-            let Some(block) = self.facts.get(&id) else {
-                continue;
-            };
-            let group: etas_effects::EffectFacts =
-                block.read(&mut source, &mut total, |bytes| {
-                    decode_prepared_value(bytes)
-                })?;
-            effects.requirements.items.extend(group.requirements.items);
-            effects
-                .requirements
-                .symbols
-                .extend(group.requirements.symbols);
-            effects.symbol_effects.extend(group.symbol_effects);
-            effects
-                .inferred_parameter_effects
-                .extend(group.inferred_parameter_effects);
-            effects
-                .interpreter_support
-                .items
-                .extend(group.interpreter_support.items);
-            count += 1;
+        if !self.facts.is_empty() {
+            for id in index.selected_modules(definitions) {
+                let Some(block) = self.facts.get(&id) else {
+                    continue;
+                };
+                let group: etas_effects::EffectFacts =
+                    block.read(&mut source, &mut total, |bytes| {
+                        decode_prepared_value(bytes)
+                    })?;
+                effects.requirements.items.extend(group.requirements.items);
+                effects
+                    .requirements
+                    .symbols
+                    .extend(group.requirements.symbols);
+                effects.symbol_effects.extend(group.symbol_effects);
+                effects
+                    .inferred_parameter_effects
+                    .extend(group.inferred_parameter_effects);
+                effects
+                    .interpreter_support
+                    .items
+                    .extend(group.interpreter_support.items);
+                count += 1;
+            }
         }
         profile.counter("std.shared.total_bytes", self.size);
         profile.counter("std.shared.read_bytes", total);

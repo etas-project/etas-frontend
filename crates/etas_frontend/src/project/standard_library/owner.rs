@@ -3,7 +3,7 @@ use std::{collections::HashMap, sync::Arc};
 use etas_types::{TypeInterner, TypeOutput, TypeSubstitutionEngine};
 
 use super::{
-    catalog,
+    DefinitionCatalog,
     instantiation::{self, ForeignMethodInstantiation, NativeGenericArgument, NativeInstantiation},
 };
 use crate::{CheckedProgramData, code::definition::NativeTypeCorrespondence};
@@ -15,7 +15,8 @@ pub(super) fn prepare(
     consumer_calls: &[NativeInstantiation],
     limits: etas_code::descriptor::DescriptorLimits,
     control: &dyn etas_utils::PipelineExecutionControl,
-) -> Result<(), String> {
+    profile: &etas_utils::ProfileHandle,
+) -> Result<Option<(instantiation::PreparedInstantiations, bool)>, String> {
     // Imported defaults evaluate in their defining revision. Their argument
     // slots and result must also have concrete types in the caller's arena.
     let mut default_types = std::collections::BTreeSet::new();
@@ -47,10 +48,15 @@ pub(super) fn prepare(
         }
     }
     if applications.is_empty() && default_types.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
-    let source = Arc::new(catalog(Arc::new(library.clone()))?);
-    let target = catalog(Arc::new(owner.clone()))?;
+    let source = Arc::new(DefinitionCatalog::for_consumer(
+        &Arc::new(library.clone()),
+        profile,
+        "reverse.sdk",
+    )?);
+    let target =
+        DefinitionCatalog::for_consumer(&Arc::new(owner.clone()), profile, "reverse.caller")?;
     let mut correspondence =
         NativeTypeCorrespondence::build(&source, &target).map_err(|e| e.to_string())?;
     let mut roots = default_types.iter().copied().collect::<Vec<_>>();
@@ -259,14 +265,26 @@ pub(super) fn prepare(
         | instantiation::InstantiationError::Resource { reason, .. } => reason,
         instantiation::InstantiationError::Interrupted(error) => error.reason,
     })?;
-    // A new owner revision cannot hit the catalog keyed by the old
-    // bindings. Older snapshots still own their own complete catalog.
-    owner.definition_catalog_cache =
-        crate::code::definition::DefinitionCatalogCache::invalidated("owner_bindings");
-    owner.types = facts;
-    owner.reflection_targets = reflection_targets;
-    owner.type_store = prepared.store;
-    owner.native_instantiations = prepared.plan;
-    owner.foreign_type_bindings = Arc::new(bindings);
-    Ok(())
+    // extend_checked and extend_specs_checked preserve every existing
+    // entry, verify conflicts and only insert missing proofs. No callback
+    // method or effect is rewritten by this reverse projection.
+    let same_declarations = if Arc::ptr_eq(&facts, &owner.types)
+        && bindings.proof_count() == owner.foreign_type_bindings.proof_count()
+    {
+        crate::code::definition::DefinitionCatalogCache::install_materialized(
+            owner,
+            prepared.store.clone(),
+            "owner_types",
+        )
+    } else {
+        owner.definition_catalog_cache =
+            crate::code::definition::DefinitionCatalogCache::invalidated("owner_bindings");
+        owner.types = facts;
+        owner.reflection_targets = reflection_targets;
+        owner.type_store = prepared.store.clone();
+        owner.foreign_type_bindings = Arc::new(bindings);
+        false
+    };
+    owner.native_instantiations = prepared.plan.clone();
+    Ok(Some((prepared, same_declarations)))
 }

@@ -224,8 +224,6 @@ pub(crate) struct EffectSemantics<'a> {
         std::collections::HashMap<EffectUnit, super::publication::PublishedSummary>,
     pub(crate) inputs: EffectMaterializationInputs,
     pub(super) snapshots: crate::infer::domain::SummarySnapshots,
-    pub(super) pure_exprs: super::pure_sites::PureSites<HirExprId>,
-    pub(super) pure_stmts: super::pure_sites::PureSites<etas_hir::HirStmtId>,
     pub(crate) diagnostics: Vec<Diagnostic>,
     pub(super) diagnostic_materialization_errors: Vec<crate::EffectPipelineError>,
     pub(super) requested_types: std::cell::RefCell<Vec<etas_types::Type>>,
@@ -423,8 +421,6 @@ impl<'a> EffectSemantics<'a> {
             published: Default::default(),
             inputs: EffectMaterializationInputs::default(),
             snapshots: Default::default(),
-            pure_exprs: Default::default(),
-            pure_stmts: Default::default(),
             diagnostics: Vec::new(),
             diagnostic_materialization_errors: Vec::new(),
             requested_types: Default::default(),
@@ -494,21 +490,11 @@ impl<'a> EffectSemantics<'a> {
         drop(self.type_queries);
         drop(self.captured_values);
         drop(self.discovered_value_captures);
-        // Publish the same immutable summary for all remaining pure sites.
-        let pure = EffectSummary::shared_default();
-        self.inputs.expr_effects.reserve(self.pure_exprs.len());
-        self.inputs.stmt_effects.reserve(self.pure_stmts.len());
-        for expr in self.pure_exprs.iter() {
-            self.inputs
-                .expr_effects
-                .entry(expr)
-                .or_insert_with(|| pure.clone());
-        }
-        for stmt in self.pure_stmts.iter() {
-            self.inputs
-                .stmt_effects
-                .entry(stmt)
-                .or_insert_with(|| pure.clone());
+        drop(self.snapshots);
+        {
+            let mut pool = crate::infer::domain::revision_codec::shared::Tables::default();
+            self.inputs.expr_effects.publish(&mut pool);
+            self.inputs.stmt_effects.publish(&mut pool);
         }
         // No need to copy the declaration facts into each worker or sweep.
         // Publish them once, together with the solved transfer facts.

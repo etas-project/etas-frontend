@@ -15,8 +15,13 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
 
     fn begin_component(&mut self, units: &[EffectUnit], cyclic: bool) {
         if !self.reserved_wave {
-            self.component_memory = etas_utils::CompilerExecutor::current_budget()
-                .map(|budget| budget.reserve_batch(self.work.component_bytes(units), 1));
+            self.component_memory = etas_utils::CompilerExecutor::current_budget().map(|budget| {
+                budget.reserve_batch_for(
+                    etas_utils::compiler_memory::Owner::Effects,
+                    self.work.component_bytes(units),
+                    1,
+                )
+            });
         }
         self.trace_equations.begin(units, cyclic);
     }

@@ -33,6 +33,13 @@ impl Pass<ProjectContext> for PrepareBodyTypeEnvironmentPass {
         _: &PassContext<ProjectContext>,
         _: &mut PassManager<ProjectContext>,
     ) -> PassResult {
+        if context.for_fir
+            && !context.collect_body_artifacts
+            && let Some(hir) = context.hir.as_mut()
+            && let Err(message) = hir.hir.freeze_bound_bodies()
+        {
+            return PassResult::failed(message);
+        }
         let (Some(hir), Some(signatures)) = (&context.hir, &context.signature_types) else {
             return PassResult::failed("body type environment requires HIR and signature facts");
         };

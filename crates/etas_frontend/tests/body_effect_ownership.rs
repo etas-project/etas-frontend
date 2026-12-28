@@ -63,17 +63,17 @@ fn assert_partition(output: &ProjectOutput) -> usize {
         assert!(facts.interpreter_support.entry.is_none());
         assert!(facts.item_effects.keys().all(|item| *item == body.owner));
         for expr in facts.expr_effects.keys() {
-            assert_eq!(hir.hir.index().expr_item[expr], body.owner);
+            assert_eq!(hir.hir.index().expr_item[&expr], body.owner);
             assert!(
-                expressions.insert(*expr),
+                expressions.insert(expr),
                 "expression duplicated across bodies"
             );
-            assert_eq!(facts.expr_effects[expr], global.expr_effects[expr]);
+            assert_eq!(facts.expr_effects[&expr], global.expr_effects[&expr]);
         }
         for stmt in facts.stmt_effects.keys() {
-            assert_eq!(hir.hir.index().stmt_item[stmt], body.owner);
+            assert_eq!(hir.hir.index().stmt_item[&stmt], body.owner);
             assert!(
-                statements.insert(*stmt),
+                statements.insert(stmt),
                 "statement duplicated across bodies"
             );
         }
@@ -107,8 +107,8 @@ fn assert_partition(output: &ProjectOutput) -> usize {
                     .all(|id| hir.hir.index().expr_item[id] == body.owner)
             );
         }
-        assert!(facts.expr_effects.capacity() <= 4 * facts.expr_effects.len());
-        assert!(facts.stmt_effects.capacity() <= 4 * facts.stmt_effects.len());
+        assert!(facts.expr_effects.detail_capacity() <= 4 * facts.expr_effects.len());
+        assert!(facts.stmt_effects.detail_capacity() <= 4 * facts.stmt_effects.len());
         assert!(facts.unit_effects.capacity() <= 4 * facts.unit_effects.len());
         encoded_bytes += bincode::serde::encode_to_vec(body, bincode::config::standard())
             .unwrap()
@@ -121,7 +121,6 @@ fn assert_partition(output: &ProjectOutput) -> usize {
         global
             .expr_effects
             .keys()
-            .copied()
             .filter(|expr| owners.contains(&hir.hir.index().expr_item[expr]))
             .collect()
     );
@@ -130,7 +129,6 @@ fn assert_partition(output: &ProjectOutput) -> usize {
         global
             .stmt_effects
             .keys()
-            .copied()
             .filter(|stmt| owners.contains(&hir.hir.index().stmt_item[stmt]))
             .collect()
     );

@@ -114,7 +114,7 @@ pub use pipeline::body::instantiation::{
 };
 pub use pipeline::{
     check_body_delta, check_body_delta_controlled, check_body_delta_revision,
-    check_body_delta_revision_controlled, finalize::finalize_body_deltas,
+    check_body_delta_revision_controlled, finalize::BodyCommit, finalize::finalize_body_deltas,
     finalize::finalize_body_deltas_with_application, infer_callable_outputs,
     infer_callable_outputs_controlled,
 };

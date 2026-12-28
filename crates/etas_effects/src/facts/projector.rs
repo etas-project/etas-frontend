@@ -52,15 +52,12 @@ impl EffectFactProjector {
     }
 
     pub(crate) fn from_analysis(analysis: EffectAnalysisOutput) -> EffectOutput {
-        let unit_effects = if analysis.summaries.is_empty() {
-            analysis.inputs.unit_effects
-        } else {
-            analysis
-                .summaries
-                .into_iter()
-                .chain(analysis.inputs.unit_effects)
-                .collect()
-        };
+        let mut unit_effects = analysis.inputs.unit_effects;
+        for (unit, summary) in analysis.summaries {
+            if !unit_effects.contains_key(&unit) {
+                unit_effects.insert(unit, summary);
+            }
+        }
         let facts = EffectFacts {
             external_parameter_projections: analysis.inputs.external_parameter_projections.into(),
             parameter_projections: analysis.inputs.parameter_projections,
@@ -144,7 +141,11 @@ impl EffectFactProjector {
             } else {
                 item
             };
-            let Some(summary) = facts.unit_effects.get(&EffectUnit::Item(summary_item)) else {
+            let Some(summary) = facts
+                .unit_effects
+                .shared()
+                .get(&EffectUnit::Item(summary_item))
+            else {
                 diagnostics.push(Diagnostic::effect_check(
                     EffectDiagnosticCode::IncompleteEffectFacts,
                     hir_item.span(),

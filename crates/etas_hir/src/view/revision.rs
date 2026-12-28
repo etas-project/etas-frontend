@@ -98,6 +98,52 @@ impl HirRevision {
         }
     }
 
+    fn freeze_owners(&mut self) {
+        if let Some(index) = Arc::get_mut(&mut self.index) {
+            index.expr_item.freeze();
+            index.expr_owner.freeze();
+            index.pat_owner.freeze();
+            index.stmt_block.freeze();
+            index.block_owner.freeze();
+        }
+    }
+
+    fn observe_storage(&self) {
+        use etas_utils::compiler_memory::{Owner, retained};
+        retained(Owner::Hir, || {
+            self.exprs.storage_bytes()
+                + self.stmts.storage_bytes()
+                + self.blocks.storage_bytes()
+                + self.pats.storage_bytes()
+                + self.handler_arms.storage_bytes()
+                + self.types.storage_bytes()
+                + self.symbols.symbols.storage_bytes()
+                + self.scopes.scopes.storage_bytes()
+        });
+    }
+
+    /// Binding and signature construction are complete. The owner index
+    /// remains useful across the entire type/effect pipeline, even if the
+    /// editable representation is never requested again.
+    pub fn freeze_bound_bodies(&mut self) -> Result<(), String> {
+        self.freeze_owners();
+        self.observe_storage();
+        let budget = etas_utils::CompilerExecutor::for_request(1).memory_budget();
+        if self.exprs.node_bytes() < (budget.limit() / 16).min(512 * 1024) {
+            return Ok(());
+        }
+        if let Some(program) = Arc::get_mut(&mut self.program) {
+            let _stage = etas_utils::compiler_memory::stage("hir.freeze_bound_bodies");
+            program.exprs.freeze_body(&budget)?;
+            program.stmts.freeze_body(&budget)?;
+            program.blocks.freeze_body(&budget)?;
+            program.pats.freeze_body(&budget)?;
+            program.handler_arms.freeze_body(&budget)?;
+        }
+        self.observe_storage();
+        Ok(())
+    }
+
     /// Compact the editable representation without losing rows, sparse ID
     /// holes, declaration identities, source origins or parent relations.
     /// The index and lexical captures survive eviction of a body page.
@@ -127,13 +173,9 @@ impl HirRevision {
         program.scopes.scopes.freeze_body(&budget)?;
         program.symbols.freeze_rows(&budget)?;
         program.source_map.symbol_sources.freeze();
-        if let Some(index) = Arc::get_mut(&mut self.index) {
-            index.expr_item.freeze();
-            index.expr_owner.freeze();
-            index.pat_owner.freeze();
-            index.stmt_block.freeze();
-            index.block_owner.freeze();
-        }
+        self.freeze_owners();
+        self.release_body_pages();
+        self.observe_storage();
         Ok(())
     }
 

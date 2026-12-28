@@ -189,6 +189,7 @@ impl SdkTypePages {
             .get_or_init(|| {
                 if let Some(decoded) = page.shared.upgrade() {
                     if let Some(lease) = &decoded.lease {
+                        lease.record_borrow();
                         self.track(lease);
                     }
                     return decoded;
@@ -201,10 +202,9 @@ impl SdkTypePages {
                 } else {
                     0
                 };
-                let mut lease = catalog
-                    .budget
-                    .as_ref()
-                    .map(|b| b.reserve_page(bytes + scratch));
+                let mut lease = catalog.budget.as_ref().map(|b| {
+                    b.reserve_page_for(etas_utils::compiler_memory::Owner::Sdk, bytes + scratch)
+                });
                 let types = page
                     .encoded
                     .load()
@@ -224,8 +224,8 @@ impl SdkTypePages {
                     catalog
                         .reloaded_bytes
                         .fetch_add(page.encoded.len(), Ordering::Relaxed);
-                    if let Some(budget) = &catalog.budget {
-                        budget.record_reload(bytes);
+                    if let Some(lease) = &lease {
+                        lease.record_reload();
                     }
                 } else {
                     catalog
@@ -593,7 +593,7 @@ impl SdkTypePages {
                 *self.transient_pages.get_mut() -= 1;
             }
             if Arc::strong_count(&decoded) == 1 {
-                budget.record_eviction(bytes);
+                lease.record_eviction();
             } else {
                 self.pages[slot].shared = Arc::downgrade(&decoded);
                 budget.record_shared_pin(bytes);

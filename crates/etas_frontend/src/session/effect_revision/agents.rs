@@ -1,7 +1,6 @@
 //! A source Agent's receiver origins are local to one HIR and one type
 //! arena. Unlike portable repairs, only unchanged coordinates can consume
 //! this record. Replay task bindings through the normal refinement pass.
-use std::sync::Arc;
 
 use etas_effects::{
     infer::domain::{revision_codec::with_shared_rows, trace_codec::TraceCodecScope},
@@ -10,7 +9,7 @@ use etas_effects::{
 use etas_hir::HirExprId;
 use etas_types::{
     EffectRowRef, ResolvedEffectRowInstantiation, Type, TypeOutput,
-    pipeline::finalize::task_rows::refine_task_value_rows_with_changes,
+    pipeline::finalize::task_rows::{TaskRowReplay, replay_task_value_rows},
 };
 use serde::{Deserialize, Serialize};
 
@@ -52,24 +51,16 @@ impl Refinements {
     pub fn apply(self, context: &mut ProjectContext) -> Option<()> {
         let _stage = etas_utils::compiler_memory::stage("effects.cache.refine_tasks");
         let hir = &context.hir.as_ref()?.hir;
-        let mut types = context.types.clone()?;
-        for step in self.0 {
-            if step.before != types.store.len() {
-                return None;
-            }
-            for row in step.derived {
-                Arc::make_mut(&mut types.store).intern(row);
-            }
-            if let Some(rows) = step.rows {
-                let solved = rows
-                    .into_iter()
+        let steps = self.0.into_iter().map(|step| TaskRowReplay {
+            before: step.before,
+            derived: step.derived,
+            solutions: step.rows.map(|rows| {
+                rows.into_iter()
                     .map(|(call, bindings)| ResolvedEffectRowInstantiation { call, bindings })
-                    .collect::<Vec<_>>();
-                refine_task_value_rows_with_changes(hir, &mut types, &solved).ok()?;
-            }
-        }
-        context.types = Some(types);
-        Some(())
+                    .collect()
+            }),
+        });
+        replay_task_value_rows(hir, context.types.as_mut()?, steps).ok()
     }
 }
 

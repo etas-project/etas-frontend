@@ -246,9 +246,6 @@ impl HirAnalysisSemantics for EffectSemantics<'_> {
             .and_then(|state| state.unit)
             .and_then(|unit| self.call_completion_exits.remove(&(unit, expr)));
         if let Some(exits) = completion {
-            if self.pure_exprs.remove(&expr) {
-                self.inputs.expr_effects.entry(expr).or_default();
-            }
             if let Some(fact) = self.inputs.expr_effects.get_mut(&expr) {
                 Arc::make_mut(fact).exits = Some(exits.clone());
                 self.record_trace_fact(TraceFact::Expr(expr));
@@ -430,8 +427,8 @@ impl HirAnalysisSemantics for EffectSemantics<'_> {
         }
         let pure = EffectSummary::shared_default();
         let fact = if &state.summary == pure.as_ref() {
-            if !self.inputs.stmt_effects.contains_key(&stmt) {
-                self.pure_stmts.insert(stmt);
+            if !self.inputs.stmt_effects.has_detail(stmt) {
+                self.inputs.stmt_effects.record(stmt, None);
                 return state;
             }
             pure.clone()
@@ -439,7 +436,7 @@ impl HirAnalysisSemantics for EffectSemantics<'_> {
             self.snapshots.snapshot(&state.summary)
         };
         self.record_trace_fact(TraceFact::Stmt(stmt));
-        self.inputs.stmt_effects.insert(stmt, fact);
+        self.inputs.stmt_effects.record(stmt, Some(fact));
         state
     }
 
@@ -939,12 +936,12 @@ impl EffectSemantics<'_> {
                 );
             }
         }
-        // Keep an already published slot: a trace equation may be watching it.
         let pure = EffectSummary::shared_default();
         let exits = state.summary.exits.take();
         let fact = if &state.summary == pure.as_ref() {
-            if exits.is_none() && !self.inputs.expr_effects.contains_key(&expr) {
-                self.pure_exprs.insert(expr);
+            // Previously observed slots are still watched by trace equations.
+            if exits.is_none() && !self.inputs.expr_effects.has_detail(expr) {
+                self.inputs.expr_effects.record(expr, None);
                 return;
             }
             pure.clone()
@@ -953,7 +950,7 @@ impl EffectSemantics<'_> {
         };
         state.summary.exits = exits;
         self.record_trace_fact(TraceFact::Expr(expr));
-        self.inputs.expr_effects.insert(expr, fact);
+        self.inputs.expr_effects.record(expr, Some(fact));
     }
 
     fn proven_non_callable_iteration_type(&self, root: TypeId) -> bool {

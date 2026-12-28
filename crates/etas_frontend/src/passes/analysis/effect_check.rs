@@ -237,6 +237,10 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
             context.type_environment = None;
             if context.for_fir {
                 context.signature_types = None;
+                if let Some(registry) = &mut context.prepared_effect_registry {
+                    registry.retire_signature_facts();
+                }
+                context.type_stream = Default::default();
                 // These sets drive the per-body cache and the SDK dependency
                 // index. Entry checking has already captured its body deltas.
                 // Leave shared snapshots and library builds untouched.
@@ -249,6 +253,12 @@ impl Pass<ProjectContext> for RunEffectPipelinePass {
                     facts.body_spec_dependencies = Default::default();
                 }
             }
+        }
+        if context.for_fir
+            && !context.collect_body_artifacts
+            && let Some(hir) = context.hir.as_mut()
+        {
+            hir.hir.release_body_pages();
         }
         // A source-library bundle requires valid declarations and types before
         // whole-library effect/provenance analysis can produce usable facts.

@@ -332,7 +332,8 @@ mod tests {
         let caller = identity(&"caller");
         let callee = identity(&"callee");
         let reference = |id| Trace::Recursive { id, body: None };
-        std::sync::Arc::make_mut(inputs.expr_effects.entry(expr).or_default()).action_trace =
+        inputs.expr_effects.record(expr, None);
+        std::sync::Arc::make_mut(inputs.expr_effects.get_mut(&expr).unwrap()).action_trace =
             reference(caller);
         equations.record_fact(TraceFact::Expr(expr));
         equations.close_facts(&mut inputs);

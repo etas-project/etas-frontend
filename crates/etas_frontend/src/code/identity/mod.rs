@@ -1589,6 +1589,14 @@ impl DefinitionIdentityIndex {
             .ok_or(ProjectionError::MissingType(constructor))
     }
 
+    pub(crate) fn implementation_parameters(
+        &self,
+    ) -> impl Iterator<Item = (TypeId, &etas_package_metadata::GenericTypeParameter)> {
+        self.implementation_parameters
+            .iter()
+            .map(|(&id, parameter)| (id, parameter))
+    }
+
     pub(crate) fn implementation_parameter(
         &self,
         ty: TypeId,

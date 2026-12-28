@@ -63,7 +63,7 @@ impl RevisionAnalysis {
         let summaries = output
             .summaries
             .iter()
-            .all(|(u, v)| output.inputs.unit_effects.get(u) == Some(v))
+            .all(|(u, v)| output.inputs.unit_effects.shared().get(u) == Some(v))
             .then(|| std::mem::take(&mut output.summaries));
         let analysis = if encoder.is_some() {
             std::mem::take(output)

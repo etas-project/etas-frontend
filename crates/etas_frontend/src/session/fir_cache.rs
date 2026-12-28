@@ -176,6 +176,7 @@ pub(crate) struct EntryCache {
     fingerprints: HashMap<UnitId, Fingerprint>,
     reused_sources: HashMap<SourceId, Block>,
     reused_bodies: HashMap<UnitId, Block>,
+    staged_bodies: Option<snapshot::Update>,
     snapshot: FirSnapshot,
     pub(crate) writer: Option<Arc<OnceLock<FirSnapshot>>>,
 }
@@ -256,6 +257,7 @@ impl EntryCache {
             fingerprints: HashMap::new(),
             reused_sources: HashMap::new(),
             reused_bodies: HashMap::new(),
+            staged_bodies: None,
             snapshot: previous
                 .filter(|snapshot| snapshot.key == key)
                 .unwrap_or_default(),
@@ -340,6 +342,23 @@ impl EntryCache {
         self.timings.encode_ns += elapsed(start);
     }
 
+    /// Stage the local IDs before the type commit remaps them. Existing
+    /// revision segments stay readable until reachability has converged.
+    pub(crate) fn stage_body(&mut self, unit: UnitId, body: &BodyTypeOutput) {
+        if self.writer.is_none() {
+            return;
+        }
+        let Some(digest) = self.fingerprints.remove(&unit) else {
+            return;
+        };
+        let start = self.timings.start();
+        let staged = self
+            .staged_bodies
+            .get_or_insert_with(|| std::mem::take(&mut self.snapshot.bodies).update(TYPE_BUDGET));
+        staged.record(unit.0, digest, self.reused_bodies.remove(&unit), body);
+        self.timings.encode_ns += elapsed(start);
+    }
+
     /// Typed reachability has converged. These deltas still refer to the
     /// original signature base, not to subsequent Effect refinements.
     pub(crate) fn capture_types(&mut self, outputs: &HashMap<UnitId, Arc<BodyTypeOutput>>) {
@@ -351,7 +370,10 @@ impl EntryCache {
             return;
         }
         let start = self.timings.start();
-        let mut bodies = old.update(TYPE_BUDGET);
+        let mut bodies = self
+            .staged_bodies
+            .take()
+            .unwrap_or_else(|| old.update(TYPE_BUDGET));
         let mut ordered = outputs.iter().collect::<Vec<_>>();
         ordered.sort_unstable_by_key(|(unit, _)| **unit);
         for (unit, body) in ordered {
@@ -419,12 +441,21 @@ impl EntryCache {
 
     fn take_body(&mut self, context: &ProjectContext, unit: UnitId) -> Option<Arc<BodyTypeOutput>> {
         let block = self.previous.remove(&unit)?;
-        let (digest, bytes) = self.snapshot.bodies.get(block)?;
+        let layer = self
+            .staged_bodies
+            .as_ref()
+            .map_or(&self.snapshot.bodies, snapshot::Update::previous);
+        let (digest, bytes) = layer.get(block)?;
         if self.fingerprints.get(&unit) != Some(&digest) {
             return None;
         }
         self.timings.type_bytes += bytes.len() as u64;
         let body = self.timings.decode::<Arc<BodyTypeOutput>>(bytes)?;
+        if let Some(index) = &context.body_index
+            && index.item(unit) != Some(body.owner)
+        {
+            return None;
+        }
         if !context.type_environment.as_ref()?.can_reuse(&body) {
             return None;
         }
@@ -437,6 +468,7 @@ impl EntryCache {
 
 pub(crate) fn restore_type_bodies(context: &mut ProjectContext) -> ArtifactSet {
     let mut produced = ArtifactSet::new();
+    let stream = context.streams_type_bodies();
     let Some(mut cache) = context.fir_cache.take() else {
         return produced;
     };
@@ -445,6 +477,13 @@ pub(crate) fn restore_type_bodies(context: &mut ProjectContext) -> ArtifactSet {
     let start = cache.timings.start();
     cache.fingerprints = super::snapshot::fir_body_fingerprints(context).unwrap_or_default();
     cache.timings.fingerprint_ns += elapsed(start);
+    if stream {
+        // The stable body pass visits every selected unit, so decoding here
+        // would keep every hit alive until the first missing unit was checked.
+        context.type_stream.reused_cursor = Some(context.diagnostics.len());
+        context.fir_cache = Some(cache);
+        return produced;
+    }
     let start = cache.timings.start();
     let mut units = cache
         .previous
@@ -468,10 +507,32 @@ pub(crate) fn restore_type_bodies(context: &mut ProjectContext) -> ArtifactSet {
     produced
 }
 
+pub(crate) fn restore_at_commit(
+    context: &mut ProjectContext,
+    unit: UnitId,
+) -> Option<Arc<BodyTypeOutput>> {
+    let mut cache = context.fir_cache.take()?;
+    let start = cache.timings.start();
+    let body = cache.take_body(context, unit);
+    cache.timings.restore_ns += elapsed(start);
+    context.fir_cache = Some(cache);
+    if body.is_some() {
+        let unit_key = UnitKey::new(BODY_UNIT_KIND, unit.0 as u64);
+        let key = FrontendArtifactKey::unit(FrontendArtifactKind::TypeFacts, unit_key);
+        context.reused_cache_artifacts.push(key.to_cache_key());
+        context.body_counts.type_reused += 1;
+    }
+    body
+}
+
 pub(crate) fn restore_newly_reachable(
     context: &mut ProjectContext,
     unit: UnitId,
 ) -> Option<ArtifactRef> {
+    if context.streams_type_bodies() {
+        // Defer the restore until this unit's ordinal in the new round.
+        return None;
+    }
     let mut cache = context.fir_cache.take()?;
     let start = cache.timings.start();
     let result = cache

@@ -553,6 +553,12 @@ fn reachable_bodies(
     context: &ProjectContext,
     reachable_items: &BTreeSet<HirItemId>,
 ) -> BTreeSet<crate::UnitId> {
+    if let Some(index) = &context.body_index {
+        return index
+            .owners()
+            .filter_map(|(unit, item)| reachable_items.contains(&item).then_some(unit))
+            .collect();
+    }
     let Some(bindings) = context.hir_body_bindings.as_ref() else {
         return BTreeSet::new();
     };

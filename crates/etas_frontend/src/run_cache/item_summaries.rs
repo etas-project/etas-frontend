@@ -2,9 +2,9 @@
 //! are opened by the compiler when projecting or comparing source definitions.
 use etas_effects::{EffectSummary, EffectUnit};
 use etas_hir::HirItemId;
-use std::{collections::HashMap, sync::OnceLock};
+use std::sync::OnceLock;
 
-pub type ItemSummaries = HashMap<HirItemId, EffectSummary>;
+pub type ItemSummaries = etas_effects::facts::SummaryMap<HirItemId>;
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub(crate) struct ArchivedItemSummaries {

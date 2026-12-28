@@ -32,8 +32,12 @@ impl Pass<ProjectContext> for ReuseTypeBodyFactsPass {
         _pass_context: &PassContext<ProjectContext>,
         _manager: &mut PassManager<ProjectContext>,
     ) -> PassResult {
-        if context.fir_cache.is_some() {
-            let produced = crate::session::fir_cache::restore_type_bodies(context);
+        let restored = context
+            .fir_cache
+            .is_some()
+            .then(|| crate::session::fir_cache::restore_type_bodies(context));
+        context.freeze_body_index();
+        if let Some(produced) = restored {
             return if produced.is_empty() {
                 PassResult::unchanged()
             } else {

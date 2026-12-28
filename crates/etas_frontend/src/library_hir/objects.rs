@@ -24,6 +24,8 @@ pub struct LibraryObjectIndex {
     #[serde(skip)]
     paged: bool,
     #[serde(skip)]
+    definition_proofs: bool,
+    #[serde(skip)]
     pages: Option<BTreeMap<ModuleId, pages::Module>>,
     #[serde(skip)]
     shared: Option<shared::Directory>,
@@ -37,7 +39,12 @@ impl LibraryObjectIndex {
     pub fn encode(&self) -> Result<Vec<u8>, LibraryHirImageError> {
         if let Some(pages) = &self.pages {
             if let Some(shared) = &self.shared {
-                let mut bytes = b"ETASOBJ6".to_vec();
+                let mut bytes = if self.definition_proofs {
+                    b"ETASOBJ7"
+                } else {
+                    b"ETASOBJ6"
+                }
+                .to_vec();
                 bytes.extend(encode_prepared_value(&(self, pages, shared))?);
                 return Ok(bytes);
             }
@@ -51,22 +58,27 @@ impl LibraryObjectIndex {
     }
     pub fn decode(bytes: &[u8]) -> Result<Self, LibraryHirImageError> {
         let (paged, payload) = match bytes.split_first_chunk::<8>() {
-            Some((b"ETASOBJ6", payload)) | Some((b"ETASOBJ5", payload)) => (true, payload),
+            Some((b"ETASOBJ7", payload))
+            | Some((b"ETASOBJ6", payload))
+            | Some((b"ETASOBJ5", payload)) => (true, payload),
             Some((b"ETASOBJ4", payload)) => (true, payload),
             Some((b"ETASOBJ3", payload)) => (false, payload),
             _ => return Err(error("incompatible checked object index")),
         };
-        let mut index: Self = if bytes.starts_with(b"ETASOBJ5") || bytes.starts_with(b"ETASOBJ6") {
-            let (mut index, pages): (Self, BTreeMap<ModuleId, pages::Module>) =
-                if bytes.starts_with(b"ETASOBJ6") {
-                    let (mut index, pages, shared): (Self, _, shared::Directory) =
-                        decode_prepared_value(payload)?;
-                    shared.validate(&index)?;
-                    index.shared = Some(shared);
-                    (index, pages)
-                } else {
-                    decode_prepared_value(payload)?
-                };
+        let definition_proofs = bytes.starts_with(b"ETASOBJ7");
+        let shared_directory = definition_proofs || bytes.starts_with(b"ETASOBJ6");
+        let mut index: Self = if bytes.starts_with(b"ETASOBJ5") || shared_directory {
+            let (mut index, pages): (Self, BTreeMap<ModuleId, pages::Module>) = if shared_directory
+            {
+                let (mut index, pages, shared): (Self, _, shared::Directory) =
+                    decode_prepared_value(payload)?;
+                index.definition_proofs = definition_proofs;
+                shared.validate(&index)?;
+                index.shared = Some(shared);
+                (index, pages)
+            } else {
+                decode_prepared_value(payload)?
+            };
             for (id, module) in &pages {
                 module.validate(*id, &index.definitions)?;
             }
@@ -334,6 +346,7 @@ impl LibraryHirImage {
             shared: None,
             compiler_version: self.compiler_version.clone(),
             paged: true,
+            definition_proofs: true,
             dependencies: Arc::new(
                 DependencyIndex::build(&self.semantic_dependencies).map_err(error)?,
             ),
@@ -629,6 +642,7 @@ impl LibraryHirImage {
                 .public_contracts
                 .push(value);
         }
+        shared::split_proofs(&program, effects, &mut parts);
         // A selected page carries only syntax nodes needed by its own
         // source references and their ancestors. The shared declaration
         // source map already carries the common prefix of these chains.
@@ -673,7 +687,7 @@ impl LibraryHirImage {
         }
         common.program = Arc::new(program);
         index.pages = Some(pages);
-        let (directory, shared) = shared::encode(common, &index)?;
+        let (directory, shared) = shared::encode(common)?;
         index.shared = Some(directory);
         Ok(LibraryObjectArchive {
             shared,
@@ -812,8 +826,8 @@ impl LibraryHirImage {
         for payload in modules {
             let payload = payload.map_err(error)?;
             let size = payload.as_ref().len();
-            let _lease =
-                etas_utils::CompilerExecutor::current_budget().map(|b| b.reserve_batch(size, 1));
+            let _lease = etas_utils::CompilerExecutor::current_budget()
+                .map(|b| b.reserve_batch_for(etas_utils::compiler_memory::Owner::Sdk, size, 1));
             peak_bytes = peak_bytes.max(size);
             let directory = match &index.pages {
                 Some(pages) => {
@@ -936,6 +950,24 @@ impl LibraryHirImage {
                 effects
                     .handler_action_effects
                     .extend(body.effects.handler_action_effects);
+                if index.definition_proofs {
+                    effects
+                        .requirements
+                        .items
+                        .extend(body.effects.requirements.items);
+                    effects
+                        .interpreter_support
+                        .items
+                        .extend(body.effects.interpreter_support.items);
+                    effects
+                        .requirements
+                        .symbols
+                        .extend(body.effects.requirements.symbols);
+                    effects.symbol_effects.extend(body.effects.symbol_effects);
+                    effects
+                        .inferred_parameter_effects
+                        .extend(body.effects.inferred_parameter_effects);
+                }
                 effects.item_effects.extend(body.effects.item_effects);
                 effects.unit_effects.extend(body.effects.unit_effects);
                 effects.suspension.extend(body.effects.suspension);
@@ -967,6 +999,14 @@ impl LibraryHirImage {
         }
         profile.counter("std.definition_pages.peak_encoded_bytes", peak_bytes as u64);
         profile.counter("std.decoded_definition_pages", loaded.len() as u64);
+        profile.counter(
+            "std.definition_pages.embedded_proofs",
+            if index.definition_proofs {
+                loaded.len() as u64
+            } else {
+                0
+            },
+        );
         program.exprs.extend_linked(nodes.exprs);
         program.blocks.extend_linked(nodes.blocks);
         program.stmts.extend_linked(nodes.stmts);

@@ -25,6 +25,7 @@ pub struct PagedTable<T, const PAGE: usize = DEFAULT_PAGE> {
 
 #[derive(Debug)]
 struct Residency {
+    owner: etas_utils::compiler_memory::Owner,
     budget: MemoryBudget,
     bytes: AtomicUsize,
     loads: Mutex<Loads>,
@@ -65,9 +66,14 @@ impl<T: Clone, const PAGE: usize> Clone for PagedTable<T, PAGE> {
             self.pages
                 .iter()
                 .map(|p| Page {
+                    dirty: p.dirty,
                     raw_len: p.raw_len,
                     data: p.data.clone(),
-                    decoded: OnceLock::new(),
+                    decoded: if p.dirty {
+                        p.decoded.clone()
+                    } else {
+                        OnceLock::new()
+                    },
                 })
                 .collect()
         } else {
@@ -81,12 +87,30 @@ impl<T: Clone, const PAGE: usize> Clone for PagedTable<T, PAGE> {
 }
 
 impl<T, const PAGE: usize> PagedTable<T, PAGE> {
+    pub(crate) fn edit_loaded(&mut self, index: usize) -> Option<&mut T> {
+        let page = self.pages.get_mut(index / PAGE)?;
+        let row = page.decoded.get_mut()?.as_mut()?.get_mut(index % PAGE)?;
+        page.dirty = true;
+        Some(row)
+    }
+
+    pub(crate) fn edited(&self) -> bool {
+        self.pages.iter().any(|p| p.dirty)
+    }
+
     pub(crate) fn track_body(&mut self, budget: MemoryBudget) {
+        self.track_pages(budget, etas_utils::compiler_memory::Owner::Hir);
+    }
+
+    /// Semantic fact pages share the HIR admission and eviction protocol,
+    /// but keep their own accounting owner.
+    pub fn track_pages(&mut self, budget: MemoryBudget, owner: etas_utils::compiler_memory::Owner) {
         if self.resident.is_none() {
             for page in &mut self.pages {
                 page.decoded.take();
             }
             self.resident = Some(Box::new(Residency {
+                owner,
                 budget,
                 bytes: AtomicUsize::new(0),
                 touched: (0..self.pages.len())
@@ -100,7 +124,17 @@ impl<T, const PAGE: usize> PagedTable<T, PAGE> {
         }
     }
 
-    pub(crate) fn body_bytes(&self) -> usize {
+    /// Trim pages only where the caller holds the exclusive borrow barrier.
+    pub fn trim_pages(&mut self, retained: usize) -> usize {
+        let mut sweep = BodySweep::default();
+        if retained != 0 {
+            self.sweep_body(&mut sweep);
+        }
+        sweep.retain_up_to(retained);
+        self.sweep_body(&mut sweep)
+    }
+
+    pub fn body_bytes(&self) -> usize {
         self.resident
             .as_deref()
             .map_or(0, |r| r.bytes.load(Relaxed))
@@ -130,6 +164,9 @@ impl<T, const PAGE: usize> PagedTable<T, PAGE> {
 
         let mut freed = 0;
         loads.active.retain(|(slot, lease)| {
+            if self.pages[*slot].dirty {
+                return true;
+            }
             let frequency = &mut loads.frequency[*slot];
             let allowance = &mut sweep.bins[*frequency as usize];
             if !lease.transient() && *allowance >= lease.bytes() {
@@ -139,13 +176,12 @@ impl<T, const PAGE: usize> PagedTable<T, PAGE> {
             // Forced phase retirement skips the first pass.
             *frequency = (*frequency).max(1);
             self.pages[*slot].decoded.take();
+            lease.record_eviction();
             freed += lease.bytes();
             false
         });
         *state.bytes.get_mut() -= freed;
-        if freed != 0 {
-            state.budget.record_eviction(freed);
-        }
+
         freed
     }
 }
@@ -153,6 +189,10 @@ impl<T, const PAGE: usize> PagedTable<T, PAGE> {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(bound = "")]
 struct Page<T> {
+    // Set only through an exclusive arena edit. The decoded page is then
+    // authoritative until its new backing has been committed.
+    #[serde(skip)]
+    dirty: bool,
     raw_len: u32,
     data: ByteBuffer,
     #[serde(skip)]
@@ -160,6 +200,21 @@ struct Page<T> {
 }
 
 impl<T: Serialize, const PAGE: usize> PagedTable<T, PAGE> {
+    pub(crate) fn commit_edits(&mut self) -> Result<(), String> {
+        for page in self.pages.iter_mut().filter(|p| p.dirty) {
+            let rows = page
+                .decoded
+                .get()
+                .and_then(Option::as_deref)
+                .expect("edited arena page");
+            let replacement = Self::encode(rows.iter())?.pages.pop().expect("edited row");
+            page.raw_len = replacement.raw_len;
+            page.data = replacement.data;
+            page.dirty = false;
+        }
+        Ok(())
+    }
+
     pub fn encode<'a>(mut rows: impl ExactSizeIterator<Item = &'a T>) -> Result<Self, String>
     where
         T: 'a,
@@ -198,6 +253,7 @@ impl<T: Serialize, const PAGE: usize> PagedTable<T, PAGE> {
                 (raw.len() as u32, compressed.clone())
             };
             pages.push(Page {
+                dirty: false,
                 raw_len,
                 data: ByteBuffer(data),
                 decoded: OnceLock::new(),
@@ -285,7 +341,7 @@ impl<T: DeserializeOwned, const PAGE: usize> PagedTable<T, PAGE> {
                 let lease = self.resident.as_ref().map(|state| {
                     state
                         .budget
-                        .reserve_page(PAGE * size_of::<T>() + payload + raw)
+                        .reserve_page_for(state.owner, PAGE * size_of::<T>() + payload + raw)
                 });
                 let values = if self.resident.is_some() && page.raw_len != 0 {
                     BODY_DECODER.with(|cell| {
@@ -309,7 +365,7 @@ impl<T: DeserializeOwned, const PAGE: usize> PagedTable<T, PAGE> {
                         .record_decoded_page(page.data.0.len(), capacity, bytes);
                     let mut loads = state.loads.lock().unwrap();
                     if loads.frequency[index] != 0 {
-                        state.budget.record_reload(bytes);
+                        lease.record_reload();
                     }
                     loads.active.push((index, lease));
                     state.bytes.fetch_add(bytes, Relaxed);

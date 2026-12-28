@@ -13,27 +13,78 @@ use crate::{
     TypeStore,
 };
 
-pub(crate) fn remap_body_delta(
-    output: &crate::BodyTypeOutput,
+// Delta IDs are a dense suffix of the frozen signatures. Reserve a nominal
+// slot before descending through its representation. Substitutions and
+// projections of arbitrary stores still have sparse, unrelated source IDs.
+enum LocalId {
+    Unvisited,
+    Visiting,
+    Reserved(TypeId),
+    Complete(TypeId),
+}
+
+struct Delta<'a> {
+    types: std::borrow::Cow<'a, [Type]>,
+    nominal: &'a std::collections::BTreeMap<TypeId, etas_code::DefinitionKey>,
+    parameters: &'a std::collections::BTreeMap<TypeId, crate::ty::CanonicalTypeParameterIdentity>,
+    ids: Vec<LocalId>,
+}
+
+pub(super) fn remap_body_delta(
+    output: std::borrow::Cow<'_, crate::BodyTypeOutput>,
     base: &crate::SignatureEnvironment,
     target: &mut TypeInterner,
 ) -> Result<crate::TypeFacts, String> {
-    if !base.accepts(output) {
+    use std::borrow::Cow;
+    if !base.accepts(&output) {
         return Err("body type delta belongs to a different signature type base".to_owned());
     }
-    let source = TypeStore::with_local_parts(
-        base.types.clone(),
-        output.types.clone(),
-        output.nominal_identities.clone(),
-        output.parameter_identities.clone(),
+    TypeStore::validate_local_parts(
+        &base.types,
+        &output.types,
+        &output.nominal_identities,
+        &output.parameter_identities,
     )
     .map_err(str::to_owned)?;
-    let mut remapper = TypeIdRemapper::new(&source, target);
-    remapper.base_len = output.base_len;
-    for index in 0..output.types.len() {
-        remapper.ty(TypeId((output.base_len + index) as u32));
+    let base_len = output.base_len;
+    let count = output.types.len();
+    let (types, nominal, parameters, mut facts) = match output {
+        Cow::Borrowed(body) => (
+            Cow::Borrowed(body.types.as_slice()),
+            Cow::Borrowed(&body.nominal_identities),
+            Cow::Borrowed(&body.parameter_identities),
+            body.facts.clone(),
+        ),
+        Cow::Owned(body) => (
+            Cow::Owned(body.types),
+            Cow::Owned(body.nominal_identities),
+            Cow::Owned(body.parameter_identities),
+            body.facts,
+        ),
+    };
+    let mut remapper = TypeIdRemapper {
+        source: None,
+        delta: Some(Delta {
+            types,
+            nominal: &nominal,
+            parameters: &parameters,
+            ids: (0..count).map(|_| LocalId::Unvisited).collect(),
+        }),
+        substitutions: None,
+        target,
+        ids: HashMap::new(),
+        base_len,
+        changes: 0,
+        error: None,
+    };
+    // Preserve deterministic ID assignment, including declarations that
+    // have no direct use in expression facts.
+    for index in 0..count {
+        remapper.ty(TypeId((base_len + index) as u32));
+        if let Some(error) = remapper.error.take() {
+            return Err(error);
+        }
     }
-    let mut facts = output.facts.clone();
     remap_facts(&mut facts, &mut remapper);
     if let Some(error) = remapper.error {
         return Err(error);
@@ -43,6 +94,7 @@ pub(crate) fn remap_body_delta(
 
 struct TypeIdRemapper<'a, 'b> {
     source: Option<&'a TypeStore>,
+    delta: Option<Delta<'a>>,
     substitutions: Option<&'a crate::Substitution>,
     target: &'b mut TypeInterner,
     ids: HashMap<TypeId, TypeId>,
@@ -55,6 +107,7 @@ impl<'a, 'b> TypeIdRemapper<'a, 'b> {
     fn new(source: &'a TypeStore, target: &'b mut TypeInterner) -> Self {
         Self {
             source: Some(source),
+            delta: None,
             substitutions: None,
             target,
             ids: HashMap::new(),
@@ -74,7 +127,20 @@ impl<'a, 'b> TypeIdRemapper<'a, 'b> {
         if (ty.0 as usize) < self.base_len {
             return ty;
         }
-        if let Some(mapped) = self.ids.get(&ty).copied() {
+        if let Some(delta) = &mut self.delta {
+            match delta.ids.get_mut(ty.0 as usize - self.base_len) {
+                Some(LocalId::Reserved(id) | LocalId::Complete(id)) => return *id,
+                Some(slot @ LocalId::Unvisited) => *slot = LocalId::Visiting,
+                Some(LocalId::Visiting) => {
+                    self.error = Some("body type delta contains an unguarded type cycle".into());
+                    return ty;
+                }
+                None => {
+                    self.error = Some(format!("body type delta references missing type {}", ty.0));
+                    return ty;
+                }
+            }
+        } else if let Some(mapped) = self.ids.get(&ty).copied() {
             return mapped;
         }
         if let Some(substitutions) = self.substitutions {
@@ -85,7 +151,7 @@ impl<'a, 'b> TypeIdRemapper<'a, 'b> {
                 substitutions,
             ) {
                 Ok(mapped) => {
-                    self.ids.insert(ty, mapped);
+                    self.complete(ty, mapped);
                     mapped
                 }
                 Err(error) => {
@@ -94,26 +160,42 @@ impl<'a, 'b> TypeIdRemapper<'a, 'b> {
                 }
             };
         }
-        let Some(source_ty) = self.source.and_then(|source| source.get(ty)).cloned() else {
-            self.error = Some(format!("body type delta references missing type {}", ty.0));
-            return ty;
+        let (source_ty, identity, parameter) = if let Some(delta) = &mut self.delta {
+            let index = ty.0 as usize - self.base_len;
+            let source = match &mut delta.types {
+                std::borrow::Cow::Borrowed(rows) => rows[index].clone(),
+                std::borrow::Cow::Owned(rows) => std::mem::replace(
+                    &mut rows[index],
+                    Type::Primitive(crate::PrimitiveType::Unit),
+                ),
+            };
+            (
+                crate::ty::canonical_type(source),
+                delta.nominal.get(&ty).cloned(),
+                delta.parameters.get(&ty).cloned(),
+            )
+        } else {
+            let Some(source) = self.source else {
+                unreachable!()
+            };
+            let Some(data) = source.get(ty) else {
+                self.error = Some(format!("body type delta references missing type {}", ty.0));
+                return ty;
+            };
+            (
+                data.clone(),
+                source.nominal_identity(ty).cloned(),
+                source.parameter_identity(ty).cloned(),
+            )
         };
-        let identity = self
-            .source
-            .and_then(|source| source.nominal_identity(ty))
-            .cloned();
-        if let Some(parameter) = self
-            .source
-            .and_then(|source| source.parameter_identity(ty))
-            .cloned()
-        {
+        if let Some(parameter) = parameter {
             let Type::Named(name) = source_ty else {
                 self.error = Some("canonical parameter has invalid type".into());
                 return ty;
             };
             return match self.target.intern_canonical_parameter(parameter, name.name) {
                 Ok(mapped) => {
-                    self.ids.insert(ty, mapped);
+                    self.complete(ty, mapped);
                     mapped
                 }
                 Err(error) => {
@@ -122,7 +204,7 @@ impl<'a, 'b> TypeIdRemapper<'a, 'b> {
                 }
             };
         }
-        if let Type::Nominal(mut nominal) = source_ty.clone() {
+        if let Type::Nominal(mut nominal) = source_ty {
             if let Some(identity) = identity {
                 let representation = nominal.representation.take();
                 let existing = self.target.canonical_nominal(&identity);
@@ -139,7 +221,7 @@ impl<'a, 'b> TypeIdRemapper<'a, 'b> {
                         }
                     },
                 };
-                self.ids.insert(ty, mapped);
+                self.reserve(ty, mapped);
                 nominal.representation =
                     representation.map(|representation| self.ty(representation));
                 if existing.is_some() {
@@ -150,20 +232,28 @@ impl<'a, 'b> TypeIdRemapper<'a, 'b> {
                 } else {
                     self.target.define_nominal(mapped, nominal.representation);
                 }
+                self.complete(ty, mapped);
                 return mapped;
             }
-            if let Some((id, _)) = self.target.store().iter().find(|(id, data)| {
-                self.target.store().nominal_identity(*id).is_none()
-                    && matches!(data, Type::Nominal(existing) if existing.name == nominal.name)
-            }) {
-                self.ids.insert(ty, id);
+            let existing = self
+                .target
+                .store()
+                .iter()
+                .find(|(id, data)| {
+                    self.target.store().nominal_identity(*id).is_none()
+                        && matches!(data, Type::Nominal(existing) if existing.name == nominal.name)
+                })
+                .map(|(id, _)| id);
+            if let Some(id) = existing {
+                self.complete(ty, id);
                 return id;
             }
             let representation = nominal.representation.take();
             let mapped = self.target.intern(Type::Nominal(nominal));
-            self.ids.insert(ty, mapped);
+            self.reserve(ty, mapped);
             let representation = representation.map(|representation| self.ty(representation));
             self.target.define_nominal(mapped, representation);
+            self.complete(ty, mapped);
             return mapped;
         }
         let mapped_ty = self.type_data(source_ty);
@@ -178,8 +268,24 @@ impl<'a, 'b> TypeIdRemapper<'a, 'b> {
         } else {
             self.target.intern(mapped_ty)
         };
-        self.ids.insert(ty, mapped);
+        self.complete(ty, mapped);
         mapped
+    }
+
+    fn reserve(&mut self, ty: TypeId, mapped: TypeId) {
+        if let Some(delta) = &mut self.delta {
+            delta.ids[ty.0 as usize - self.base_len] = LocalId::Reserved(mapped);
+        } else {
+            self.ids.insert(ty, mapped);
+        }
+    }
+
+    fn complete(&mut self, ty: TypeId, mapped: TypeId) {
+        if let Some(delta) = &mut self.delta {
+            delta.ids[ty.0 as usize - self.base_len] = LocalId::Complete(mapped);
+        } else {
+            self.ids.insert(ty, mapped);
+        }
     }
 
     fn constructor(&mut self, constructor: TypeConstructorId) -> TypeConstructorId {
@@ -581,6 +687,7 @@ pub(crate) fn substitute_facts(
 ) -> Result<(), String> {
     let mut remapper = TypeIdRemapper {
         source: None,
+        delta: None,
         substitutions: Some(substitutions),
         target,
         ids: HashMap::new(),
@@ -602,6 +709,7 @@ pub(super) fn substitute_captures(
 ) -> Result<(), String> {
     let mut remapper = TypeIdRemapper {
         source: None,
+        delta: None,
         substitutions: Some(substitutions),
         target,
         ids: HashMap::new(),
@@ -658,7 +766,7 @@ fn visit_facts(facts: &mut FactTarget<'_>, remapper: &mut TypeIdRemapper<'_, '_>
             method.try_map_types(|ty| Ok::<_, std::convert::Infallible>(remapper.ty(ty)))
                 .unwrap_or_else(|never| match never {});
             if methods.is_empty() {
-                if remapper.source.is_none() && before == remapper.changes {
+                if remapper.substitutions.is_some() && before == remapper.changes {
                     continue;
                 }
                 methods.reserve(table.entries().size_hint().0);

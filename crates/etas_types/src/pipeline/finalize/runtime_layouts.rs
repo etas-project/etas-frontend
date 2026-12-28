@@ -6,13 +6,20 @@ pub(super) fn materialize(
     facts: &TypeFacts,
     interner: &mut TypeInterner,
 ) -> Result<(), TypeSubstitutionError> {
-    let mut roots = facts
-        .expr_types
-        .values()
-        .copied()
-        .chain(facts.stmt_types.values().copied())
-        .chain(facts.pattern_types.values().copied())
-        .collect::<Vec<_>>();
+    // Dense IDs permit one bit per candidate instead of a duplicate root
+    // entry per expression. Invalid IDs must still reach the verifier.
+    let mut roots = Roots {
+        seen: vec![0; interner.store().len().div_ceil(64)],
+        values: Vec::new(),
+    };
+    roots.extend(
+        facts
+            .expr_types
+            .values()
+            .copied()
+            .chain(facts.stmt_types.values().copied())
+            .chain(facts.pattern_types.values().copied()),
+    );
     for signature in facts.item_signatures.values() {
         match signature {
             ItemSignature::Flow(signature) | ItemSignature::Tool(signature) => {
@@ -40,10 +47,34 @@ pub(super) fn materialize(
         interner.store(),
         &facts.enum_layouts,
     )?
-    .materialize(interner, roots)
+    .materialize(interner, roots.values)
 }
 
-fn callable_roots(signature: &CallableSignature, roots: &mut Vec<TypeId>) {
+struct Roots {
+    seen: Vec<u64>,
+    values: Vec<TypeId>,
+}
+
+impl Roots {
+    fn push(&mut self, id: TypeId) {
+        if let Some(word) = self.seen.get_mut(id.0 as usize / 64) {
+            let mask = 1u64 << (id.0 % 64);
+            if *word & mask != 0 {
+                return;
+            }
+            *word |= mask;
+        }
+        self.values.push(id);
+    }
+
+    fn extend(&mut self, ids: impl IntoIterator<Item = TypeId>) {
+        for id in ids {
+            self.push(id);
+        }
+    }
+}
+
+fn callable_roots(signature: &CallableSignature, roots: &mut Roots) {
     roots.extend(signature.params.iter().copied());
     roots.push(signature.output);
 }

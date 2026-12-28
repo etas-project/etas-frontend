@@ -111,6 +111,21 @@ pub(crate) mod shared {
         }
     }
 
+    impl Tables {
+        // Publication uses the same equality as the wire dictionary, with
+        // no dependency on serialization order or thread-local state.
+        pub(crate) fn intern<T: Shared>(&mut self, value: &mut T) {
+            use std::collections::hash_map::Entry;
+            let pool = &mut T::pool(self).encoded;
+            match pool.entry(Key(value.clone())) {
+                Entry::Occupied(e) => value.clone_from(&e.key().0),
+                Entry::Vacant(e) => {
+                    e.insert(0);
+                }
+            }
+        }
+    }
+
     impl Shared for SharedSet<Effect> {
         fn pool(tables: &mut Tables) -> &mut Pool<Self> {
             &mut tables.effects
@@ -154,6 +169,21 @@ pub(crate) mod shared {
             self.requested_actions.hash(state);
             self.action_trace.hash(state);
             self.escaping_effects.hash(state);
+            // Several unrelated pure expressions can still carry distinct
+            // normal completions. Keep them out of the same hash bucket.
+            if let Some(exits) = &self.exits {
+                use crate::CallableOutcome;
+                exits.exits.len().hash(state);
+                for exit in &exits.exits {
+                    match &exit.outcome {
+                        CallableOutcome::Returned { ty, .. }
+                        | CallableOutcome::HandlerFinished { ty, .. }
+                        | CallableOutcome::HandlerResumed { ty, .. }
+                        | CallableOutcome::Raised { error: ty } => ty.hash(state),
+                        CallableOutcome::NonReturn => {}
+                    }
+                }
+            }
         }
     }
 

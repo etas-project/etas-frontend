@@ -5,6 +5,7 @@ mod linked_image;
 pub(crate) use linked_image::LinkImage;
 mod methods;
 mod owner;
+mod relocation;
 mod requests;
 
 use etas_types::{
@@ -24,14 +25,23 @@ impl CheckedProgramData {
         callable: &etas_code::CallableId,
         item: etas_hir::HirItemId,
     ) -> Result<etas_types::EffectRowRef, String> {
-        let signature = instantiation::signature(&self.types, item)
-            .ok_or("standard library body has no checked signature")?;
-        if let Some(contract) = self
+        let contract = self
             .compiler_effects()?
             .public_contracts
             .iter()
-            .find(|contract| contract.item == item)
-        {
+            .find(|contract| contract.item == item);
+        self.checked_callable_row(callable, item, contract)
+    }
+
+    fn checked_callable_row(
+        &self,
+        callable: &etas_code::CallableId,
+        item: etas_hir::HirItemId,
+        contract: Option<&etas_effects::PublicEffectContract>,
+    ) -> Result<etas_types::EffectRowRef, String> {
+        let signature = instantiation::signature(&self.types, item)
+            .ok_or("standard library body has no checked signature")?;
+        if let Some(contract) = contract {
             return instantiation::checked_row(
                 &contract.public_row,
                 &self.effect_registry,
@@ -74,11 +84,15 @@ impl StandardLibrary {
         let _all = self.profile.span("std.consumer.public_abis", "std");
         let source = {
             let _phase = self.profile.span("std.consumer.body_catalog", "std");
-            DefinitionCatalog::for_execution_profiled(&self.program, &self.profile)?
+            DefinitionCatalog::for_consumer(&self.program, &self.profile, "abi.sdk")?
         };
         let target = {
             let _phase = self.profile.span("std.consumer.caller_catalog", "std");
-            catalog(Arc::new(consumer.clone()))?
+            DefinitionCatalog::for_consumer(
+                &Arc::new(consumer.clone()),
+                &self.profile,
+                "abi.caller",
+            )?
         };
         let correspondence = {
             let _phase = self.profile.span("std.consumer.type_correspondence", "std");
@@ -86,7 +100,29 @@ impl StandardLibrary {
         };
         let mut interner = TypeInterner::from_checked_store(&consumer.type_store);
         let source_types = &self.program.type_store;
-        let source_lookup = TypeLookupIndex::new(source_types);
+        let source_lookup = TypeLookupIndex::for_checked(source_types);
+        let source_origins = relocation::Scopes::new(source.native_type_origins(), |o| &o.scope);
+        let target_origins = relocation::Scopes::new(target.native_type_origins(), |o| &o.scope);
+        let source_binders =
+            relocation::Scopes::new(&source.descriptors().data().binders, |p| &p.owner);
+        let target_binders =
+            relocation::Scopes::new(&target.descriptors().data().binders, |p| &p.owner);
+        // Preserve the first matching checked declaration on a repeated key.
+        let mut contracts = std::collections::HashMap::new();
+        for contract in &self.program.compiler_effects()?.public_contracts {
+            contracts.entry(contract.item).or_insert(contract);
+        }
+        let mut imported_methods = std::collections::HashMap::new();
+        for method in &consumer.types.external_methods {
+            imported_methods.entry(&method.identity).or_insert(method);
+        }
+        let mut authored_methods = std::collections::HashMap::new();
+        for method in self.program.types.type_impl_methods.values() {
+            authored_methods.entry(method.body).or_insert(method);
+        }
+        // Only these few per-scope substitutions change across ABI queries.
+        let mut declarations = correspondence.declarations().clone();
+        let mut undo = Vec::new();
         for callable in consumer
             .standard_library_requirements()
             .abi_callables(&source)
@@ -104,22 +140,14 @@ impl StandardLibrary {
                 etas_code::descriptor::GenericOwner::Implementation(method.implementation().clone())
             });
             let mut effect_parameters = std::collections::HashMap::new();
-            for parameter in source
-                .descriptors()
-                .data()
-                .binders
-                .iter()
+            for parameter in source_binders
+                .for_callable(&scope, implementation_scope.as_ref())
                 .filter(|parameter| {
-                    (parameter.owner == scope
-                        || Some(&parameter.owner) == implementation_scope.as_ref())
-                        && parameter.kind == etas_code::descriptor::GenericParameterKind::EffectRow
+                    parameter.kind == etas_code::descriptor::GenericParameterKind::EffectRow
                 })
             {
-                let target_parameter = target
-                    .descriptors()
-                    .data()
-                    .binders
-                    .iter()
+                let target_parameter = target_binders
+                    .for_callable(&parameter.owner, None)
                     .find(|candidate| {
                         candidate.owner == parameter.owner
                             && candidate.position == parameter.position
@@ -128,11 +156,8 @@ impl StandardLibrary {
                     .ok_or("std ABI has no checked effect parameter correspondence")?;
                 effect_parameters.insert(parameter.name.clone(), target_parameter.name.clone());
             }
-            let mut declarations = correspondence.declarations().clone();
             let mut targets = std::collections::BTreeMap::new();
-            for origin in target.native_type_origins().iter().filter(|origin| {
-                origin.scope == scope || Some(&origin.scope) == implementation_scope.as_ref()
-            }) {
+            for origin in target_origins.for_callable(&scope, implementation_scope.as_ref()) {
                 let fingerprint = target
                     .descriptors()
                     .type_fingerprint(origin.descriptor)
@@ -144,15 +169,18 @@ impl StandardLibrary {
                     return Err("std ABI has ambiguous checked type correspondence".into());
                 }
             }
-            for origin in source.native_type_origins().iter().filter(|origin| {
-                origin.scope == scope || Some(&origin.scope) == implementation_scope.as_ref()
-            }) {
+            for origin in source_origins.for_callable(&scope, implementation_scope.as_ref()) {
                 let fingerprint = source
                     .descriptors()
                     .type_fingerprint(origin.descriptor)
                     .map_err(|e| e.to_string())?;
                 if let Some(target) = targets.get(&fingerprint) {
-                    declarations.entry(origin.local).or_insert(*target);
+                    if let std::collections::hash_map::Entry::Vacant(entry) =
+                        declarations.entry(origin.local)
+                    {
+                        undo.push((origin.local, None));
+                        entry.insert(*target);
+                    }
                 }
             }
             let item = source
@@ -161,17 +189,8 @@ impl StandardLibrary {
             let signature = instantiation::signature(&self.program.types, item)
                 .ok_or("std body has no checked signature")?;
             if let Some(identity) = callable.as_method()
-                && let Some(imported) = consumer
-                    .types
-                    .external_methods
-                    .iter()
-                    .find(|method| &method.identity == identity)
-                && let Some(authored) = self
-                    .program
-                    .types
-                    .type_impl_methods
-                    .values()
-                    .find(|method| method.body == item)
+                && let Some(imported) = imported_methods.get(identity)
+                && let Some(authored) = authored_methods.get(&item)
             {
                 for (source, target) in authored
                     .owner_params
@@ -185,11 +204,16 @@ impl StandardLibrary {
                     )
                 {
                     if source.kind == etas_types::CallableGenericParamKind::Type {
-                        declarations.insert(source.subject, target.subject);
+                        undo.push((
+                            source.subject,
+                            declarations.insert(source.subject, target.subject),
+                        ));
                     }
                 }
             }
-            let row = self.program.checked_standard_callable_row(callable, item)?;
+            let row =
+                self.program
+                    .checked_callable_row(callable, item, contracts.get(&item).copied())?;
             let flow = etas_types::FlowType {
                 input: signature.params.clone(),
                 output: signature.output,
@@ -207,13 +231,32 @@ impl StandardLibrary {
             .with_relocated_effect_parameters(&effect_parameters)
             .substitute(ty)
             .map_err(|e| format!("std public ABI {callable:?}: {e}"))?;
+            for (id, previous) in undo.drain(..).rev() {
+                match previous {
+                    None => {
+                        declarations.remove(&id);
+                    }
+                    Some(value) => {
+                        declarations.insert(id, value);
+                    }
+                }
+            }
         }
         // Relocation only interns additional types. Preserve the revision's
         // shared store, and its definition indices, when the ABI already exists.
+        self.profile.counter(
+            "std.relocation.abi_types_appended",
+            interner
+                .store()
+                .len()
+                .saturating_sub(consumer.type_store.len()) as u64,
+        );
         if interner.store().len() != consumer.type_store.len() {
-            consumer.type_store = Arc::new(interner.into_store());
-            consumer.definition_catalog_cache =
-                crate::code::definition::DefinitionCatalogCache::invalidated("abi_types");
+            crate::code::definition::DefinitionCatalogCache::install_materialized(
+                consumer,
+                Arc::new(interner.into_store()),
+                "abi_types",
+            );
         }
         Ok(())
     }
@@ -227,13 +270,10 @@ impl StandardLibrary {
         transient_fir: bool,
     ) -> Result<Arc<Self>, String> {
         let _link = self.profile.span("std.consumer.link", "std");
+        let mut work = relocation::Worklist::new(&self.profile);
         loop {
             let _round = etas_utils::compiler_memory::stage("sdk.link_round");
-            let before = (
-                consumer.type_store.len(),
-                consumer.native_instantiations.instances().len(),
-            );
-            let mut linked = self.link_consumer(consumer)?;
+            let mut linked = self.link_consumer(consumer, &mut work, transient_fir)?;
             // Each iteration starts from the original SDK. The caller needs
             // checked type origins from the prior iteration, not that entire
             // linked SDK (which also points back at the previous caller).
@@ -241,26 +281,17 @@ impl StandardLibrary {
                 && consumer.foreign_type_bindings.methods().next().is_none()
                 && !consumer.foreign_type_bindings.is_empty()
             {
-                Arc::make_mut(&mut consumer.foreign_type_bindings).freeze_for_fir()?;
+                crate::code::definition::DefinitionCatalogCache::seal_link(consumer)?;
             }
-            let after = (
-                consumer.type_store.len(),
-                consumer.native_instantiations.instances().len(),
-            );
-            if before == after {
+            if work.next.is_none() {
                 if transient_fir
                     && let Some(program) =
                         Arc::get_mut(&mut linked).and_then(|sdk| Arc::get_mut(&mut sdk.program))
                 {
                     // The fixed point has validated both directions. The
                     // returned proof is keyed by the checked method identity.
-                    if !program.foreign_type_bindings.is_empty() {
-                        Arc::make_mut(&mut program.foreign_type_bindings).freeze_for_fir()?;
-                    }
+                    crate::code::definition::DefinitionCatalogCache::seal_link(program)?;
                     program.hir.release_body_pages();
-                    if let Some(store) = Arc::get_mut(&mut program.type_store) {
-                        store.retire_sdk_pages();
-                    }
                 }
                 if transient_fir {
                     consumer.hir.release_body_pages();
@@ -277,51 +308,17 @@ impl StandardLibrary {
     fn link_consumer(
         self: &Arc<Self>,
         consumer: &mut CheckedProgramData,
+        work: &mut relocation::Worklist<'_>,
+        transient_fir: bool,
     ) -> Result<Arc<Self>, String> {
-        let prepared_owner = instantiation::prepare(
-            instantiation::PreparationInput {
-                hir: &consumer.hir,
-                types: &TypeOutput {
-                    store: consumer.type_store.clone(),
-                    facts: consumer.types.clone(),
-                    diagnostics: vec![],
-                },
-                effects: consumer.compiler_effects()?,
-                limits: Default::default(),
-                control: None,
-            },
-            consumer.native_instantiations.instances(),
-            None,
-        )
-        .map_err(|error| match error {
-            InstantiationError::Invalid(reason)
-            | InstantiationError::Source { reason, .. }
-            | InstantiationError::Resource { reason, .. } => reason,
-            InstantiationError::Interrupted(error) => error.reason,
-        })?;
-        // Preparation can return a freshly allocated copy even when it added
-        // no types. Keep the catalog's original owner only after checking every
-        // type and its canonical identities. A changed arena gets a new cache.
-        if !Arc::ptr_eq(&consumer.type_store, &prepared_owner.store)
-            && (consumer.type_store.len() != prepared_owner.store.len()
-                || !consumer
-                    .type_store
-                    .is_checked_prefix_of(&prepared_owner.store))
-        {
-            consumer.definition_catalog_cache =
-                crate::code::definition::DefinitionCatalogCache::invalidated("invocation_types");
-            consumer.type_store = prepared_owner.store;
-        } else {
-            drop(prepared_owner.store);
-        }
-        consumer.native_instantiations = prepared_owner.plan;
+        let prepared_owner = work.forward(consumer)?;
         let mut calls = Vec::new();
-        for application in prepared_owner.foreign_flows {
+        for application in &prepared_owner.foreign_flows {
             if let Some(selected) = consumer.types.library_flow_calls.get(&application.site) {
                 calls.push((
                     application.site,
                     selected.callable.clone(),
-                    application.arguments,
+                    &application.arguments,
                 ));
                 continue;
             }
@@ -329,29 +326,53 @@ impl StandardLibrary {
                 .standard_library_requirements()
                 .imported_body(application.symbol)
             {
-                calls.push((application.site, callable.clone(), application.arguments));
+                calls.push((application.site, callable.clone(), &application.arguments));
             }
         }
+        let available = self
+            .descriptors
+            .headers
+            .iter()
+            .flat_map(|headers| &headers.callables)
+            .filter_map(|header| header.id.as_method())
+            .collect::<std::collections::HashSet<_>>();
         let method_calls = prepared_owner
             .foreign_methods
-            .into_iter()
-            .filter(|application| {
-                self.descriptors
-                    .headers
-                    .iter()
-                    .flat_map(|headers| &headers.callables)
-                    .any(|header| header.id.as_method() == Some(&application.identity))
-            })
+            .iter()
+            .filter(|application| available.contains(&application.identity))
             .collect::<Vec<_>>();
-        let control_types = requests::collect(consumer)?;
+        self.profile.counter(
+            "std.relocation.forward_calls",
+            (calls.len() + method_calls.len()) as u64,
+        );
+        let control_types = work.controls.collect(consumer, &self.profile)?;
         let mut request_outputs = control_types.requests;
         if calls.is_empty() && method_calls.is_empty() && control_types.values.is_empty() {
             return Ok(self.clone());
         }
         calls.sort_by_key(|(site, _, _)| *site);
-        let source = Arc::new(catalog(Arc::new(consumer.clone()))?);
-        let base_program = effects::import(&source, &self.program, &self.profile)?;
-        let target = DefinitionCatalog::for_execution_profiled(&base_program, &self.profile)?;
+        let source = Arc::new(DefinitionCatalog::for_consumer(
+            &Arc::new(consumer.clone()),
+            &self.profile,
+            "forward.caller",
+        )?);
+        let base_program = if let Some(checked) = &work.effect_image {
+            checked.clone()
+        } else {
+            let mut checked = effects::import(&source, &self.program, &self.profile)?;
+            // The caller's effect declarations and selectors are fixed before
+            // linking. Seal their identities before holding the projected SDK
+            // across waves, so it cannot pin the previous caller snapshot.
+            if transient_fir && checked.foreign_type_bindings.methods().next().is_none() {
+                if !Arc::ptr_eq(&checked, &self.program) {
+                    Arc::make_mut(&mut Arc::make_mut(&mut checked).foreign_type_bindings)
+                        .freeze_for_fir()?;
+                }
+                work.effect_image = Some(checked.clone());
+            }
+            checked
+        };
+        let target = DefinitionCatalog::for_consumer(&base_program, &self.profile, "forward.sdk")?;
         let mut correspondence =
             NativeTypeCorrespondence::build(&source, &target).map_err(|e| e.to_string())?;
         // Callback actions may carry caller-owned selectors that do not appear
@@ -383,7 +404,7 @@ impl StandardLibrary {
             roots.extend(application.owner_bindings.iter().map(|(_, ty)| *ty));
         }
         for (site, _, application) in &calls {
-            for argument in application {
+            for argument in application.iter() {
                 match argument {
                     NativeGenericArgument::Type(ty) => roots.push(*ty),
                     NativeGenericArgument::EffectRow(row) => rows.push(row),
@@ -567,7 +588,8 @@ impl StandardLibrary {
                     .item_owner(&callable)
                     .ok_or("std generic callable has no checked body")?;
                 let arguments = application
-                    .into_iter()
+                    .iter()
+                    .cloned()
                     .map(|argument| {
                         Ok(match argument {
                             NativeGenericArgument::Type(ty) => NativeGenericArgument::Type(
@@ -617,7 +639,8 @@ impl StandardLibrary {
                     .ok_or("std method has no checked source owner parameters")?;
                 let arguments = application
                     .arguments
-                    .into_iter()
+                    .iter()
+                    .cloned()
                     .map(|argument| {
                         Ok(match argument {
                             NativeGenericArgument::Type(ty) => NativeGenericArgument::Type(
@@ -645,7 +668,8 @@ impl StandardLibrary {
                     .collect::<Result<Vec<_>, String>>()?;
                 let owner_bindings = application
                     .owner_bindings
-                    .into_iter()
+                    .iter()
+                    .copied()
                     .map(|(parameter, argument)| {
                         let position = imported
                             .owner_params
@@ -763,28 +787,41 @@ impl StandardLibrary {
         program.definition_catalog_cache =
             crate::code::definition::DefinitionCatalogCache::invalidated("consumer_bindings");
         program.native_instantiations = prepared.plan;
-        owner::prepare(
+        work.record_sdk(&program);
+        self.profile.counter(
+            "std.relocation.reverse_methods",
+            prepared.foreign_methods.len() as u64,
+        );
+        if let Some((next, same_declarations)) = owner::prepare(
             consumer,
             &program,
             &prepared.foreign_methods,
             &seeds[first_consumer_call..],
             limits,
             &control,
+            &self.profile,
         )
-        .map_err(|error| format!("prepare std method owner: {error}"))?;
+        .map_err(|error| format!("prepare std method owner: {error}"))?
+        {
+            work.feedback(&prepared_owner, next, same_declarations);
+        }
         drop(source);
         drop(target);
         drop(base_program);
         drop(types);
-        let caller = Arc::new(catalog(Arc::new(consumer.clone()))?);
+        let caller = Arc::new(DefinitionCatalog::for_consumer(
+            &Arc::new(consumer.clone()),
+            &self.profile,
+            "callbacks",
+        )?);
         let imported = program.types.methods.entries().filter(|method| {
             matches!(&method.target, etas_types::method::MethodTarget::External { identity } if program.foreign_method(identity).is_some())
         }).cloned().collect::<Vec<_>>();
-        let mut bindings = program.foreign_type_bindings.as_ref().clone();
-        bindings
-            .extend_methods_checked(&caller, &imported, &control)
-            .map_err(|e| e.to_string())?;
-        program.foreign_type_bindings = Arc::new(bindings);
+        if !imported.is_empty() {
+            Arc::make_mut(&mut program.foreign_type_bindings)
+                .extend_methods_checked(&caller, &imported, &control)
+                .map_err(|e| e.to_string())?;
+        }
         let mut linked = self.as_ref().clone();
         linked.program = Arc::new(program);
         Ok(Arc::new(linked))

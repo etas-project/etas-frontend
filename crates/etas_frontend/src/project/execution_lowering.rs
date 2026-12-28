@@ -414,6 +414,13 @@ impl<'revision> CheckedCompilation<'revision> {
             if Arc::strong_count(&data.type_store) == 1 {
                 Arc::make_mut(&mut data.type_store).retire_sdk_pages();
             }
+            data.reflection_targets
+                .edit_pages(&mut data.types, |facts| -> Result<(), String> {
+                    facts.freeze_body_columns()?;
+                    facts.trim_body_columns(0);
+                    Ok(())
+                })
+                .transpose()?;
             // A specialized instance may still query deferred methods and
             // their metadata proofs. Keep the checked execution facts until
             // the instance queue has drained.
@@ -461,6 +468,15 @@ impl<'p> CheckedCompilationSession<'p> {
         }
     }
 
+    /// The returned queue and frozen functions cannot carry a reference to a
+    /// checked page. Adjacent instances may share hot pages until pressure.
+    pub fn with_window<T>(
+        &self,
+        f: impl for<'w> FnOnce(&'w CheckedCompilationSession<'w>) -> T,
+    ) -> T {
+        f(self)
+    }
+
     pub fn view(&self, sdk: bool) -> Result<CheckedCompilation<'_>, String> {
         let (program, cache) = if sdk {
             (
@@ -503,11 +519,19 @@ impl<'p> CheckedCompilationSession<'p> {
         if Arc::strong_count(p) != 1 {
             return false;
         }
-        let bytes = p.hir.body_page_bytes()
+        let releasable = |owner: &CheckedProgram| {
+            owner.hir.body_page_bytes()
+                + if owner.reflection_targets.exclusive_pages(&owner.types) {
+                    owner.types.body_column_bytes()
+                } else {
+                    0
+                }
+        };
+        let bytes = releasable(p)
             + p.standard_library
                 .as_ref()
                 .filter(|sdk| Arc::strong_count(sdk) == 1 && Arc::strong_count(&sdk.program) == 1)
-                .map_or(0, |sdk| sdk.program.hir.body_page_bytes());
+                .map_or(0, |sdk| releasable(&sdk.program));
         (bytes > 0 && (bytes >= self.page_window() || self.budget.available() == 0))
             || p.type_store.sdk_pages_under_pressure()
             || p.standard_library
@@ -520,6 +544,18 @@ impl<'p> CheckedCompilationSession<'p> {
     /// must keep its original revision available.
     pub fn release_pages(&mut self, user_indexed: bool, sdk_indexed: bool) {
         let retained = self.page_window() / 2;
+        // Reserve a share of the hot window for decoded call metadata.
+        // If it is unused the entire window remains available to HIR.
+        let quota = (retained / 4).min(self.budget.available());
+        let mut kept = 0;
+        let mut trim_types = |owner: &mut CheckedProgramData| {
+            owner
+                .reflection_targets
+                .edit_pages(&mut owner.types, |facts| {
+                    facts.trim_body_columns(quota.saturating_sub(kept));
+                    kept += facts.body_column_bytes();
+                });
+        };
         let retire = |store: &mut Arc<etas_types::TypeStore>| {
             if store.sdk_pages_under_pressure() && Arc::strong_count(store) == 1 {
                 Arc::make_mut(store).retire_sdk_pages();
@@ -532,6 +568,7 @@ impl<'p> CheckedCompilationSession<'p> {
                 data.definition_catalog_cache = Default::default();
             }
             retire(&mut data.type_store);
+            trim_types(data);
             let linked = data
                 .standard_library
                 .as_mut()
@@ -542,9 +579,10 @@ impl<'p> CheckedCompilationSession<'p> {
                         owner.definition_catalog_cache = Default::default();
                     }
                     retire(&mut owner.type_store);
+                    trim_types(owner);
                     &mut owner.hir
                 });
-            let limit = retained.min(self.budget.available());
+            let limit = retained.saturating_sub(kept).min(self.budget.available());
             data.hir.trim_body_pages(linked, limit);
         }
     }

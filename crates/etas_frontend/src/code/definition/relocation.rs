@@ -212,13 +212,15 @@ pub(super) fn native_type_declarations<'a>(
     store: &'a etas_types::TypeStore,
     identities: &'a DefinitionIdentityIndex,
 ) -> impl Iterator<Item = (TypeId, &'a etas_code::DefinitionKey)> + 'a {
-    (0..store.len() as u32).map(TypeId).filter_map(|ty| {
-        let declaration = identities.types.get(&ty)?;
-        declaration
-            .alias
-            .is_none()
-            .then_some((ty, &declaration.identity))
-    })
+    let mut declarations = identities
+        .types
+        .iter()
+        .filter(|(ty, declaration)| (ty.0 as usize) < store.len() && declaration.alias.is_none())
+        .map(|(&ty, declaration)| (ty, &declaration.identity))
+        .collect::<Vec<_>>();
+    // Correspondence prefers the last imported declaration in TypeId order.
+    declarations.sort_unstable_by_key(|(ty, _)| *ty);
+    declarations.into_iter()
 }
 
 fn agent_context_types(

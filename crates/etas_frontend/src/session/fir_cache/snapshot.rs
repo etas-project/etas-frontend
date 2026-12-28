@@ -325,6 +325,11 @@ pub(super) struct Update {
 }
 
 impl Update {
+    /// Later reachability rounds may still request a body from the input.
+    pub fn previous(&self) -> &Layer {
+        &self.previous
+    }
+
     pub fn record(
         &mut self,
         id: u32,

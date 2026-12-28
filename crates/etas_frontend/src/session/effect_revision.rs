@@ -659,13 +659,11 @@ struct NodeFacts {
 
 impl NodeFacts {
     fn extract(output: &mut RevisionAnalysis) -> Self {
-        fn intern<K: Ord>(
-            nodes: &mut HashMap<K, Arc<EffectSummary>>,
+        fn intern<K: etas_core::Idx>(
+            nodes: &mut etas_effects::facts::SiteEffects<K>,
             rows: &mut Vec<Arc<EffectSummary>>,
         ) -> Vec<(K, usize)> {
-            let mut ordered = nodes.drain().collect::<Vec<_>>();
-            ordered.sort_unstable_by(|a, b| a.0.cmp(&b.0));
-            ordered
+            std::mem::take(nodes)
                 .into_iter()
                 .map(|(id, value)| {
                     if value == rows[0] {
@@ -691,11 +689,6 @@ impl NodeFacts {
 
     fn restore(self, output: &mut RevisionAnalysis) -> Option<()> {
         let _stage = etas_utils::compiler_memory::stage("effects.cache.restore_nodes");
-        output
-            .analysis
-            .inputs
-            .expr_effects
-            .reserve(self.expressions.len());
         for (id, row) in self.expressions {
             output
                 .analysis
@@ -703,11 +696,6 @@ impl NodeFacts {
                 .expr_effects
                 .insert(id, self.rows.get(row)?.clone());
         }
-        output
-            .analysis
-            .inputs
-            .stmt_effects
-            .reserve(self.statements.len());
         for (id, row) in self.statements {
             output
                 .analysis

@@ -9,6 +9,7 @@ use super::{EffectSet, EffectSummary};
 #[derive(Default)]
 pub(crate) struct SummarySnapshots {
     sets: HashSet<EffectSet>,
+    rows: super::revision_codec::shared::Tables,
     // A run of expressions often observes exactly the same cumulative state.
     // Never retain growing prefixes or hash an entire ordered trace per node.
     latest: Weak<EffectSummary>,
@@ -16,6 +17,21 @@ pub(crate) struct SummarySnapshots {
 
 impl SummarySnapshots {
     pub(crate) fn canonicalize_rows(&mut self, summary: &mut EffectSummary) {
+        if let crate::RequestInstantiationSummary::Available {
+            actions,
+            parameters,
+        } = &mut summary.handler_requests
+        {
+            if !actions.is_empty() {
+                self.rows.intern(actions);
+            }
+            if !parameters.is_empty() {
+                self.rows.intern(parameters);
+            }
+        }
+        if summary.default_behavior.is_some() {
+            self.rows.intern(&mut summary.default_behavior);
+        }
         let mut canonicalize = |set: &mut EffectSet| {
             if !set.is_empty() {
                 if let Some(shared) = self.sets.get(set) {

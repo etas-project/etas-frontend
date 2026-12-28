@@ -7,6 +7,11 @@ pub(crate) fn hir_item_for_body_unit(
     pass_context: &PassContext<ProjectContext>,
 ) -> Result<etas_hir::HirItemId, PassFailure> {
     let unit = body_unit_id(pass_context)?;
+    if let Some(index) = &context.body_index {
+        return index.item(unit).ok_or_else(|| {
+            PassFailure::new("body AST item is missing its explicit HIR item binding")
+        });
+    }
     let tree = context.units.as_ref().expect("unit tree should exist");
     let node = tree.nodes.get(unit).expect("body unit id should resolve");
     let UnitTarget::AstBody(body) = &node.target else {

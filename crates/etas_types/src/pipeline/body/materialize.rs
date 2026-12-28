@@ -89,7 +89,7 @@ pub fn run(ctx: &mut crate::pipeline::context::TypePipelineContext<'_>, state: B
     state
         .provisional
         .expr_types
-        .extend(state.solver_report.inferred_expr_types.clone());
+        .extend(state.solver_report.inferred_expr_types);
     for (expr, pack) in &state.solver_report.existential_packs {
         state.provisional.expr_types.insert(*expr, pack.object_type);
     }
@@ -217,16 +217,16 @@ pub fn run(ctx: &mut crate::pipeline::context::TypePipelineContext<'_>, state: B
         .extend(state.provisional.index_facts);
     ctx.signature_facts
         .index_facts
-        .extend(state.solver_report.index_facts.clone());
+        .extend(state.solver_report.index_facts);
     ctx.signature_facts
         .slice_facts
         .extend(state.provisional.slice_facts);
     ctx.signature_facts
         .slice_facts
-        .extend(state.solver_report.slice_facts.clone());
+        .extend(state.solver_report.slice_facts);
     ctx.signature_facts
         .checked_index_errors
-        .extend(state.solver_report.checked_index_errors.clone());
+        .extend(state.solver_report.checked_index_errors);
     ctx.signature_facts
         .generic_instantiations
         .extend(state.solver_report.generic_instantiations);

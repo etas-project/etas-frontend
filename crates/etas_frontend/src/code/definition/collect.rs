@@ -467,6 +467,7 @@ fn build_selected(
     let mut catalog = DefinitionCatalog {
         checked,
         data: Arc::new(super::store::DefinitionCatalogData {
+            capacity: None,
             origins: Arc::new(origins.clone()),
             identities,
             graph: projection.graph,

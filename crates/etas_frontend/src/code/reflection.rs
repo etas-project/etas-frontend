@@ -43,6 +43,30 @@ fn checkpoint(control: Option<&dyn PipelineExecutionControl>) -> Result<(), Refl
 }
 
 impl CheckedReflectionTargets {
+    // A revision normally owns exactly two handles to its facts, one in
+    // the program and one in this provenance index. Releasing the second
+    // temporarily permits page eviction without copying the entire table.
+    pub(crate) fn exclusive_pages(self: &Arc<Self>, facts: &Arc<TypeFacts>) -> bool {
+        Arc::strong_count(self) == 1
+            && Arc::strong_count(facts) == 2
+            && Arc::ptr_eq(&self.types, facts)
+    }
+
+    pub(crate) fn edit_pages<T>(
+        self: &mut Arc<Self>,
+        facts: &mut Arc<TypeFacts>,
+        edit: impl FnOnce(&mut TypeFacts) -> T,
+    ) -> Option<T> {
+        if !self.exclusive_pages(facts) {
+            return None;
+        }
+        let owner = Arc::make_mut(self);
+        owner.types = Arc::default();
+        let result = edit(Arc::make_mut(facts));
+        owner.types = facts.clone();
+        Some(result)
+    }
+
     pub(crate) fn with_types(&self, types: Arc<TypeFacts>) -> Arc<Self> {
         Arc::new(Self {
             types,

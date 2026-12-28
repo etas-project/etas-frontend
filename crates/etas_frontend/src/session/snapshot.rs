@@ -927,8 +927,23 @@ fn expression_signature_dependencies(
         output.hir_item_bindings,
         output.hir,
     ) {
+        let owners = if bodies.expr_to_ast.is_empty() && !bodies.body_exprs.is_empty() {
+            output.units.as_deref().map(|tree| {
+                crate::project::body_index::BodyIndex::expression_owners(
+                    tree,
+                    bodies,
+                    hir.hir.exprs.len(),
+                )
+            })
+        } else {
+            None
+        };
         for path in &paths.expr_paths {
-            if let Some(body) = bodies.expr_to_ast.get(&path.expr)
+            let body = match owners.as_ref() {
+                Some(owners) => owners.get(path.expr.0 as usize).copied().flatten(),
+                None => bodies.expr_to_ast.get(&path.expr),
+            };
+            if let Some(body) = body
                 && let Some(item) = source_item_for_expr_path(path, output, &hir.hir, items)
             {
                 references

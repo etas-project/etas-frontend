@@ -7,7 +7,7 @@ pub(super) fn import(
     program: &Arc<CheckedProgramData>,
     profile: &etas_utils::ProfileHandle,
 ) -> Result<Arc<CheckedProgramData>, String> {
-    let target = DefinitionCatalog::for_execution_profiled(program, profile)?;
+    let target = DefinitionCatalog::for_consumer(program, profile, "effect_import")?;
     let mut known = program
         .effect_registry
         .tags()

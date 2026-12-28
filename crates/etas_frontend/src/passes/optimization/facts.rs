@@ -83,9 +83,19 @@ pub(super) fn invalidate_replaced_expressions(
         .as_mut()
         .expect("effect facts must precede typed-HIR optimization");
     let facts = std::sync::Arc::make_mut(&mut effects.facts);
-    for (unit, summary) in &mut facts.unit_effects {
-        if unit.owner().is_some_and(|owner| owners.contains(&owner))
-            && let Some(exits) = &mut summary.exits
+    let replaced = facts
+        .unit_effects
+        .iter()
+        .filter_map(|(unit, summary)| {
+            (summary.exits.is_some() && unit.owner().is_some_and(|owner| owners.contains(&owner)))
+                .then_some(*unit)
+        })
+        .collect::<Vec<_>>();
+    for unit in replaced {
+        if let Some(exits) = facts
+            .unit_effects
+            .get_mut(&unit)
+            .and_then(|s| s.exits.as_mut())
         {
             exits.value_projections.clear();
             exits.receiver_projections.clear();

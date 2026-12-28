@@ -1,12 +1,12 @@
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
+    collections::{BTreeSet, HashMap, HashSet, VecDeque},
     sync::{Arc, Weak},
 };
 
 use etas_hir::{HirExprId, HirItemId, HirRevision};
 use etas_types::{
-    CallableGenericParamKind, GenericInstantiationFact, TypeId, TypeInterner, TypeOutput,
-    TypeStore, TypeSubstitutionEngine,
+    CallableGenericParamKind, GenericInstantiationFact, TypeInterner, TypeOutput, TypeStore,
+    TypeSubstitutionEngine,
 };
 use etas_utils::{PipelineExecutionControl, PipelineInterruption, PipelineInterruptionKind};
 
@@ -195,6 +195,45 @@ pub(crate) fn prepare(
     )
 }
 
+// Stable item IDs are the arena address space, even for a projected SDK.
+// Keep one flat list of unique dependencies per column and borrow an owner's
+// range for every instantiation. No per-item tree or vector survives the build.
+struct Dependencies<T> {
+    offsets: Vec<usize>,
+    sites: Vec<T>,
+}
+
+impl<T: Ord> Dependencies<T> {
+    fn build(items: usize, mut rows: Vec<(HirItemId, T)>) -> Self {
+        rows.sort_unstable();
+        rows.dedup();
+        let mut offsets = vec![0usize; items + 1];
+        let sites = rows
+            .into_iter()
+            .map(|(owner, site)| {
+                offsets[owner.0 as usize + 1] += 1;
+                site
+            })
+            .collect();
+        for i in 1..offsets.len() {
+            offsets[i] += offsets[i - 1];
+        }
+        Self { offsets, sites }
+    }
+    fn at(&self, item: HirItemId) -> &[T] {
+        let id = item.0 as usize;
+        &self.sites[self.offsets[id]..self.offsets[id + 1]]
+    }
+
+    fn owners(&self) -> impl Iterator<Item = HirItemId> + '_ {
+        self.offsets
+            .windows(2)
+            .enumerate()
+            .filter(|(_, range)| range[0] != range[1])
+            .map(|(id, _)| HirItemId(id as u32))
+    }
+}
+
 pub(crate) fn prepare_from_targets(
     input: InvocationInput<'_>,
     seeds: &[NativeInstantiation],
@@ -232,7 +271,7 @@ pub(crate) fn prepare_from_targets(
         });
     }
     let index = hir.index();
-    let mut calls = BTreeMap::<HirItemId, Vec<HirExprId>>::new();
+    let mut calls = Vec::new();
     for call in types
         .facts
         .generic_instantiations
@@ -255,11 +294,7 @@ pub(crate) fn prepare_from_targets(
             .expr_item
             .get(call)
             .ok_or("generic invocation has no checked owner".to_owned())?;
-        calls.entry(*owner).or_default().push(*call);
-    }
-    for sites in calls.values_mut() {
-        sites.sort();
-        sites.dedup();
+        calls.push((*owner, *call));
     }
     if calls.is_empty() && seeds.is_empty() && equality.is_empty() && provider_map.is_none() {
         return Ok(PreparedInstantiations {
@@ -270,7 +305,9 @@ pub(crate) fn prepare_from_targets(
             foreign_flows: Vec::new(),
         });
     }
-    let mut roots = BTreeMap::<HirItemId, Vec<(HirExprId, TypeId)>>::new();
+    let calls = Dependencies::build(hir.items.len(), calls);
+    let mut roots =
+        Vec::with_capacity(types.facts.expr_types.len() + types.facts.std_intrinsic_calls.len());
     for (expr, ty) in &types.facts.expr_types {
         if hir.program().is_expr_optimized_out(*expr) {
             continue;
@@ -279,7 +316,7 @@ pub(crate) fn prepare_from_targets(
             .expr_item
             .get(expr)
             .ok_or("checked expression type has no body owner".to_owned())?;
-        roots.entry(*owner).or_default().push((*expr, *ty));
+        roots.push((*owner, (*expr, *ty)));
     }
     for (expr, method) in &types.facts.std_intrinsic_calls {
         if hir.program().is_expr_optimized_out(*expr) {
@@ -289,19 +326,12 @@ pub(crate) fn prepare_from_targets(
             .expr_item
             .get(expr)
             .ok_or("checked intrinsic has no body owner".to_owned())?;
-        roots
-            .entry(*owner)
-            .or_default()
-            .push((*expr, method.callable_type));
+        roots.push((*owner, (*expr, method.callable_type)));
     }
-    for roots in roots.values_mut() {
-        roots.sort();
-        roots.dedup();
-    }
+    let roots = Dependencies::build(hir.items.len(), roots);
     let root_owners = calls
-        .keys()
-        .chain(roots.keys().filter(|_| !equality.is_empty()))
-        .copied()
+        .owners()
+        .chain(roots.owners().filter(|_| !equality.is_empty()))
         .collect::<BTreeSet<_>>();
     let mut pending = root_owners
         .iter()
@@ -438,7 +468,7 @@ pub(crate) fn prepare_from_targets(
                 }
             }
             let mut request_outputs = Vec::new();
-            for (site, ty) in roots.get(&instance.owner).into_iter().flatten() {
+            for (site, ty) in roots.at(instance.owner) {
                 let output = substitution.substitute(*ty)?;
                 materialized.push(output);
                 if matches!(hir.exprs.get(*site), Some(etas_hir::HirExpr::Perform { .. })) {
@@ -484,7 +514,7 @@ pub(crate) fn prepare_from_targets(
                     }
                 }
             }
-            for (site, ty) in roots.get(&instance.owner).into_iter().flatten() {
+            for (site, ty) in roots.at(instance.owner) {
                 for context in handlers.at(hir, *site, limits.max_nodes)? {
                     if context.types.is_empty() && context.rows.is_empty() {
                         continue;
@@ -505,7 +535,7 @@ pub(crate) fn prepare_from_targets(
                     }
                 }
             }
-            for call in calls.get(&instance.owner).into_iter().flatten() {
+            for call in calls.at(instance.owner) {
                 for context in handlers.at(hir, *call, limits.max_nodes)? {
                     let (parameters, rows) = context.apply(
                         &mut interner, &type_bindings, &parameters, &row_bindings,
