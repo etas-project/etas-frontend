@@ -564,22 +564,21 @@ impl<'p> CheckedCompilationSession<'p> {
         if let std::borrow::Cow::Owned(project) = &mut self.project
             && let Some(data) = Arc::get_mut(project)
         {
-            if user_indexed && data.definition_catalog_cache.has_entries() {
-                data.definition_catalog_cache = Default::default();
-            }
-            retire(&mut data.type_store);
-            trim_types(data);
+            use crate::code::definition::DefinitionCatalogCache;
+            DefinitionCatalogCache::trim_pages(data, user_indexed, |owner| {
+                retire(&mut owner.type_store);
+                trim_types(owner);
+            });
             let linked = data
                 .standard_library
                 .as_mut()
                 .and_then(Arc::get_mut)
                 .and_then(|sdk| Arc::get_mut(&mut sdk.program))
                 .map(|owner| {
-                    if sdk_indexed && owner.definition_catalog_cache.has_entries() {
-                        owner.definition_catalog_cache = Default::default();
-                    }
-                    retire(&mut owner.type_store);
-                    trim_types(owner);
+                    DefinitionCatalogCache::trim_pages(owner, sdk_indexed, |owner| {
+                        retire(&mut owner.type_store);
+                        trim_types(owner);
+                    });
                     &mut owner.hir
                 });
             let limit = retained.saturating_sub(kept).min(self.budget.available());

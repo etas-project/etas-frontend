@@ -268,6 +268,7 @@ impl Pass<ProjectContext> for BuildCheckedProjectPass {
                 data.release_parsed_sources();
                 if context.for_fir {
                     context.hir = None;
+                    context.reflection_targets = None;
                     context.effects = None;
                     data.release_inference_for_fir(true);
                 }
@@ -365,8 +366,9 @@ impl Pass<ProjectContext> for BuildCheckedProjectPass {
                 if let Err(reason) = data.hir.freeze_body_pages() {
                     return PassResult::failed(reason);
                 }
-                if let Some(facts) = std::sync::Arc::get_mut(&mut data.types)
-                    && let Err(reason) = facts.freeze_body_columns()
+                if let Some(Err(reason)) = data
+                    .reflection_targets
+                    .edit_pages(&mut data.types, |facts| facts.freeze_body_columns())
                 {
                     return PassResult::failed(reason);
                 }
@@ -444,9 +446,10 @@ fn link_library(context: &ProjectContext, data: &mut CheckedProgramData) -> Resu
         program.release_inference_for_fir(false);
         if !preserves_base {
             program.hir.freeze_body_pages()?;
-            if let Some(facts) = std::sync::Arc::get_mut(&mut program.types) {
-                facts.freeze_body_columns()?;
-            }
+            program
+                .reflection_targets
+                .edit_pages(&mut program.types, |facts| facts.freeze_body_columns())
+                .transpose()?;
         }
     }
     let transient_fir = context.for_fir && !context.collect_body_artifacts && !preserves_base;

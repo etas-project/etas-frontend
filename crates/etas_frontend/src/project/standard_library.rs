@@ -809,15 +809,26 @@ impl StandardLibrary {
         drop(target);
         drop(base_program);
         drop(types);
-        let caller = Arc::new(DefinitionCatalog::for_consumer(
-            &Arc::new(consumer.clone()),
-            &self.profile,
-            "callbacks",
-        )?);
         let imported = program.types.methods.entries().filter(|method| {
             matches!(&method.target, etas_types::method::MethodTarget::External { identity } if program.foreign_method(identity).is_some())
         }).cloned().collect::<Vec<_>>();
+        // The reverse projection has just finished using the old caller.
+        // Seal its exact type, method and selector proofs before projecting
+        // the new owner. Only imported callbacks require a live rebind.
+        if transient_fir {
+            use crate::code::definition::DefinitionCatalogCache;
+            if consumer.foreign_type_bindings.methods().next().is_none() {
+                DefinitionCatalogCache::seal_link(consumer)?;
+            }
+            DefinitionCatalogCache::seal_link(&mut program)?;
+            consumer.hir.release_body_pages();
+        }
         if !imported.is_empty() {
+            let caller = Arc::new(DefinitionCatalog::for_consumer(
+                &Arc::new(consumer.clone()),
+                &self.profile,
+                "callbacks",
+            )?);
             Arc::make_mut(&mut program.foreign_type_bindings)
                 .extend_methods_checked(&caller, &imported, &control)
                 .map_err(|e| e.to_string())?;

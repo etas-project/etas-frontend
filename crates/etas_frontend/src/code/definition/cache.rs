@@ -272,6 +272,24 @@ impl DefinitionCatalogCache {
         None
     }
 
+    /// Trimming never changes any checked row. Removing the old weak keys
+    /// first allows unique access to the page tables. The new keys must
+    /// describe the same revision even if Arc::make_mut moved a header.
+    pub(crate) fn trim_pages(
+        checked: &mut CheckedProgramData,
+        indexed: bool,
+        trim: impl FnOnce(&mut CheckedProgramData),
+    ) {
+        if !checked.definition_catalog_cache.has_entries() {
+            trim(checked);
+        } else if indexed {
+            checked.definition_catalog_cache = Default::default();
+            trim(checked);
+        } else {
+            Self::rebind(checked, "page_trim", trim)
+        }
+    }
+
     /// Sealing replaces each live owner with the exact checked identities
     /// previously observed by the catalog. Rebind only after every proof
     /// succeeds; the type arena can now retire pages without stale weak keys.
