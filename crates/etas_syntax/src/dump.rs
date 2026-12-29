@@ -954,6 +954,9 @@ impl AstDump for ast::RecordType {
 impl AstDump for ast::FieldDecl {
     fn dump(&self, f: &mut AstDumpWriter) {
         let mut fields = name_fields(f, &self.name);
+        if let Some(value) = self.default_bool {
+            fields.push(format!("default={value}"));
+        }
         if let Some(visibility) = self.visibility {
             fields.push(format!("visibility={visibility:?}"));
         }

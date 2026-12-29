@@ -1426,6 +1426,8 @@ fn runtime_requirement_from_std(
         etas_std::StdRuntimeRequirement::SecretAccess => RuntimeRequirementReason::SecretAccess,
         etas_std::StdRuntimeRequirement::Compiler => RuntimeRequirementReason::Compiler,
         etas_std::StdRuntimeRequirement::Clipboard => RuntimeRequirementReason::Clipboard,
+        etas_std::StdRuntimeRequirement::Ui => RuntimeRequirementReason::Ui,
+        etas_std::StdRuntimeRequirement::Notification => RuntimeRequirementReason::Notification,
         etas_std::StdRuntimeRequirement::RuntimeHandler => RuntimeRequirementReason::RuntimeHandler,
         etas_std::StdRuntimeRequirement::TaskScheduler => RuntimeRequirementReason::TaskScheduler,
     }

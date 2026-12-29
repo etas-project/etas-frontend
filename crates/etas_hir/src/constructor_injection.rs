@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::*;
 
@@ -16,13 +16,13 @@ impl HirProgram {
                 _ => None,
             })
             .collect::<Vec<_>>();
+        let mut declarations = None;
         for (expr, mut record) in records {
-            let Some(ResolveResult::Resolved(symbol)) =
-                record.path.as_ref().map(|path| &path.resolution)
-            else {
+            let Some(path) = &record.path else { continue };
+            let Some(symbol) = self.source_constructor(path, &mut declarations) else {
                 continue;
             };
-            let Some((owner, fields)) = self.injection_fields(*symbol) else {
+            let Some((owner, fields)) = self.injection_fields(symbol) else {
                 continue;
             };
             let supplied = record
@@ -44,6 +44,10 @@ impl HirProgram {
                     .name
                     .clone();
                 if supplied.contains(name.as_str()) {
+                    continue;
+                }
+                if let Some(default) = field.default_bool {
+                    injected_fields.push(self.default_bool_field(&name, default, record.span));
                     continue;
                 }
                 let Some(template) = field.annotations.iter().find(|annotation| {
@@ -124,17 +128,90 @@ impl HirProgram {
                 });
                 values.push(value);
             }
+            if injected_fields.is_empty() {
+                continue;
+            }
+            record.fields = record.fields.into_iter().chain(injected_fields).collect();
             if !values.is_empty() {
                 let parameters = match &self.items[owner] {
                     HirItem::Type(declaration) => declaration.type_params.clone(),
                     HirItem::Agent(declaration) => declaration.type_params.clone(),
                     _ => unreachable!("injection owner has stored nominal fields"),
                 };
-                record.fields = record.fields.into_iter().chain(injected_fields).collect();
                 record.injections = Some(Box::new(HirRecordInjections { parameters, values }));
-                self.exprs[expr] = HirExpr::Record(record);
             }
+            self.exprs[expr] = HirExpr::Record(record);
         }
+    }
+
+    /// Source and SDK constructors expand to the same ordinary HIR literal.
+    pub fn default_bool_field(
+        &mut self,
+        name: &str,
+        value: bool,
+        span: etas_core::Span,
+    ) -> HirFieldInit {
+        let value = self
+            .exprs
+            .alloc(HirExpr::Literal(HirLiteral::Bool { value, span }));
+        self.source_map.expr_sources.insert(
+            value,
+            HirOrigin::Synthetic {
+                span,
+                reason: SyntheticOriginReason::LoweringGenerated,
+            },
+        );
+        HirFieldInit::Named {
+            name: name.into(),
+            value,
+            span,
+        }
+    }
+
+    // Body lowering precedes project import resolution. Both a direct import
+    // and a qualified constructor may still refer to an import alias here.
+    // Match only declarations in these source modules. External dependencies
+    // are elaborated later from their checked constructor contracts.
+    fn source_constructor(
+        &self,
+        path: &ResolvedPath,
+        declarations: &mut Option<HashMap<Vec<String>, SymbolId>>,
+    ) -> Option<SymbolId> {
+        let (prefix, suffix): (_, &[String]) = match &path.resolution {
+            ResolveResult::Resolved(id) => (self.canonical_source_symbol(*id)?, &[]),
+            ResolveResult::PartiallyResolved(partial) => {
+                (partial.resolved_prefix?, &partial.remaining)
+            }
+            _ => return None,
+        };
+        let SymbolDef::ImportAlias {
+            path: imported,
+            origin: ImportAliasOrigin::SourceImport,
+            ..
+        } = &self.symbols.get(prefix)?.def
+        else {
+            return suffix.is_empty().then_some(prefix);
+        };
+        let mut target = imported.clone();
+        target.extend_from_slice(suffix);
+        declarations
+            .get_or_insert_with(|| {
+                self.items
+                    .iter()
+                    .filter(|(_, item)| {
+                        matches!(
+                            item,
+                            HirItem::Type(_) | HirItem::Agent(_) | HirItem::TypeAlias(_)
+                        )
+                    })
+                    .filter_map(|(_, item)| {
+                        let symbol = item.symbol()?;
+                        Some((self.declaration_path(symbol)?, symbol))
+                    })
+                    .collect()
+            })
+            .get(&target)
+            .copied()
     }
 
     fn injection_fields(&self, mut symbol: SymbolId) -> Option<(HirItemId, Vec<HirFieldDecl>)> {

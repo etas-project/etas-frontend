@@ -216,6 +216,35 @@ impl TypeSymbolIndex {
         self.canonical_symbol(hir, symbol)
     }
 
+    /// Resolve a qualified annotation whose module is loaded from a package.
+    /// Imported modules have no local HIR item for the qualified member.
+    pub fn imported_type_path(&self, path: &etas_hir::ResolvedPath) -> Option<Vec<String>> {
+        let (prefix, remaining) = path.segments.split_first()?;
+        if remaining.is_empty() || matches!(path.resolution, ResolveResult::Ambiguous(_)) {
+            return None;
+        }
+        let mut target = self
+            .source_alias_paths
+            .get(&(path.span().source, prefix.name.to_string()))?
+            .clone()?;
+        target.extend(remaining.iter().map(|part| part.name.to_string()));
+        Some(target)
+    }
+
+    /// Effect selectors resolve against the same imported type identities
+    /// as ordinary annotations, including package declarations without HIR.
+    pub fn imported_type_selector(
+        &self,
+        facts: &TypeFacts,
+        path: &etas_hir::ResolvedPath,
+    ) -> Option<TypeId> {
+        let target = self.imported_type_path(path)?;
+        if let Some((parameters, ty)) = facts.external_type_aliases.get(&target) {
+            return parameters.is_empty().then_some(*ty);
+        }
+        facts.external_type_declarations.get(&target).copied()
+    }
+
     pub fn canonical_import_path(
         &self,
         hir: &HirProgram,

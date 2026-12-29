@@ -69,5 +69,7 @@ fn host_kind(kind: &HostRequirementKind) -> H {
         HostRequirementKind::SecretAccess => H::SecretAccess,
         HostRequirementKind::Compiler => H::Compiler,
         HostRequirementKind::Clipboard => H::Clipboard,
+        HostRequirementKind::Ui => H::Ui,
+        HostRequirementKind::Notification => H::Notification,
     }
 }

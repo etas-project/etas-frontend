@@ -144,11 +144,28 @@ impl Parser<'_> {
             let name = self.name("expected record field");
             self.expect_punct(Punct::Colon, "expected `:` after record field");
             let ty = self.type_expr();
-            let span = annotations
+            let mut span = annotations
                 .first()
                 .map_or(name.span, |annotation| annotation.span)
                 .cover(ty.span());
+            let default_bool = if self.cursor.eat_punct(Punct::Eq).is_some() {
+                let expr = self.expr();
+                span = span.cover(expr.span());
+                if let Expr::Literal(Literal::Bool { value, .. }) = expr {
+                    Some(value)
+                } else {
+                    self.diagnostics.push(crate::Diagnostic::syntax(
+                        SyntaxDiagnosticCode::InvalidType,
+                        expr.span(),
+                        "only boolean literals are supported as record field initializers",
+                    ));
+                    None
+                }
+            } else {
+                None
+            };
             fields.push(crate::ast::ty::FieldDecl {
+                default_bool,
                 annotations,
                 visibility,
                 name,

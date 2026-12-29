@@ -211,7 +211,12 @@ fn run_with_annotations(ctx: &mut TypePipelineContext<'_>, mode: crate::Annotati
             ctx,
             &["std", "agent", "session", "SessionLease"],
         );
+        let ui_endpoints = [
+            "AppEndpoint", "WindowEndpoint", "ImageEndpoint", "FontEndpoint",
+            "TextLayoutEndpoint", "WakerEndpoint",
+        ].map(|name| crate::lower::type_ref::selected_source_type(ctx, &["std", "ui", name]));
         let known = &mut ctx.signature_facts.known_std_types;
+        known.opaque_values.extend(ui_endpoints.into_iter().flatten());
         known.opaque_values.extend(
             [
                 known.execution.task_handle,

@@ -691,6 +691,8 @@ pub(crate) fn external_dependency_effects(
                 Requirement::RuntimeHandler => 17,
                 Requirement::TaskScheduler => 18,
                 Requirement::Clipboard => 19,
+                Requirement::Ui => 20,
+                Requirement::Notification => 21,
             });
         }
     };

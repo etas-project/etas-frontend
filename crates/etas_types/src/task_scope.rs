@@ -7,8 +7,8 @@ use crate::{
     pipeline::context::TypePipelineContext,
 };
 use etas_hir::{
-    HirArg, HirBodyKind, HirExpr, HirExprId, HirFlowBody, HirItem, HirOwner, HirProgram,
-    ResolveResult, SymbolId,
+    HirArg, HirBodyKind, HirExpr, HirExprId, HirFlowBody, HirItem, HirOwner, HirProgram, HirStmt,
+    ResolveResult, SymbolDef, SymbolId,
 };
 
 /// A callback is scoped only if every use is a call inside a drained scope or a
@@ -74,10 +74,10 @@ pub(crate) fn infer(ctx: &mut TypePipelineContext<'_>) {
         }
     }
     loop {
-        // Only forwarding the callback itself carries the resource boundary
-        // obligation. Invoking it inside another boundary's body may consume
-        // its result there and does not make that result escape.
-        let resource_forwarded = hir
+        // A forwarded callback or its directly returned invocation crosses
+        // the resource boundary. Merely invoking a callback inside it does
+        // not imply that its result survives the boundary.
+        let mut resource_forwarded = hir
             .exprs
             .iter()
             .flat_map(|(call, _)| {
@@ -92,12 +92,13 @@ pub(crate) fn infer(ctx: &mut TypePipelineContext<'_>) {
                 (!args.is_empty()).then_some((call, args))
             })
             .collect::<Vec<_>>();
-        let roots = scoped_calls
+        let scoped = scoped_calls
             .iter()
             .flat_map(|(_, args)| args)
             .copied()
-            .filter(|arg| matches!(hir.exprs.get(*arg), Some(HirExpr::Lambda { .. })))
             .collect::<HashSet<_>>();
+        let roots = lambda_roots(hir, &uses, &scoped);
+        let resource_roots = lambda_roots(hir, &uses, &resource_forwarded);
         let forwarded = scoped_calls
             .iter()
             .flat_map(|(_, args)| args)
@@ -110,6 +111,11 @@ pub(crate) fn infer(ctx: &mut TypePipelineContext<'_>) {
                 && inside_scope(view.index(), call, &roots)
             {
                 scoped_uses.insert(*callee);
+                if inside_scope(view.index(), call, &resource_roots)
+                    && is_returned_call(hir, view.index(), call)
+                {
+                    resource_forwarded.insert(*callee);
+                }
             }
         }
         let mut changed = false;
@@ -354,6 +360,55 @@ fn names(hir: &HirProgram, parameters: &[SymbolId]) -> Vec<String> {
                 .to_string()
         })
         .collect()
+}
+
+// A local scope body is as safe as an inline lambda only when every use
+// of its immutable binding is admitted by the same boundary contract.
+fn lambda_roots(
+    hir: &HirProgram,
+    uses: &HashMap<SymbolId, Vec<HirExprId>>,
+    args: &HashSet<HirExprId>,
+) -> HashSet<HirExprId> {
+    args.iter()
+        .filter_map(|arg| {
+            let root = match hir.exprs.get(*arg)? {
+                HirExpr::Path(path) => {
+                    let ResolveResult::Resolved(symbol) = path.resolution else {
+                        return None;
+                    };
+                    let SymbolDef::Local {
+                        binding,
+                        initializer: Some(value),
+                        ..
+                    } = hir.symbols.get(symbol)?.def
+                    else {
+                        return None;
+                    };
+                    if !matches!(hir.stmts.get(binding), Some(HirStmt::Let { .. }))
+                        || !uses.get(&symbol)?.iter().all(|id| args.contains(id))
+                    {
+                        return None;
+                    }
+                    value
+                }
+                _ => *arg,
+            };
+            matches!(hir.exprs.get(root), Some(HirExpr::Lambda { .. })).then_some(root)
+        })
+        .collect()
+}
+
+fn is_returned_call(hir: &HirProgram, index: &etas_hir::HirTreeIndex, call: HirExprId) -> bool {
+    match index.expr_owner.get(&call) {
+        Some(HirOwner::Body(body)) => matches!(body.kind, HirBodyKind::Lambda(_)),
+        Some(HirOwner::Stmt(stmt)) => matches!(hir.stmts.get(stmt),
+            Some(HirStmt::Return { value: Some(value), .. }) if *value == call),
+        Some(HirOwner::Block(block)) => {
+            hir.blocks[block].final_expr == Some(call)
+                && matches!(index.block_owner.get(&block), Some(HirOwner::Body(body)) if matches!(body.kind, HirBodyKind::Lambda(_)))
+        }
+        _ => false,
+    }
 }
 
 fn inside_scope(

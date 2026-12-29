@@ -899,11 +899,24 @@ pub(super) fn resource_scope_signature_matches(types: &TypeOutput, item: HirItem
                 && matches!(row.effects.as_slice(), [e] if e.name == "Error" &&
                     matches!(e.args.as_slice(), [etas_types::EffectArgRef::Type(ty)] if matches!(types.store.get(*ty), Some(Type::Enum(err)) if err.name=="std.terminal.TerminalError")))
         }
-        ("std.agent.session.LeaseScopeReport", [release]) => {
+        ("std.agent.session.LeaseScopeReport" | "std.ui.UiScopeReport", [release]) => {
             let Some(Type::Function(callback)) = types.store.get(*release) else {
                 return false;
             };
-            matches!(callback.input.as_slice(), [lease] if matches!(types.store.get(*lease), Some(Type::Nominal(n)) if n.name == "std.agent.session.SessionLease"))
+            let ui = report.name == "std.ui.UiScopeReport";
+            let owner = if ui {
+                "std.ui.App"
+            } else {
+                "std.agent.session.SessionLease"
+            };
+            let valid_error = |ty| {
+                if ui {
+                    matches!(types.store.get(ty), Some(Type::Enum(error)) if error.name == "std.ui.UiError")
+                } else {
+                    storage_error_layout_matches(types, ty)
+                }
+            };
+            matches!(callback.input.as_slice(), [handle] if matches!(types.store.get(*handle), Some(Type::Nominal(n)) if n.name == owner))
                 && matches!(
                     types.store.get(callback.output),
                     Some(Type::Primitive(P::Unit))
@@ -913,7 +926,7 @@ pub(super) fn resource_scope_signature_matches(types: &TypeOutput, item: HirItem
                     .as_ref()
                     .is_some_and(|cleanup| cleanup.tail.is_none() && cleanup.effects == row.effects)
                 && matches!(row.effects.as_slice(), [error] if error.name == "Error" &&
-                    matches!(error.args.as_slice(), [etas_types::EffectArgRef::Type(ty)] if storage_error_layout_matches(types, *ty)))
+                    matches!(error.args.as_slice(), [etas_types::EffectArgRef::Type(ty)] if valid_error(*ty)))
         }
         _ => false,
     };

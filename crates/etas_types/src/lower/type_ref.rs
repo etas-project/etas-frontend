@@ -298,6 +298,37 @@ fn lower_named_path(
         return ctx.interner.intern(Type::AgentContext(method));
     }
     let source_symbol = resolved_source_type_symbol(ctx, path);
+    if source_symbol.is_none()
+        && let Some(target) = ctx.symbols.imported_type_path(path)
+    {
+        // Resolve the import's actual declaration before falling back to a
+        // named parameter. The local spelling is not a nominal identity.
+        let facts = ctx
+            .signature_base
+            .map_or(&ctx.signature_facts, |base| &base.facts);
+        if let Some((parameters, target)) = ctx
+            .external_type_aliases
+            .get(&target)
+            .or_else(|| facts.external_type_aliases.get(&target))
+            .cloned()
+        {
+            return apply_alias_type(ctx, target, parameters, args, span);
+        }
+        if let Some(&base) = ctx
+            .external_type_paths
+            .get(&target)
+            .or_else(|| facts.external_type_declarations.get(&target))
+        {
+            return applied_or_constructor(ctx, base, args);
+        }
+        let registry = ctx.std_registry.clone();
+        if let Some(symbol) = registry.lookup_qualified(&target)
+            && symbol.visibility == etas_std::StdSymbolVisibility::Public
+            && let Some(base) = super::std::lower_std_type_symbol(ctx, &registry, symbol)
+        {
+            return applied_or_constructor(ctx, base, args);
+        }
+    }
     if let Some(symbol) = source_symbol {
         let canonical = ctx
             .symbols

@@ -34,6 +34,8 @@ pub(in crate::infer::semantics) fn lower(
                 H::SecretAccess => HostRequirementKind::SecretAccess,
                 H::Compiler => HostRequirementKind::Compiler,
                 H::Clipboard => HostRequirementKind::Clipboard,
+                H::Ui => HostRequirementKind::Ui,
+                H::Notification => HostRequirementKind::Notification,
             })
             .collect(),
     };

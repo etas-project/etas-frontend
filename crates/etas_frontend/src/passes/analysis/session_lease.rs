@@ -15,8 +15,10 @@ use etas_types::{SymbolTypeFact, Type, TypeId, TypeOutput};
 
 mod captures;
 mod generic;
+mod ui;
 use super::lexical_capture::CaptureLayouts;
 pub(super) use captures::returned_captures;
+pub(super) use ui::check as check_ui;
 
 const LEASE: &str = "std.agent.session.SessionLease";
 const WITH_LEASE: [&str; 4] = ["std", "agent", "session", "with_lease"];
@@ -249,45 +251,7 @@ impl<'a> LeaseAnalysis<'a> {
                 result = true;
                 break;
             }
-            match self.types.store.get(ty) {
-                Some(Type::Record(record)) => pending.extend(record.fields.iter().map(|f| f.ty)),
-                Some(Type::Nominal(nominal)) => pending.extend(nominal.representation),
-                Some(Type::Applied { constructor, args }) => {
-                    pending.push(TypeId(constructor.0));
-                    pending.extend(args.iter().copied());
-                }
-                Some(Type::Enum(_)) => {
-                    if let Some(layout) = self.types.facts.enum_layouts.get(&ty) {
-                        pending.extend(
-                            layout
-                                .variants
-                                .iter()
-                                .flat_map(|variant| variant.fields.iter().copied()),
-                        );
-                    }
-                }
-                Some(Type::Tuple(items)) => pending.extend(items.iter().copied()),
-                Some(
-                    Type::Array(item)
-                    | Type::List(item)
-                    | Type::Set(item)
-                    | Type::Slice(item)
-                    | Type::Option(item)
-                    | Type::Trust { inner: item, .. }
-                    | Type::Refined { base: item, .. }
-                    | Type::Message(item),
-                ) => pending.push(*item),
-                Some(
-                    Type::Map { key, value }
-                    | Type::Result {
-                        ok: key,
-                        err: value,
-                    },
-                ) => {
-                    pending.extend([*key, *value]);
-                }
-                _ => {}
-            }
+            push_value_members(self.types, ty, &mut pending);
         }
         self.contains.insert(root, result);
         result
@@ -310,6 +274,49 @@ impl<'a> LeaseAnalysis<'a> {
                 .get(symbol)
                 .is_some_and(|symbol| declared_here(&symbol.def))
         });
+    }
+}
+
+// Follow only the data stored in a value. Callable signatures are not captures.
+fn push_value_members(types: &TypeOutput, ty: TypeId, pending: &mut Vec<TypeId>) {
+    match types.store.get(ty) {
+        Some(Type::Record(record)) => pending.extend(record.fields.iter().map(|f| f.ty)),
+        Some(Type::Nominal(nominal)) => pending.extend(nominal.representation),
+        Some(Type::Applied { constructor, args }) => {
+            pending.push(TypeId(constructor.0));
+            pending.extend(args.iter().copied());
+        }
+        Some(Type::Enum(_)) => {
+            if let Some(layout) = types.facts.enum_layouts.get(&ty) {
+                pending.extend(
+                    layout
+                        .variants
+                        .iter()
+                        .flat_map(|variant| variant.fields.iter().copied()),
+                );
+            }
+        }
+        Some(Type::Tuple(items)) => pending.extend(items.iter().copied()),
+        Some(
+            Type::Array(item)
+            | Type::List(item)
+            | Type::Set(item)
+            | Type::Slice(item)
+            | Type::Option(item)
+            | Type::Trust { inner: item, .. }
+            | Type::Refined { base: item, .. }
+            | Type::Message(item),
+        ) => pending.push(*item),
+        Some(
+            Type::Map { key, value }
+            | Type::Result {
+                ok: key,
+                err: value,
+            },
+        ) => {
+            pending.extend([*key, *value]);
+        }
+        _ => {}
     }
 }
 

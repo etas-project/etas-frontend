@@ -109,6 +109,15 @@ impl LowerCtx {
                             }
                             injection |= is_inject;
                         }
+                        if field.default_bool.is_some()
+                            && (!stored_fields || injection || !matches!(field.ty, TypeExpr::Primitive { kind: ast::PrimitiveType::Bool, .. }))
+                        {
+                            self.diagnostics.push(etas_core::Diagnostic::type_check(
+                                etas_core::TypeDiagnosticCode::TypeMismatch,
+                                field.span,
+                                "a boolean initializer requires a stored bool field without @inject",
+                            ));
+                        }
                         let mut annotations = self.lower_annotations(&field.annotations, scope, item_id);
                         if stored_fields {
                             for annotation in &mut annotations {
@@ -149,6 +158,7 @@ impl LowerCtx {
                             definition_span: field.name.span,
                         });
                         HirFieldDecl {
+                            default_bool: field.default_bool,
                             annotations,
                             symbol,
                             ty,

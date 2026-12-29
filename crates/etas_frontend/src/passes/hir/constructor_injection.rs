@@ -73,7 +73,10 @@ pub(super) fn elaborate(context: &ProjectContext, hir: &mut HirProgram) -> Resul
         let missing = contract
             .fields
             .iter()
-            .filter(|field| field.injection.is_some() && !supplied.contains(field.name.as_str()))
+            .filter(|field| {
+                (field.injection.is_some() || field.default_bool.is_some())
+                    && !supplied.contains(field.name.as_str())
+            })
             .collect::<Vec<_>>();
         if missing.is_empty() {
             continue;
@@ -114,6 +117,14 @@ pub(super) fn elaborate(context: &ProjectContext, hir: &mut HirProgram) -> Resul
         let mut values = Vec::new();
         let mut injected_fields = Vec::with_capacity(missing.len());
         for field in missing {
+            if let Some(default) = field.default_bool {
+                injected_fields.push(builder.hir.default_bool_field(
+                    &field.name,
+                    default,
+                    builder.span,
+                ));
+                continue;
+            }
             let injection = field.injection.as_ref().expect("missing injected field");
             let mut effect_path = injection.action.path.clone();
             let action_name = effect_path
@@ -228,10 +239,12 @@ pub(super) fn elaborate(context: &ProjectContext, hir: &mut HirProgram) -> Resul
             values.push(value);
         }
         record.fields = record.fields.into_iter().chain(injected_fields).collect();
-        record.injections = Some(Box::new(HirRecordInjections {
-            parameters: builder.parameters,
-            values,
-        }));
+        if !values.is_empty() {
+            record.injections = Some(Box::new(HirRecordInjections {
+                parameters: builder.parameters,
+                values,
+            }));
+        }
         builder.hir.exprs[expr] = HirExpr::Record(record);
     }
     Ok(())

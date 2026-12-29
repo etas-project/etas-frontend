@@ -1,3 +1,6 @@
+#[path = "standard_library_source/ui_ownership.rs"]
+mod ui_ownership;
+
 use std::{
     fs,
     path::PathBuf,
@@ -94,38 +97,86 @@ impl Drop for SourcePackage {
     }
 }
 
+fn installed_metadata() -> &'static etas_package_metadata::PublicMetadata {
+    static METADATA: std::sync::OnceLock<etas_package_metadata::PublicMetadata> =
+        std::sync::OnceLock::new();
+    METADATA.get_or_init(|| {
+        let package = SourcePackage::new();
+        package.copy_maintained_library();
+        let owner = etas_code::PackageKey::from_name_and_version("std", "0.9.0").unwrap();
+        let mut loaded = package.load();
+        loaded.input.environment.local_source_package = Some(owner);
+        let output = Frontend.check_standard_library_source(loaded.input);
+        assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
+        let checked = output.checked.unwrap();
+        let artifact = etas_frontend::build_package_metadata_artifact_from_checked(
+            etas_frontend::PackageMetadataBuildInput {
+                definition_origin: Some(owner),
+                package_id: "std".into(),
+                package_version: "0.9.0".into(),
+                package_edition: "2026".into(),
+                compiler_version: etas_frontend::FRONTEND_COMPILER_VERSION.into(),
+                source_payload_hash: "blake3:source".into(),
+                manifest_hash: "blake3:manifest".into(),
+                dependency_lock_hash: "blake3:lock".into(),
+                bins: vec![],
+                dependencies: vec![],
+                tool_bindings: vec![],
+            },
+            &checked,
+        )
+        .unwrap();
+        let (_, metadata) = etas_package_metadata::package_metadata_from_artifact(
+            std::path::Path::new("std.etasmeta"),
+            &artifact.bytes,
+        )
+        .unwrap();
+        metadata.public_metadata
+    })
+}
+
+#[test]
+fn ui_constructors_and_actions_survive_standard_library_metadata_export() {
+    let metadata = installed_metadata();
+    for (ty, name) in [
+        ("WindowOptions", "decorated"),
+        ("WindowOptions", "resizable"),
+        ("MenuItem", "enabled"),
+    ] {
+        let field = metadata
+            .constructor_contracts
+            .iter()
+            .find(|contract| contract.path == ["std", "ui", ty])
+            .and_then(|contract| contract.fields.iter().find(|field| field.name == name))
+            .unwrap();
+        assert_eq!(field.default_bool, Some(true));
+    }
+    for (effect, count) in [("Ui", 29), ("Notification", 1), ("Clipboard", 4)] {
+        let actions = metadata
+            .actions
+            .iter()
+            .filter(|action| {
+                action
+                    .path
+                    .iter()
+                    .rev()
+                    .nth(1)
+                    .is_some_and(|name| name == effect)
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(actions.len(), count, "{effect}");
+        assert!(
+            actions
+                .iter()
+                .all(|action| action.parameter_defaults.is_empty()
+                    && action.default_handler_effects.is_some())
+        );
+    }
+}
+
 #[test]
 fn iterator_callbacks_survive_standard_library_metadata_export() {
-    let package = SourcePackage::new();
-    package.copy_maintained_library();
-    let owner = etas_code::PackageKey::from_name_and_version("std", "0.9.0").unwrap();
-    let mut loaded = package.load();
-    loaded.input.environment.local_source_package = Some(owner);
-    let output = Frontend.check_standard_library_source(loaded.input);
-    assert!(output.diagnostics.is_empty(), "{:?}", output.diagnostics);
-    let checked = output.checked.unwrap();
-    let artifact = etas_frontend::build_package_metadata_artifact_from_checked(
-        etas_frontend::PackageMetadataBuildInput {
-            definition_origin: Some(owner),
-            package_id: "std".into(),
-            package_version: "0.9.0".into(),
-            package_edition: "2026".into(),
-            compiler_version: etas_frontend::FRONTEND_COMPILER_VERSION.into(),
-            source_payload_hash: "blake3:source".into(),
-            manifest_hash: "blake3:manifest".into(),
-            dependency_lock_hash: "blake3:lock".into(),
-            bins: vec![],
-            dependencies: vec![],
-            tool_bindings: vec![],
-        },
-        &checked,
-    )
-    .unwrap();
-    let (_, metadata) = etas_package_metadata::package_metadata_from_artifact(
-        std::path::Path::new("std.etasmeta"),
-        &artifact.bytes,
-    )
-    .unwrap();
+    let metadata = installed_metadata();
     for path in [
         vec!["std", "text", "lines"],
         vec!["std", "text", "split_iter"],
@@ -134,7 +185,6 @@ fn iterator_callbacks_survive_standard_library_metadata_export() {
         vec!["std", "text", "unicode", "grapheme_indices"],
     ] {
         let summary = metadata
-            .public_metadata
             .effect_summaries
             .iter()
             .find(|summary| summary.item == path)

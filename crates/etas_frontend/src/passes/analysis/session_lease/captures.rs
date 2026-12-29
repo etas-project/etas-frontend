@@ -301,7 +301,7 @@ pub(crate) fn returned_captures(
     Ok(diagnostics)
 }
 
-fn callback(hir: &HirRevision, mut expr: HirExprId) -> Option<(HirBodyRef, ScopeId)> {
+pub(super) fn callback(hir: &HirRevision, mut expr: HirExprId) -> Option<(HirBodyRef, ScopeId)> {
     let mut seen = HashSet::new();
     while seen.insert(expr) {
         match &hir.exprs[expr] {
@@ -337,7 +337,7 @@ fn callback(hir: &HirRevision, mut expr: HirExprId) -> Option<(HirBodyRef, Scope
     None
 }
 
-fn within(hir: &HirProgram, ancestor: ScopeId, mut scope: ScopeId) -> bool {
+pub(super) fn within(hir: &HirProgram, ancestor: ScopeId, mut scope: ScopeId) -> bool {
     loop {
         if scope == ancestor {
             return true;

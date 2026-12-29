@@ -81,6 +81,7 @@ impl HirType {
 
 #[derive(Clone, Debug, etas_core::RetainedSize, serde::Serialize, serde::Deserialize)]
 pub struct HirFieldDecl {
+    pub default_bool: Option<bool>,
     pub annotations: Vec<crate::HirAnnotation>,
     pub symbol: SymbolId,
     pub ty: HirTypeId,

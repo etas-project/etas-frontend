@@ -481,6 +481,13 @@ fn type_arg_from_path<E>(
     ctx: &mut BodyCollectContext<'_, '_, E>,
     path: &etas_hir::ResolvedPath,
 ) -> Option<TypeId> {
+    let facts = ctx
+        .ctx
+        .signature_base
+        .map_or(&ctx.ctx.signature_facts, |base| &base.facts);
+    if let Some(ty) = ctx.ctx.symbols.imported_type_selector(facts, path) {
+        return Some(ty);
+    }
     let symbol = ctx
         .ctx
         .symbols

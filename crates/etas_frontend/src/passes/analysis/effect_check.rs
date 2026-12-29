@@ -913,6 +913,10 @@ impl RunEffectPipelinePass {
             Ok(diagnostics) => output.diagnostics.extend(diagnostics),
             Err(reason) => return PassResult::failed(reason),
         }
+        match super::session_lease::check_ui(&hir.hir, types, &output.facts) {
+            Ok(diagnostics) => output.diagnostics.extend(diagnostics),
+            Err(reason) => return PassResult::failed(reason),
+        }
         match super::session_lease::returned_captures(&hir.hir, types, &output.facts) {
             Ok(diagnostics) => output.diagnostics.extend(diagnostics),
             Err(reason) => return PassResult::failed(reason),

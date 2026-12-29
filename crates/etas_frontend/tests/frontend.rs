@@ -384,6 +384,7 @@ fn external_field_reads_follow_the_imported_constructor_contract() {
             generic_params: vec![],
             agent: false,
             fields: vec![ConstructorField {
+                default_bool: None,
                 name: "value".into(),
                 public,
                 ty: etas_package_metadata::Type {

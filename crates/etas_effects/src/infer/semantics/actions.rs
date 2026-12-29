@@ -754,7 +754,11 @@ impl EffectSemantics<'_> {
         match arg {
             HirEffectArg::Type(ty) => self.types.facts.type_refs.get(ty).copied(),
             HirEffectArg::Path(path) => {
-                let symbol = self.type_symbols.resolved_type_symbol(self.hir, path)?;
+                let Some(symbol) = self.type_symbols.resolved_type_symbol(self.hir, path) else {
+                    return self
+                        .type_symbols
+                        .imported_type_selector(&self.types.facts, path);
+                };
                 let data = self.hir.symbols.get(symbol)?;
                 match self
                     .type_symbols

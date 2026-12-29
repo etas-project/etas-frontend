@@ -33,9 +33,9 @@ impl ProjectMetadataProjection<'_> {
                 })
         };
         if !agent
-            && !fields
-                .iter()
-                .any(|field| template(field).is_some() || !field.is_public())
+            && !fields.iter().any(|field| {
+                field.default_bool.is_some() || template(field).is_some() || !field.is_public()
+            })
         {
             return Ok(None);
         }
@@ -171,6 +171,7 @@ impl ProjectMetadataProjection<'_> {
                     })
                     .transpose()?;
                 Ok(ConstructorField {
+                    default_bool: field.default_bool,
                     public: field.is_public(),
                     name: self
                         .checked

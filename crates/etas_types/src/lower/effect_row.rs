@@ -404,6 +404,12 @@ fn type_arg_from_path(
     if let Some(context) = super::type_ref::agent_context_ref(ctx, path) {
         return Some(ctx.interner.intern(Type::AgentContext(context)));
     }
+    let facts = ctx
+        .signature_base
+        .map_or(&ctx.signature_facts, |base| &base.facts);
+    if let Some(ty) = ctx.symbols.imported_type_selector(facts, path) {
+        return Some(ty);
+    }
     let symbol = super::type_ref::resolved_source_type_symbol(ctx, path)
         .or_else(|| resolved_static_type_selector_symbol(path, Some))?;
     if let Some(bound) = ctx.bound_type_parameter(symbol) {

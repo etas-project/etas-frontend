@@ -176,6 +176,7 @@ pub struct RecordType {
 
 #[derive(Clone, Debug, PartialEq, RetainedSize, SpanNodes, Serialize, Deserialize)]
 pub struct FieldDecl {
+    pub default_bool: Option<bool>,
     pub annotations: Vec<super::Annotation>,
     pub visibility: Option<Visibility>,
     pub name: crate::ast::Name,
