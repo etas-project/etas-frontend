@@ -33,6 +33,51 @@ fn handle(types: &TypeOutput, ty: TypeId) -> Option<Access> {
     }
 }
 
+// Actual-to-formal edges are needed for checking stores and task
+// crossings *inside* a helper. Keep them out of the result summary: a
+// helper used by two scopes must never mix the callers' retained values.
+#[derive(Default)]
+struct Calls {
+    arguments: Vec<(Node, Node)>,
+    sites: HashMap<(HirBodyRef, SymbolId), Vec<(Node, Node)>>,
+}
+
+impl Calls {
+    fn link(self, graph: &mut Transfers) {
+        // Propagate symbolic parameters through the same alias, capture
+        // and update edges as concrete origins. Instantiate a transfer at
+        // each call only when its parameter reaches a return. Revisit new
+        // edges for already-seen inputs so recursive calls reach a fixpoint.
+        let mut seen = HashMap::<Node, HashSet<(SymbolId, Option<Access>)>>::new();
+        let mut work: Vec<_> = self
+            .sites
+            .keys()
+            .map(|&(_, param)| (Binding(param), (param, None)))
+            .collect();
+        while let Some((node, source @ (param, access))) = work.pop() {
+            if !seen.entry(node).or_default().insert(source) {
+                continue;
+            }
+            if let Returned(body) = node
+                && let Some(sites) = self.sites.get(&(body, param))
+            {
+                for &(arg, result) in sites {
+                    graph.edges.entry(arg).or_default().push((result, access));
+                    for &(outer, prior) in seen.get(&arg).into_iter().flatten() {
+                        work.push((result, (outer, access.or(prior))));
+                    }
+                }
+            }
+            for &(to, borrow) in graph.edges.get(&node).into_iter().flatten() {
+                work.push((to, (param, borrow.or(access))));
+            }
+        }
+        for (arg, param) in self.arguments {
+            graph.edge(arg, param);
+        }
+    }
+}
+
 #[derive(Default)]
 struct Transfers {
     // Origin scopes distinguish a resource created here from an outer
@@ -225,6 +270,7 @@ pub(crate) fn check(
 ) -> Result<Vec<Diagnostic>, String> {
     let facts = &types.facts;
     let mut graph = Transfers::default();
+    let mut calls = Calls::default();
     // Do not construct an ownership graph for projects without UI values.
     if !facts
         .expr_types
@@ -403,6 +449,7 @@ pub(crate) fn check(
                 }
             }
         }
+        let mut summarized = false;
         if let HirExpr::Call { callee, args, .. } = node
             && let Some((body, _)) = captures::callback(hir, *callee)
         {
@@ -417,6 +464,15 @@ pub(crate) fn check(
                 },
             };
             if let Some(params) = params {
+                // Opaque or declaration-only callbacks have no local proof.
+                // Preserve conservative propagation for these and defaults.
+                summarized = !boundary
+                    && params.len() == args.len()
+                    && (index.body_blocks.contains_key(&body)
+                        || index.body_exprs.contains_key(&body))
+                    && facts.expr_types.get(&expr).is_some_and(|&ty| {
+                        handle(types, ty).is_none() && graph.may_retain(types, ty)
+                    });
                 for (index, arg) in args.iter().enumerate() {
                     let (param, value) = match arg {
                         HirArg::Positional(value) => (params.get(index), value),
@@ -428,7 +484,14 @@ pub(crate) fn check(
                         ),
                     };
                     if let Some(param) = param {
-                        graph.edge(Expr(*value), Binding(*param));
+                        calls.arguments.push((Expr(*value), Binding(*param)));
+                        if summarized {
+                            calls
+                                .sites
+                                .entry((body, *param))
+                                .or_default()
+                                .push((Expr(*value), Expr(expr)));
+                        }
                         if facts
                             .expr_types
                             .get(value)
@@ -465,6 +528,15 @@ pub(crate) fn check(
                 graph.reborrow(Expr(*receiver), target, access);
             } else {
                 graph.source(target, scope, access);
+                // Preserve provenance when a handle returned by a nested
+                // helper is placed into an aggregate before returning.
+                if !boundary {
+                    etas_hir::for_each_expr_child(hir, expr, |child| {
+                        if let HirTreeChild::Expr(value) = child {
+                            graph.reborrow(Expr(value), target, access);
+                        }
+                    });
+                }
             }
             continue;
         }
@@ -483,6 +555,11 @@ pub(crate) fn check(
             continue;
         }
         match node {
+            HirExpr::Call { callee, .. } if summarized => {
+                // Captures of a closure remain possible origins independently
+                // of the parameters of the invocation.
+                graph.edge(Expr(*callee), target);
+            }
             HirExpr::Path(_) => {
                 if let Some(id) = root(hir, expr) {
                     graph.edge(Binding(id), target);
@@ -519,6 +596,7 @@ pub(crate) fn check(
             _ => {}
         }
     }
+    calls.link(&mut graph);
     Ok(graph.validate(hir, &declarations))
 }
 
