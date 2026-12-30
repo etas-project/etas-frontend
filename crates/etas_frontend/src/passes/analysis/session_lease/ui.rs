@@ -3,8 +3,11 @@
 //! e.g. an empty array of images does not contain a live image.
 use super::*;
 use etas_effects::{EffectFacts, TaskCallKind};
-use etas_hir::{HirBodyKind, HirBodyRef, HirNodeRef, HirTreeChild, ScopeId};
-use etas_types::method::MethodReceiver;
+use etas_hir::{HirBodyKind, HirBodyRef, HirNodeRef, HirTreeChild, PatternBindingOwner, ScopeId};
+use etas_types::{
+    facts::CheckedMethodCallFact,
+    method::{MethodReceiver, MethodTarget, argument_expression},
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Node {
@@ -31,6 +34,80 @@ fn handle(types: &TypeOutput, ty: TypeId) -> Option<Access> {
         "std.ui.Waker" => Some(Access::Wake),
         _ => None,
     }
+}
+
+// A method's callable owns its parameters, while its body is keyed by
+// the enclosing impl. Use the checked ABI slots (including self) to bind
+// arguments to precisely the same symbols that occur in the body.
+struct LocalCall {
+    body: HirBodyRef,
+    arguments: Vec<(SymbolId, HirExprId)>,
+    complete: bool,
+}
+
+fn local_call(
+    hir: &HirRevision,
+    expr: HirExprId,
+    method: Option<&CheckedMethodCallFact>,
+) -> Option<LocalCall> {
+    if let Some(method) = method {
+        let MethodTarget::Source {
+            callable,
+            body: Some(body),
+            ..
+        } = method.target
+        else {
+            return None;
+        };
+        let etas_hir::HirItem::Flow(flow) = &hir.items[callable] else {
+            return None;
+        };
+        let arguments: Vec<_> = flow
+            .params
+            .iter()
+            .enumerate()
+            .filter_map(|(slot, &param)| {
+                Some((param, argument_expression(hir, expr, method, slot as u32)?))
+            })
+            .collect();
+        return Some(LocalCall {
+            body,
+            complete: arguments.len() == flow.params.len(),
+            arguments,
+        });
+    }
+    let HirExpr::Call { callee, args, .. } = &hir.exprs[expr] else {
+        return None;
+    };
+    let (body, _) = captures::callback(hir, *callee)?;
+    let params = match body.kind {
+        HirBodyKind::Lambda(lambda) => match &hir.exprs[lambda] {
+            HirExpr::Lambda { params, .. } => params,
+            _ => return None,
+        },
+        _ => match &hir.items[body.item] {
+            etas_hir::HirItem::Flow(flow) => &flow.params,
+            _ => return None,
+        },
+    };
+    let arguments: Vec<_> = args
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, arg)| match arg {
+            HirArg::Positional(value) => Some((*params.get(slot)?, *value)),
+            HirArg::Named { label, value } => {
+                let param = params
+                    .iter()
+                    .find(|&&param| hir.symbols.get(param).is_some_and(|p| p.name == label.name))?;
+                Some((*param, *value))
+            }
+        })
+        .collect();
+    Some(LocalCall {
+        body,
+        complete: arguments.len() == params.len(),
+        arguments,
+    })
 }
 
 // Actual-to-formal edges are needed for checking stores and task
@@ -96,6 +173,16 @@ struct Transfers {
 impl Transfers {
     fn edge(&mut self, from: Node, to: Node) {
         self.edges.entry(from).or_default().push((to, None));
+    }
+
+    // Match arms have their own indexed bodies, but their tail values
+    // contribute to the match expression, not to a callable result.
+    fn tail(&mut self, body: HirBodyRef, value: HirExprId) {
+        let target = match body.kind {
+            HirBodyKind::MatchArm { expr, .. } => Expr(expr),
+            _ => Returned(body),
+        };
+        self.edge(Expr(value), target);
     }
 
     // A handle method mints its result under the receiver's owner. The
@@ -302,6 +389,20 @@ pub(crate) fn check(
         }
         let target = Binding(symbol.id);
         match symbol.def {
+            // Matching only borrows the scrutinee through the bindings
+            // that an arm actually uses to produce or store a value.
+            SymbolDef::PatternBinding {
+                owner: PatternBindingOwner::MatchArm { expr },
+                ..
+            } => {
+                if let HirExpr::Match { scrutinee, .. } = hir.exprs[expr] {
+                    if let Some(access) = handle(types, ty) {
+                        graph.reborrow(Expr(scrutinee), target, access);
+                    } else {
+                        graph.edge(Expr(scrutinee), target);
+                    }
+                }
+            }
             SymbolDef::Local {
                 initializer: Some(value),
                 ..
@@ -357,12 +458,12 @@ pub(crate) fn check(
     }
     for (&body, exprs) in &index.body_exprs {
         if let Some(&expr) = exprs.first() {
-            graph.edge(Expr(expr), Returned(body));
+            graph.tail(body, expr);
         }
     }
     for (&body, blocks) in &index.body_blocks {
         if let Some(value) = blocks.first().and_then(|b| hir.blocks[*b].final_expr) {
-            graph.edge(Expr(value), Returned(body));
+            graph.tail(body, value);
         }
     }
     for (expr, node) in hir.exprs.iter() {
@@ -373,6 +474,15 @@ pub(crate) fn check(
             if let Some((body, scope)) = captures::callback(hir, arg) {
                 graph.boundaries.insert(scope);
                 graph.results.push((Returned(body), scope, span));
+                // A value borrowed from an outer owner survives this
+                // boundary. Keep its provenance for the next scope check.
+                if facts
+                    .expr_types
+                    .get(&expr)
+                    .is_some_and(|&ty| graph.may_retain(types, ty))
+                {
+                    graph.edge(Returned(body), Expr(expr));
+                }
                 boundary = true;
             }
         }
@@ -396,13 +506,14 @@ pub(crate) fn check(
                 }
             });
         }
+        let mut sending = false;
         if let Some(method) = method
             && let HirExpr::MethodCall { receiver, args, .. }
             | HirExpr::SpecMethodCall { receiver, args, .. } = node
             && let Some(site) = view.enclosing_scope(HirNodeRef::Expr(expr))
         {
             let updating = matches!(method.receiver, MethodReceiver::Updating { .. });
-            let sending = channel_sender(types, method.receiver_type);
+            sending = channel_sender(types, method.receiver_type);
             let receiver = if sending {
                 channel_binding(hir, *receiver)
             } else {
@@ -450,69 +561,54 @@ pub(crate) fn check(
             }
         }
         let mut summarized = false;
-        if let HirExpr::Call { callee, args, .. } = node
-            && let Some((body, _)) = captures::callback(hir, *callee)
+        if let Some(LocalCall {
+            body,
+            arguments,
+            complete,
+        }) = local_call(hir, expr, method)
         {
-            let params = match body.kind {
-                HirBodyKind::Lambda(lambda) => match &hir.exprs[lambda] {
-                    HirExpr::Lambda { params, .. } => Some(params.as_slice()),
-                    _ => None,
-                },
-                _ => match &hir.items[body.item] {
-                    etas_hir::HirItem::Flow(flow) => Some(flow.params.as_slice()),
-                    _ => None,
-                },
-            };
-            if let Some(params) = params {
-                // Opaque or declaration-only callbacks have no local proof.
-                // Preserve conservative propagation for these and defaults.
-                summarized = !boundary
-                    && params.len() == args.len()
-                    && (index.body_blocks.contains_key(&body)
-                        || index.body_exprs.contains_key(&body))
-                    && facts.expr_types.get(&expr).is_some_and(|&ty| {
-                        handle(types, ty).is_none() && graph.may_retain(types, ty)
-                    });
-                for (index, arg) in args.iter().enumerate() {
-                    let (param, value) = match arg {
-                        HirArg::Positional(value) => (params.get(index), value),
-                        HirArg::Named { label, value } => (
-                            params.iter().find(|&&param| {
-                                hir.symbols.get(param).is_some_and(|p| p.name == label.name)
-                            }),
-                            value,
-                        ),
-                    };
-                    if let Some(param) = param {
-                        calls.arguments.push((Expr(*value), Binding(*param)));
-                        if summarized {
-                            calls
-                                .sites
-                                .entry((body, *param))
-                                .or_default()
-                                .push((Expr(*value), Expr(expr)));
-                        }
-                        if facts
-                            .expr_types
-                            .get(value)
-                            .is_some_and(|&ty| channel_sender(types, ty))
-                            && let Some(sender) = channel_binding(hir, *value)
-                            && let Some(site) = view.enclosing_scope(HirNodeRef::Expr(expr))
-                        {
-                            graph
-                                .sender_arguments
-                                .entry(*param)
-                                .or_default()
-                                .push((sender, site, span));
-                        }
-                    }
+            // Opaque or declaration-only callbacks have no local proof.
+            // Preserve conservative propagation for these and defaults.
+            summarized = !boundary
+                && complete
+                && (index.body_blocks.contains_key(&body) || index.body_exprs.contains_key(&body))
+                && facts
+                    .expr_types
+                    .get(&expr)
+                    .is_some_and(|&ty| handle(types, ty).is_none() && graph.may_retain(types, ty));
+            for (param, value) in arguments {
+                // Sender transfers were checked at the call site. Do not
+                // check the same value again inside its raw channel effect
+                // when compiling the standard library from source.
+                if !sending {
+                    calls.arguments.push((Expr(value), Binding(param)));
+                }
+                if summarized {
+                    calls
+                        .sites
+                        .entry((body, param))
+                        .or_default()
+                        .push((Expr(value), Expr(expr)));
+                }
+                if facts
+                    .expr_types
+                    .get(&value)
+                    .is_some_and(|&ty| channel_sender(types, ty))
+                    && let Some(sender) = channel_binding(hir, value)
+                    && let Some(site) = view.enclosing_scope(HirNodeRef::Expr(expr))
+                {
+                    graph
+                        .sender_arguments
+                        .entry(param)
+                        .or_default()
+                        .push((sender, site, span));
                 }
             }
         }
         let Some(&ty) = facts.expr_types.get(&expr) else {
             continue;
         };
-        if !graph.may_retain(types, ty) {
+        if boundary || matches!(node, HirExpr::Match { .. }) || !graph.may_retain(types, ty) {
             continue;
         }
         let target = Expr(expr);
@@ -530,13 +626,11 @@ pub(crate) fn check(
                 graph.source(target, scope, access);
                 // Preserve provenance when a handle returned by a nested
                 // helper is placed into an aggregate before returning.
-                if !boundary {
-                    etas_hir::for_each_expr_child(hir, expr, |child| {
-                        if let HirTreeChild::Expr(value) = child {
-                            graph.reborrow(Expr(value), target, access);
-                        }
-                    });
-                }
+                etas_hir::for_each_expr_child(hir, expr, |child| {
+                    if let HirTreeChild::Expr(value) = child {
+                        graph.reborrow(Expr(value), target, access);
+                    }
+                });
             }
             continue;
         }
@@ -570,7 +664,7 @@ pub(crate) fn check(
                     graph.edge(Binding(symbol), target);
                 }
             }
-            _ if !boundary => {
+            _ if !summarized => {
                 if let HirExpr::Record(record) = node {
                     for field in &record.fields {
                         if let HirFieldInit::Shorthand {

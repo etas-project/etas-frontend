@@ -150,3 +150,61 @@ flow pass_to_channel(apps: Sender<App>, wakes: Sender<Waker>) -> unit {
         "{messages:?}"
     );
 }
+
+#[test]
+fn helper_returns_keep_borrows_through_match_arms_and_nested_scopes() {
+    let output = check(
+        r#"
+import std.ui.{run, App, Waker};
+flow maybe(app: App, enabled: bool) -> Option<Waker> ![] {
+    return match enabled {
+        true => Some(app.waker()),
+        false => None,
+    };
+}
+flow nested(app: App) -> Option<Waker> {
+    return std.resource.scope(() => Some(app.waker()));
+}
+flow main(enabled: bool) -> unit {
+    let first = run((app: App) => maybe(app, enabled));
+    let second = run((app: App) => nested(app));
+}
+"#,
+    );
+    assert_eq!(
+        output
+            .diagnostics
+            .iter()
+            .filter(|d| d
+                .message
+                .contains("cannot escape its owning resource scope"))
+            .count(),
+        2,
+        "{:#?}",
+        output.diagnostics
+    );
+}
+
+#[test]
+fn method_local_borrow_does_not_taint_returned_plain_frame() {
+    let output = check(
+        r#"
+import std.ui.{run, App, Frame, Size};
+type Maker = { size: Size };
+impl Maker {
+    flow paint(self, app: App) -> Frame ![] {
+        let wake = app.waker();
+        return Frame::new(self.size);
+    }
+}
+flow main() -> unit {
+    let frame = run((app: App) => {
+        let maker = Maker { size= Size { width= 20.0, height= 20.0 } };
+        return maker.paint(app);
+    });
+}
+"#,
+    );
+    assert!(output.diagnostics.is_empty(), "{:#?}", output.diagnostics);
+    assert!(output.checked.is_some());
+}
