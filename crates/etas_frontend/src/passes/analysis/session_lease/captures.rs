@@ -1,6 +1,8 @@
 use super::*;
 use crate::passes::analysis::lexical_capture::retained_bindings;
-use etas_hir::{HirBodyKind, HirBodyRef, HirNodeRef, HirPat, ScopeId};
+use etas_hir::{
+    HirBodyKind, HirBodyRef, HirElseBranch, HirMatchArmBody, HirNodeRef, HirPat, ScopeId,
+};
 
 pub(super) struct LeaseCaptures<'a> {
     pub layouts: &'a CaptureLayouts,
@@ -174,20 +176,22 @@ fn lease_callbacks(
     hir: &HirRevision,
     types: &TypeOutput,
 ) -> impl Iterator<Item = (HirBodyRef, ScopeId)> {
-    hir.exprs.iter().filter_map(|(expr, node)| {
-        let HirExpr::Call { args, .. } = node else {
-            return None;
-        };
-        if !is_with_lease(hir, types, expr) {
-            return None;
-        }
-        let arg = args.iter().enumerate().find_map(|(index, arg)| match arg {
-            HirArg::Named { label, value } if label.name == "body" => Some(*value),
-            HirArg::Positional(value) if index == 1 => Some(*value),
-            _ => None,
-        })?;
-        callback(hir, arg)
-    })
+    hir.exprs
+        .iter()
+        .filter_map(|(expr, node)| {
+            let HirExpr::Call { args, .. } = node else {
+                return None;
+            };
+            if !is_with_lease(hir, types, expr) {
+                return None;
+            }
+            args.iter().enumerate().find_map(|(index, arg)| match arg {
+                HirArg::Named { label, value } if label.name == "body" => Some(*value),
+                HirArg::Positional(value) if index == 1 => Some(*value),
+                _ => None,
+            })
+        })
+        .flat_map(|arg| callbacks(hir, arg).into_iter().filter_map(Callback::body))
 }
 
 /// The effect solver substitutes call arguments into returned callable origins,
@@ -301,40 +305,112 @@ pub(crate) fn returned_captures(
     Ok(diagnostics)
 }
 
-pub(super) fn callback(hir: &HirRevision, mut expr: HirExprId) -> Option<(HirBodyRef, ScopeId)> {
-    let mut seen = HashSet::new();
-    while seen.insert(expr) {
-        match &hir.exprs[expr] {
-            HirExpr::Lambda { scope, .. } => {
-                return Some((
-                    HirBodyRef::new(hir.index().expr_item[&expr], HirBodyKind::Lambda(expr)),
-                    *scope,
-                ));
-            }
-            HirExpr::Path(path) => {
-                let ResolveResult::Resolved(symbol) = path.resolution else {
-                    return None;
-                };
-                match hir.symbols.get(hir.canonical_source_symbol(symbol)?)?.def {
-                    SymbolDef::Local {
-                        binding,
-                        initializer: Some(value),
-                        ..
-                    } if matches!(hir.stmts[binding], HirStmt::Let { .. }) => expr = value,
-                    SymbolDef::TopLevelLet { initializer, .. } => expr = initializer,
-                    SymbolDef::Item { item } => {
-                        let etas_hir::HirItem::Flow(flow) = &hir.items[item] else {
-                            return None;
-                        };
-                        return Some((*hir.index().item_body.get(&item)?, flow.scope));
-                    }
-                    _ => return None,
-                }
-            }
-            _ => return None,
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(super) enum Callback {
+    Body(HirBodyRef, ScopeId),
+    Parameter(SymbolId),
+    Unknown,
+}
+
+impl Callback {
+    pub(super) fn body(self) -> Option<(HirBodyRef, ScopeId)> {
+        match self {
+            Self::Body(body, scope) => Some((body, scope)),
+            _ => None,
         }
     }
-    None
+}
+
+/// Follow only expressions contributing a callable value. Conditions,
+/// scrutinees and non-tail statements do not choose extra callback bodies.
+/// Keep unsupported alternatives alongside the known ones: a partially
+/// resolved choice cannot prove that a resource never escapes.
+pub(super) fn callbacks(hir: &HirRevision, expr: HirExprId) -> Vec<Callback> {
+    let mut seen = HashSet::new();
+    let mut pending = vec![expr];
+    let mut targets = Vec::new();
+    let tail = |block: HirBlockId| hir.blocks[block].final_expr;
+    let index = hir.index();
+    while let Some(expr) = pending.pop() {
+        if !seen.insert(expr) {
+            continue;
+        }
+        let target = match &hir.exprs[expr] {
+            HirExpr::Lambda { scope, .. } => Callback::Body(
+                HirBodyRef::new(index.expr_item[&expr], HirBodyKind::Lambda(expr)),
+                *scope,
+            ),
+            HirExpr::Path(path) => {
+                let symbol = match path.resolution {
+                    ResolveResult::Resolved(id) => hir.canonical_source_symbol(id),
+                    _ => None,
+                };
+                match symbol.and_then(|id| hir.symbols.get(id)) {
+                    Some(s) => match s.def {
+                        SymbolDef::Local {
+                            binding,
+                            initializer: Some(value),
+                            ..
+                        } if matches!(hir.stmts[binding], HirStmt::Let { .. }) => {
+                            pending.push(value);
+                            continue;
+                        }
+                        SymbolDef::TopLevelLet { initializer, .. } => {
+                            pending.push(initializer);
+                            continue;
+                        }
+                        SymbolDef::Param { .. } => Callback::Parameter(s.id),
+                        SymbolDef::Item { item } => {
+                            if let etas_hir::HirItem::Flow(flow) = &hir.items[item]
+                                && let Some(&body) = index.item_body.get(&item)
+                                && (index.body_blocks.contains_key(&body)
+                                    || index.body_exprs.contains_key(&body))
+                            {
+                                Callback::Body(body, flow.scope)
+                            } else {
+                                Callback::Unknown
+                            }
+                        }
+                        _ => Callback::Unknown,
+                    },
+                    None => Callback::Unknown,
+                }
+            }
+            HirExpr::Block(block) | HirExpr::Limited { body: block, .. } => {
+                pending.extend(tail(*block));
+                continue;
+            }
+            HirExpr::If {
+                then_block,
+                else_branch,
+                ..
+            } => {
+                pending.extend(tail(*then_block));
+                match else_branch {
+                    Some(HirElseBranch::If(branch)) => pending.push(*branch),
+                    Some(HirElseBranch::Block(block)) => pending.extend(tail(*block)),
+                    None => {}
+                }
+                continue;
+            }
+            HirExpr::Match { arms, .. } => {
+                for arm in arms {
+                    match arm.body {
+                        HirMatchArmBody::Expr(value) => pending.push(value),
+                        HirMatchArmBody::Block(block) => pending.extend(tail(block)),
+                    }
+                }
+                continue;
+            }
+            _ => Callback::Unknown,
+        };
+        targets.push(target);
+    }
+    if targets.len() > 1 {
+        let mut unique = HashSet::new();
+        targets.retain(|value| unique.insert(*value));
+    }
+    targets
 }
 
 pub(super) fn within(hir: &HirProgram, ancestor: ScopeId, mut scope: ScopeId) -> bool {

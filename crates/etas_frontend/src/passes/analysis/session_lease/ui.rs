@@ -10,6 +10,7 @@ use etas_types::{
 };
 
 mod returns;
+use captures::Callback;
 use returns::Calls;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
@@ -51,42 +52,68 @@ struct LocalCall {
     complete: bool,
 }
 
-fn local_call(
+fn method_call(
+    hir: &HirRevision,
+    expr: HirExprId,
+    method: &CheckedMethodCallFact,
+) -> Option<LocalCall> {
+    let MethodTarget::Source {
+        callable,
+        body: Some(body),
+        ..
+    } = method.target
+    else {
+        return None;
+    };
+    let etas_hir::HirItem::Flow(flow) = &hir.items[callable] else {
+        return None;
+    };
+    let arguments: Vec<_> = flow
+        .params
+        .iter()
+        .enumerate()
+        .filter_map(|(slot, &param)| {
+            Some((param, argument_expression(hir, expr, method, slot as u32)?))
+        })
+        .collect();
+    Some(LocalCall {
+        body,
+        complete: arguments.len() == flow.params.len(),
+        arguments,
+    })
+}
+
+#[derive(Default)]
+struct CallSite {
+    local: Vec<LocalCall>,
+    parameters: Vec<SymbolId>,
+    unresolved: bool,
+}
+
+fn call_site(
     hir: &HirRevision,
     expr: HirExprId,
     method: Option<&CheckedMethodCallFact>,
-) -> Option<LocalCall> {
+) -> CallSite {
+    let mut site = CallSite::default();
     if let Some(method) = method {
-        let MethodTarget::Source {
-            callable,
-            body: Some(body),
-            ..
-        } = method.target
-        else {
-            return None;
-        };
-        let etas_hir::HirItem::Flow(flow) = &hir.items[callable] else {
-            return None;
-        };
-        let arguments: Vec<_> = flow
-            .params
-            .iter()
-            .enumerate()
-            .filter_map(|(slot, &param)| {
-                Some((param, argument_expression(hir, expr, method, slot as u32)?))
-            })
-            .collect();
-        return Some(LocalCall {
-            body,
-            complete: arguments.len() == flow.params.len(),
-            arguments,
-        });
+        site.local.extend(method_call(hir, expr, method));
+    } else if let HirExpr::Call { callee, args, .. } = &hir.exprs[expr] {
+        for target in captures::callbacks(hir, *callee) {
+            match target {
+                Callback::Body(body, _) => {
+                    if let Some(call) = bind_arguments(hir, body, args) {
+                        site.local.push(call);
+                    } else {
+                        site.unresolved = true;
+                    }
+                }
+                Callback::Parameter(symbol) => site.parameters.push(symbol),
+                Callback::Unknown => site.unresolved = true,
+            }
+        }
     }
-    let HirExpr::Call { callee, args, .. } = &hir.exprs[expr] else {
-        return None;
-    };
-    let (body, _) = captures::callback(hir, *callee)?;
-    bind_arguments(hir, body, args)
+    site
 }
 
 fn bind_arguments(hir: &HirRevision, body: HirBodyRef, args: &[HirArg]) -> Option<LocalCall> {
@@ -120,28 +147,20 @@ fn bind_arguments(hir: &HirRevision, body: HirBodyRef, args: &[HirArg]) -> Optio
     })
 }
 
-// Resolve immutable aliases of a function parameter without guessing
-// which value is held by a mutable binding.
-fn callback_parameter(hir: &HirProgram, mut expr: HirExprId) -> Option<SymbolId> {
-    let mut seen = HashSet::new();
-    while seen.insert(expr) {
-        let HirExpr::Path(path) = &hir.exprs[expr] else {
-            return None;
+// A forwarded boundary is checked where its actual callback is supplied.
+fn scoped_parameter(hir: &HirProgram, types: &TypeOutput, param: SymbolId) -> bool {
+    hir.symbols.get(param).is_some_and(|s| {
+        let SymbolDef::Param {
+            owner, param_index, ..
+        } = s.def
+        else {
+            return false;
         };
-        let ResolveResult::Resolved(id) = path.resolution else {
-            return None;
-        };
-        match hir.symbols.get(id)?.def {
-            SymbolDef::Param { .. } => return Some(id),
-            SymbolDef::Local {
-                binding,
-                initializer: Some(value),
-                ..
-            } if matches!(hir.stmts[binding], HirStmt::Let { .. }) => expr = value,
-            _ => return None,
-        }
-    }
-    None
+        hir.items[owner]
+            .symbol()
+            .and_then(|symbol| types.facts.scoped_callbacks.get(&symbol))
+            .is_some_and(|contract| contract.resource_boundaries.contains(&param_index))
+    })
 }
 
 #[derive(Default)]
@@ -153,10 +172,11 @@ struct Transfers {
     // The callee may publish through a sender borrowed from the caller.
     sender_arguments: HashMap<SymbolId, Vec<(SymbolId, ScopeId, Span)>>,
     boundaries: HashSet<ScopeId>,
+    unproven: HashSet<Span>,
     results: Vec<(Node, ScopeId, Span)>,
     stores: Vec<(Node, SymbolId, ScopeId, Span)>,
     tasks: Vec<(Node, Span)>,
-    shapes: HashMap<TypeId, bool>,
+    shapes: HashMap<TypeId, Option<Access>>,
 }
 
 impl Transfers {
@@ -187,36 +207,51 @@ impl Transfers {
             .insert((scope, access));
     }
 
-    fn may_retain(&mut self, types: &TypeOutput, root: TypeId) -> bool {
-        if let Some(result) = self.shapes.get(&root) {
-            return *result;
+    // An opaque result can contain any handle permitted by its concrete
+    // shape. Only a shape containing Wakers alone is safe for a child.
+    fn retained_access(&mut self, types: &TypeOutput, root: TypeId) -> Option<Access> {
+        if let Some(&result) = self.shapes.get(&root) {
+            return result;
         }
         let mut seen = HashSet::new();
         let mut pending = vec![root];
+        let mut result = None;
         while let Some(ty) = pending.pop() {
-            if !seen.insert(ty) || self.shapes.get(&ty) == Some(&false) {
+            if !seen.insert(ty) {
                 continue;
             }
-            if self.shapes.get(&ty) == Some(&true)
-                || handle(types, ty).is_some()
-                || matches!(
-                    types.store.get(ty),
-                    Some(
-                        Type::Function(_)
-                            | Type::Handler(_)
-                            | Type::Existential { .. }
-                            | Type::Named(_)
-                            | Type::Var(_)
-                    )
+            let access = if let Some(&known) = self.shapes.get(&ty) {
+                known
+            } else if let Some(access) = handle(types, ty) {
+                Some(access)
+            } else if matches!(
+                types.store.get(ty),
+                Some(
+                    Type::Function(_)
+                        | Type::Handler(_)
+                        | Type::Existential { .. }
+                        | Type::Named(_)
+                        | Type::Var(_)
                 )
-            {
-                self.shapes.insert(root, true);
-                return true;
+            ) {
+                Some(Access::Owner)
+            } else {
+                push_value_members(types, ty, &mut pending);
+                None
+            };
+            if access.is_some() {
+                result = access;
+                if result == Some(Access::Owner) {
+                    break;
+                }
             }
-            push_value_members(types, ty, &mut pending);
         }
-        self.shapes.extend(seen.into_iter().map(|ty| (ty, false)));
-        false
+        if result.is_none() {
+            self.shapes.extend(seen.into_iter().map(|ty| (ty, None)));
+        } else {
+            self.shapes.insert(root, result);
+        }
+        result
     }
 
     fn solve(&mut self) {
@@ -248,7 +283,7 @@ impl Transfers {
                     .any(|&(origin, _)| captures::within(hir, scope, origin))
             })
         };
-        let mut escapes = HashSet::new();
+        let mut escapes = self.unproven;
         for (value, scope, span) in self.results {
             if owns(scope, value) {
                 escapes.insert(span);
@@ -373,7 +408,7 @@ pub(crate) fn check(
         let Some(ty) = facts.symbol_types.get(&symbol.id).and_then(value_type) else {
             continue;
         };
-        if !graph.may_retain(types, ty) {
+        if graph.retained_access(types, ty).is_none() {
             continue;
         }
         let target = Binding(symbol.id);
@@ -458,21 +493,36 @@ pub(crate) fn check(
     for (expr, node) in hir.exprs.iter() {
         let method = facts.checked_method_calls.get(&expr);
         let span = node.span(&hir.blocks);
-        let mut boundary = false;
-        for arg in etas_types::task_scope::resource_arguments(hir, facts, expr, method) {
-            if let Some((body, scope)) = captures::callback(hir, arg) {
-                graph.boundaries.insert(scope);
-                graph.results.push((Returned(body), scope, span));
-                // A value borrowed from an outer owner survives this
-                // boundary. Keep its provenance for the next scope check.
-                if facts
-                    .expr_types
-                    .get(&expr)
-                    .is_some_and(|&ty| graph.may_retain(types, ty))
-                {
-                    graph.edge(Returned(body), Expr(expr));
+        // The checked ABI determines whether this is a boundary, even
+        // when the callable is selected at run time or has no local body.
+        let resources = etas_types::task_scope::resource_arguments(hir, facts, expr, method);
+        let boundary = !resources.is_empty();
+        let retains = facts
+            .expr_types
+            .get(&expr)
+            .is_some_and(|&ty| graph.retained_access(types, ty).is_some());
+        for arg in resources {
+            for candidate in captures::callbacks(hir, arg) {
+                match candidate {
+                    Callback::Body(body, scope) => {
+                        graph.boundaries.insert(scope);
+                        graph.results.push((Returned(body), scope, span));
+                        // Borrowed values retain their original owner across this
+                        // boundary and may still escape a surrounding scope.
+                        if retains {
+                            graph.edge(Returned(body), Expr(expr));
+                        }
+                    }
+                    Callback::Parameter(id) if scoped_parameter(hir, types, id) => {
+                        if retains {
+                            graph.edge(Invoked(id), Expr(expr));
+                        }
+                    }
+                    _ if retains => {
+                        graph.unproven.insert(span);
+                    }
+                    _ => {}
                 }
-                boundary = true;
             }
         }
         if let Some(task) = effects.task_calls.get(&expr)
@@ -489,8 +539,10 @@ pub(crate) fn check(
             etas_hir::for_each_expr_child(hir, expr, |child| {
                 if let HirTreeChild::Expr(value) = child {
                     graph.tasks.push((Expr(value), span));
-                    if let Some((body, _)) = captures::callback(hir, value) {
-                        graph.tasks.push((Returned(body), span));
+                    for candidate in captures::callbacks(hir, value) {
+                        if let Callback::Body(body, _) = candidate {
+                            graph.tasks.push((Returned(body), span));
+                        }
                     }
                 }
             });
@@ -549,23 +601,9 @@ pub(crate) fn check(
                 }
             }
         }
-        let mut summarized = false;
-        if let Some(LocalCall {
-            body,
-            arguments,
-            complete,
-        }) = local_call(hir, expr, method)
-        {
-            // Opaque or declaration-only callbacks have no local proof.
-            // Preserve conservative propagation for these and defaults.
-            summarized = !boundary
-                && complete
-                && (index.body_blocks.contains_key(&body) || index.body_exprs.contains_key(&body))
-                && facts
-                    .expr_types
-                    .get(&expr)
-                    .is_some_and(|&ty| graph.may_retain(types, ty));
-            for &(param, value) in &arguments {
+        let mut site = call_site(hir, expr, method);
+        for call in &site.local {
+            for &(param, value) in &call.arguments {
                 // Sender transfers were checked at the call site. Do not
                 // check the same value again inside its raw channel effect
                 // when compiling the standard library from source.
@@ -581,11 +619,14 @@ pub(crate) fn check(
                 {
                     // Keep the invocation distinct from retaining the closure
                     // when checking a store or task crossing in this helper.
-                    let returned = captures::callback(hir, value)
-                        .map(|(body, _)| Returned(body))
-                        .or_else(|| callback_parameter(hir, value).map(Invoked))
-                        .unwrap_or(Expr(value));
-                    calls.arguments.push((returned, Invoked(param)));
+                    for candidate in captures::callbacks(hir, value) {
+                        let returned = match candidate {
+                            Callback::Body(body, _) => Returned(body),
+                            Callback::Parameter(symbol) => Invoked(symbol),
+                            Callback::Unknown => Expr(value),
+                        };
+                        calls.arguments.push((returned, Invoked(param)));
+                    }
                 }
                 if facts
                     .expr_types
@@ -601,57 +642,44 @@ pub(crate) fn check(
                         .push((sender, site, span));
                 }
             }
-            if summarized {
-                calls.sites.insert(
-                    expr,
-                    LocalCall {
-                        body,
-                        arguments,
-                        complete,
-                    },
-                );
-            }
         }
         let Some(&ty) = facts.expr_types.get(&expr) else {
             continue;
         };
-        if boundary || matches!(node, HirExpr::Match { .. }) || !graph.may_retain(types, ty) {
+        if boundary || matches!(node, HirExpr::Match { .. }) || !retains {
             continue;
         }
         let target = Expr(expr);
-        if let HirExpr::Call { callee, args, .. } = node
-            && let Some(param) = callback_parameter(hir, *callee)
-        {
+        let parameter_call = !site.parameters.is_empty();
+        site.parameters.retain(|&param| {
             graph.edge(Invoked(param), target);
-            // Resource callbacks are checked at the caller's concrete
-            // boundary. An invocation inside the scope can receive a local
-            // resource without returning it.
-            let scoped = hir.symbols.get(param).is_some_and(|s| {
-                let SymbolDef::Param {
-                    owner, param_index, ..
-                } = s.def
-                else {
-                    return false;
-                };
-                hir.items[owner]
-                    .symbol()
-                    .and_then(|symbol| facts.scoped_callbacks.get(&symbol))
-                    .is_some_and(|contract| contract.resource_boundaries.contains(&param_index))
-            });
-            if !scoped {
-                // A concrete target replaces these conservative transfers
-                // when instantiating the helper's return summary.
-                calls.invocations.insert(expr, param);
-                for arg in args {
-                    let (HirArg::Positional(value) | HirArg::Named { value, .. }) = arg;
-                    if let Some(access) = handle(types, ty) {
-                        graph.reborrow(Expr(*value), target, access);
-                    } else {
-                        graph.edge(Expr(*value), target);
-                    }
+            !scoped_parameter(hir, types, param)
+        });
+        if !site.parameters.is_empty()
+            && let HirExpr::Call { args, .. } = node
+        {
+            // Replaced by the concrete targets in the return summary.
+            for arg in args {
+                let (HirArg::Positional(value) | HirArg::Named { value, .. }) = arg;
+                if let Some(access) = handle(types, ty) {
+                    graph.reborrow(Expr(*value), target, access);
+                } else {
+                    graph.edge(Expr(*value), target);
                 }
             }
-            continue;
+        }
+        // Keep argument transfers above for opaque methods and omitted
+        // defaults, but only use complete bindings to compute summaries.
+        site.local.retain(|call| {
+            let known = call.complete
+                && (index.body_blocks.contains_key(&call.body)
+                    || index.body_exprs.contains_key(&call.body));
+            site.unresolved |= !known;
+            known
+        });
+        let summarized = !site.unresolved && (!site.local.is_empty() || parameter_call);
+        if !site.local.is_empty() || !site.parameters.is_empty() {
+            calls.sites.insert(expr, site);
         }
         // A checked helper's return, and each arm of an if/block, already
         // carry the original owner. A use site does not create a new one.

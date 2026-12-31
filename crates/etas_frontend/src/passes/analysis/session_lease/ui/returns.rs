@@ -6,8 +6,7 @@ use super::*;
 #[derive(Default)]
 pub(super) struct Calls {
     pub(super) arguments: Vec<(Node, Node)>,
-    pub(super) sites: HashMap<HirExprId, LocalCall>,
-    pub(super) invocations: HashMap<HirExprId, SymbolId>,
+    pub(super) sites: HashMap<HirExprId, CallSite>,
 }
 
 // Only callable arguments affect the transfer function. Ordinary values
@@ -15,20 +14,62 @@ pub(super) struct Calls {
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct Instance {
     body: HirBodyRef,
-    callbacks: Vec<(SymbolId, HirBodyRef)>,
+    callbacks: Vec<(SymbolId, Targets)>,
+}
+
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
+struct Targets {
+    bodies: Vec<HirBodyRef>,
+    unresolved: bool,
+}
+
+impl Targets {
+    fn resolve(hir: &HirRevision, arg: HirExprId, parent: Option<&Instance>) -> Self {
+        let mut targets = Self::default();
+        for callback in captures::callbacks(hir, arg) {
+            match callback {
+                Callback::Body(body, _) => targets.bodies.push(body),
+                Callback::Parameter(symbol) => {
+                    if let Some(inherited) = parent.and_then(|ctx| ctx.callback(symbol)) {
+                        targets.bodies.extend_from_slice(&inherited.bodies);
+                        targets.unresolved |= inherited.unresolved;
+                    } else {
+                        targets.unresolved = true;
+                    }
+                }
+                Callback::Unknown => targets.unresolved = true,
+            }
+        }
+        // Only flows and lambda bodies are possible here. Canonicalize
+        // unions so recursive forwarding cannot grow a specialization key.
+        targets.bodies.sort_unstable_by_key(|body| {
+            (
+                body.item,
+                match body.kind {
+                    HirBodyKind::Lambda(expr) => Some(expr),
+                    _ => None,
+                },
+            )
+        });
+        targets.bodies.dedup();
+        targets
+    }
 }
 
 impl Instance {
-    fn callback(&self, param: SymbolId) -> Option<HirBodyRef> {
+    fn callback(&self, param: SymbolId) -> Option<&Targets> {
         self.callbacks
             .iter()
-            .find_map(|&(id, body)| (param == id).then_some(body))
+            .find_map(|(id, targets)| (param == *id).then_some(targets))
     }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Origin {
     Fresh(Access),
+    // Opaque callbacks may be factories. Defer their access class until
+    // substitution has supplied an actual result shape, including containers.
+    Unresolved(Option<Access>),
     Borrow(Node, Option<Access>),
 }
 
@@ -47,12 +88,7 @@ impl LocalCall {
                 if !matches!(types.store.get(ty), Some(Type::Function(_))) {
                     return None;
                 }
-                let body = captures::callback(hir, arg)
-                    .map(|(body, _)| body)
-                    .or_else(|| parent?.callback(callback_parameter(hir, arg)?))?;
-                let index = hir.index();
-                (index.body_blocks.contains_key(&body) || index.body_exprs.contains_key(&body))
-                    .then_some((param, body))
+                Some((param, Targets::resolve(hir, arg, parent)))
             })
             .collect();
         Instance {
@@ -64,6 +100,7 @@ impl LocalCall {
     fn substitute(&self, origin: Origin, access: Option<Access>) -> Origin {
         match origin {
             Origin::Fresh(kind) => Origin::Fresh(access.unwrap_or(kind)),
+            Origin::Unresolved(prior) => Origin::Unresolved(access.or(prior)),
             Origin::Borrow(input, prior) => {
                 let node = self
                     .arguments
@@ -131,10 +168,12 @@ impl Calls {
         }
         let mut summaries = Summaries::default();
         let mut roots = Vec::new();
-        for (&expr, call) in &self.sites {
-            let instance = call.instance(hir, types, None);
-            summaries.request(instance.clone(), None);
-            roots.push((expr, call, instance));
+        for (&expr, site) in &self.sites {
+            for call in &site.local {
+                let instance = call.instance(hir, types, None);
+                summaries.request(instance.clone(), None);
+                roots.push((expr, call, instance));
+            }
         }
         let access_at = |expr| handle(types, types.facts.expr_types[&expr]);
         // Walk only paths feeding the return. Revisit callers when a
@@ -173,33 +212,42 @@ impl Calls {
                     }
                 }
                 if let Expr(expr) = node {
-                    let invocation = self
-                        .invocations
-                        .get(&expr)
-                        .and_then(|&param| instance.callback(param))
-                        .and_then(|body| match &hir.exprs[expr] {
-                            HirExpr::Call { args, .. } => bind_arguments(hir, body, args),
-                            _ => None,
-                        })
-                        .filter(|call| call.complete);
-                    if let Some(call) = self.sites.get(&expr).or(invocation.as_ref()) {
-                        let nested = call.instance(hir, types, Some(&instance));
-                        for &origin in summaries.request(nested, Some(&instance)) {
-                            match call.substitute(origin, access.or_else(|| access_at(expr))) {
-                                Origin::Borrow(input, kind) => work.push((input, kind)),
-                                fresh => {
-                                    found.insert(fresh);
+                    if let Some(site) = self.sites.get(&expr) {
+                        let mut unresolved = site.unresolved;
+                        let mut invoked = Vec::new();
+                        if let HirExpr::Call { args, .. } = &hir.exprs[expr] {
+                            for &symbol in &site.parameters {
+                                let Some(targets) = instance.callback(symbol) else {
+                                    unresolved = true;
+                                    continue;
+                                };
+                                unresolved |= targets.unresolved;
+                                for &body in &targets.bodies {
+                                    match bind_arguments(hir, body, args) {
+                                        Some(call) if call.complete => invoked.push(call),
+                                        _ => unresolved = true,
+                                    }
                                 }
                             }
                         }
-                        continue;
-                    }
-                    if self.invocations.contains_key(&expr)
-                        && let Some(kind) = access_at(expr)
-                    {
-                        // A callback with no checked body may be a factory.
-                        // Keep possible argument and capture aliases too.
-                        found.insert(Origin::Fresh(access.unwrap_or(kind)));
+                        let result_access = access.or_else(|| access_at(expr));
+                        for call in site.local.iter().chain(&invoked) {
+                            let nested = call.instance(hir, types, Some(&instance));
+                            for &origin in summaries.request(nested, Some(&instance)) {
+                                match call.substitute(origin, result_access) {
+                                    Origin::Borrow(input, kind) => work.push((input, kind)),
+                                    other => {
+                                        found.insert(other);
+                                    }
+                                }
+                            }
+                        }
+                        if !unresolved {
+                            continue;
+                        }
+                        found.insert(Origin::Unresolved(result_access));
+                        // Keep possible aliases from arguments and captures
+                        // in addition to the unknown source.
                     }
                     for &(_, kind) in graph.origins.get(&node).into_iter().flatten() {
                         found.insert(Origin::Fresh(access.unwrap_or(kind)));
@@ -223,6 +271,14 @@ impl Calls {
                 match call.substitute(origin, access_at(expr)) {
                     Origin::Fresh(kind) => {
                         if let Some(scope) = hir.view().enclosing_scope(HirNodeRef::Expr(expr)) {
+                            graph.source(Expr(expr), scope, kind);
+                        }
+                    }
+                    Origin::Unresolved(prior) => {
+                        let ty = types.facts.expr_types[&expr];
+                        if let Some(kind) = prior.or_else(|| graph.retained_access(types, ty))
+                            && let Some(scope) = hir.view().enclosing_scope(HirNodeRef::Expr(expr))
+                        {
                             graph.source(Expr(expr), scope, kind);
                         }
                     }
