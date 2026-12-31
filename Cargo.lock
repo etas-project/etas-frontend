@@ -245,7 +245,7 @@ dependencies = [
 
 [[package]]
 name = "etas_effects"
-version = "0.20.0"
+version = "0.20.1"
 dependencies = [
  "bincode",
  "etas_builtin",
@@ -265,7 +265,7 @@ dependencies = [
 
 [[package]]
 name = "etas_frontend"
-version = "0.38.3"
+version = "0.38.4"
 dependencies = [
  "bincode",
  "blake3",

@@ -9,6 +9,9 @@ use etas_types::{
     method::{MethodReceiver, MethodTarget, argument_expression},
 };
 
+mod returns;
+use returns::Calls;
+
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Node {
     Expr(HirExprId),
@@ -83,6 +86,10 @@ fn local_call(
         return None;
     };
     let (body, _) = captures::callback(hir, *callee)?;
+    bind_arguments(hir, body, args)
+}
+
+fn bind_arguments(hir: &HirRevision, body: HirBodyRef, args: &[HirArg]) -> Option<LocalCall> {
     let params = match body.kind {
         HirBodyKind::Lambda(lambda) => match &hir.exprs[lambda] {
             HirExpr::Lambda { params, .. } => params,
@@ -135,64 +142,6 @@ fn callback_parameter(hir: &HirProgram, mut expr: HirExprId) -> Option<SymbolId>
         }
     }
     None
-}
-
-// Actual-to-formal edges are needed for checking stores and task
-// crossings *inside* a helper. Keep them out of the result summary: a
-// helper used by two scopes must never mix the callers' retained values.
-#[derive(Default)]
-struct Calls {
-    arguments: Vec<(Node, Node)>,
-    sites: HashMap<(HirBodyRef, Node), Vec<(Node, HirExprId)>>,
-}
-
-impl Calls {
-    fn site(&mut self, body: HirBodyRef, param: Node, arg: Node, result: Option<HirExprId>) {
-        if let Some(result) = result {
-            self.sites
-                .entry((body, param))
-                .or_default()
-                .push((arg, result));
-        }
-    }
-
-    fn link(self, types: &TypeOutput, graph: &mut Transfers) {
-        // Propagate symbolic parameters through the same alias, capture
-        // and update edges as concrete origins. Instantiate a transfer at
-        // each call only when its parameter reaches a return. Revisit new
-        // edges for already-seen inputs so recursive calls reach a fixpoint.
-        let mut seen = HashMap::<Node, HashSet<(Node, Option<Access>)>>::new();
-        let mut work: Vec<_> = self
-            .sites
-            .keys()
-            .map(|&(_, param)| (param, (param, None)))
-            .collect();
-        while let Some((node, source @ (param, access))) = work.pop() {
-            if !seen.entry(node).or_default().insert(source) {
-                continue;
-            }
-            if let Returned(body) = node
-                && let Some(sites) = self.sites.get(&(body, param))
-            {
-                for &(arg, call) in sites {
-                    // Generic results acquire a concrete access class only at
-                    // instantiation. Preserve the owner across that conversion.
-                    let access = handle(types, types.facts.expr_types[&call]).or(access);
-                    let result = Expr(call);
-                    graph.edges.entry(arg).or_default().push((result, access));
-                    for &(outer, prior) in seen.get(&arg).into_iter().flatten() {
-                        work.push((result, (outer, access.or(prior))));
-                    }
-                }
-            }
-            for &(to, borrow) in graph.edges.get(&node).into_iter().flatten() {
-                work.push((to, (param, borrow.or(access))));
-            }
-        }
-        for (arg, param) in self.arguments {
-            graph.edge(arg, param);
-        }
-    }
 }
 
 #[derive(Default)]
@@ -616,12 +565,10 @@ pub(crate) fn check(
                     .expr_types
                     .get(&expr)
                     .is_some_and(|&ty| graph.may_retain(types, ty));
-            for (param, value) in arguments {
+            for &(param, value) in &arguments {
                 // Sender transfers were checked at the call site. Do not
                 // check the same value again inside its raw channel effect
                 // when compiling the standard library from source.
-                let result = summarized.then_some(expr);
-                calls.site(body, Binding(param), Expr(value), result);
                 if !sending {
                     calls.arguments.push((Expr(value), Binding(param)));
                 }
@@ -632,14 +579,12 @@ pub(crate) fn check(
                         .and_then(value_type)
                         .is_some_and(|ty| matches!(types.store.get(ty), Some(Type::Function(_))))
                 {
-                    // Substitute the concrete result at this call site.
-                    // Forwarded parameters stay symbolic, so nested calls
-                    // and recursion use the same fixpoint as value borrows.
+                    // Keep the invocation distinct from retaining the closure
+                    // when checking a store or task crossing in this helper.
                     let returned = captures::callback(hir, value)
                         .map(|(body, _)| Returned(body))
                         .or_else(|| callback_parameter(hir, value).map(Invoked))
                         .unwrap_or(Expr(value));
-                    calls.site(body, Invoked(param), returned, result);
                     calls.arguments.push((returned, Invoked(param)));
                 }
                 if facts
@@ -655,6 +600,16 @@ pub(crate) fn check(
                         .or_default()
                         .push((sender, site, span));
                 }
+            }
+            if summarized {
+                calls.sites.insert(
+                    expr,
+                    LocalCall {
+                        body,
+                        arguments,
+                        complete,
+                    },
+                );
             }
         }
         let Some(&ty) = facts.expr_types.get(&expr) else {
@@ -684,6 +639,9 @@ pub(crate) fn check(
                     .is_some_and(|contract| contract.resource_boundaries.contains(&param_index))
             });
             if !scoped {
+                // A concrete target replaces these conservative transfers
+                // when instantiating the helper's return summary.
+                calls.invocations.insert(expr, param);
                 for arg in args {
                     let (HirArg::Positional(value) | HirArg::Named { value, .. }) = arg;
                     if let Some(access) = handle(types, ty) {
@@ -724,15 +682,6 @@ pub(crate) fn check(
             continue;
         }
         match node {
-            HirExpr::Call { callee, .. } if summarized => {
-                // Captures of a closure remain possible origins independently
-                // of the parameters of the invocation.
-                if let Some(access) = handle(types, ty) {
-                    graph.reborrow(Expr(*callee), target, access);
-                } else {
-                    graph.edge(Expr(*callee), target);
-                }
-            }
             HirExpr::Path(_) => {
                 if let Some(id) = root(hir, expr) {
                     graph.edge(Binding(id), target);
@@ -769,7 +718,7 @@ pub(crate) fn check(
             _ => {}
         }
     }
-    calls.link(types, &mut graph);
+    calls.link(hir, types, &declarations, &mut graph);
     Ok(graph.validate(hir, &declarations))
 }
 

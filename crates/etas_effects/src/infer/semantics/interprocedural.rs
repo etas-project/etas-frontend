@@ -399,17 +399,29 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
                         }],
                         ..Default::default()
                     });
-                    if *role == etas_std::StdExecutionRole::ResourceScope {
-                        // The VM returns the callback's actual value inside
-                        // the source-owned report. Keep its checked result
-                        // relation instead of replacing generic R by Any.
+                    use etas_code::descriptor::ValueProjectionStep as Step;
+                    // Runtime declarations have no body from which to infer
+                    // these relationships. Preserve the position of each
+                    // returned payload through generic caller substitutions.
+                    let projection = match role {
+                        etas_std::StdExecutionRole::ResourceScope => {
+                            Some((Step::CallResult, Step::Field("value".into())))
+                        }
+                        // A prefix contains only elements of the input snapshot.
+                        // Truncation neither invokes them nor creates new ones.
+                        etas_std::StdExecutionRole::ArrayTruncate => {
+                            Some((Step::SequenceElement, Step::SequenceElement))
+                        }
+                        _ => None,
+                    };
+                    if let Some((input, output)) = projection {
                         let etas_hir::HirItem::Flow(flow) = &self.hir.items[item] else {
                             unreachable!()
                         };
                         let projection = match self.intern_parameter_projection(
                             item,
                             flow.params[0],
-                            vec![etas_code::descriptor::ValueProjectionStep::CallResult],
+                            vec![input],
                         ) {
                             Ok(projection) => projection,
                             Err(error) => {
@@ -417,9 +429,7 @@ impl InterproceduralSemantics for EffectSemantics<'_> {
                             }
                         };
                         summary.exits.as_mut().unwrap().value_projections.insert(
-                            vec![etas_code::descriptor::ValueProjectionStep::Field(
-                                "value".into(),
-                            )],
+                            vec![output],
                             crate::ProjectedReturnSources::Known(
                                 [crate::CallableReturnSource::Projection(projection)].into(),
                             ),
